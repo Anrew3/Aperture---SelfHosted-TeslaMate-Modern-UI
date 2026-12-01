@@ -61,7 +61,7 @@ fn from_reqwest(e: &reqwest::Error) -> NhtsaError {
 }
 
 /// The fields Aperture keeps from a vPIC decode (never the VIN).
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, utoipa::ToSchema)]
 pub struct VpicData {
     pub make: Option<String>,
     pub model: Option<String>,
@@ -102,7 +102,7 @@ pub fn parse_vpic(v: &Value) -> Option<VpicData> {
     })
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Recall {
     pub campaign: String,
     pub report_date: Option<String>,

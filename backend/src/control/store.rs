@@ -29,7 +29,7 @@ const DDL: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS command_log_at_idx ON aperture.command_log (at DESC)",
 ];
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct CommandLogEntry {
     pub id: i64,
     pub at: DateTime<Utc>,

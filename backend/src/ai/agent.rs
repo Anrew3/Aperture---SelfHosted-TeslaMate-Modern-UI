@@ -81,12 +81,20 @@ impl ChatEvent {
     }
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct ChatInput {
+    #[garde(custom(crate::api::rules::key))]
+    #[schema(pattern = "^[A-Za-z0-9_-]{0,64}$")]
     pub conversation_id: Option<String>,
+    #[garde(length(chars, min = 1, max = 4000), custom(crate::api::rules::multiline))]
+    #[schema(min_length = 1, max_length = 4000)]
     pub message: String,
+    #[garde(range(min = 1))]
+    #[schema(minimum = 1)]
     pub car_id: Option<i64>,
+    #[garde(length(max = 64), custom(crate::api::rules::opt_text))]
+    #[schema(max_length = 64)]
     pub timezone: Option<String>,
 }
 
@@ -421,7 +429,7 @@ fn round4(v: f64) -> f64 {
 
 // ------------------------------------------------------------ history view
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct ToolActivity {
     pub id: String,
     pub name: String,
@@ -430,7 +438,7 @@ pub struct ToolActivity {
 }
 
 /// `AiMessage` in docs/API.md: one bubble per user message and one per answer.
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct MessageView {
     pub id: String,
     pub role: &'static str,

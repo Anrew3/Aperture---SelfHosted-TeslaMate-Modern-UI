@@ -17,7 +17,7 @@ use crate::{
 /// Spots without a geofence group by this H3 cell (~65 m edge).
 pub const SPOT_RESOLUTION: u8 = 10;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ParkingStay {
     pub start: Ts,
     pub end: Option<Ts>,
@@ -134,14 +134,14 @@ pub fn is_hidden(s: &ParkingStay, fences: &[HiddenFence]) -> bool {
     })
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ParkingCell {
     pub h3: String,
     pub hours: f64,
     pub stays: u32,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ParkingHeatmap {
     pub resolution: u8,
     pub cells: Vec<ParkingCell>,
@@ -182,7 +182,7 @@ pub fn heatmap(stays: &[(&ParkingStay, f64)], resolution: u8, hidden_stays: u32)
     })
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ParkingSpot {
     pub key: String,
     pub label: String,

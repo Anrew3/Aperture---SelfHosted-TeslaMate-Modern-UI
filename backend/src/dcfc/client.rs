@@ -61,7 +61,7 @@ impl std::fmt::Display for DcfcError {
 }
 
 /// Daily quota as last reported by the API.
-#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Clone, Debug, PartialEq, Default, utoipa::ToSchema)]
 pub struct Quota {
     pub limit: Option<u64>,
     pub remaining: Option<u64>,

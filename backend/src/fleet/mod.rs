@@ -60,7 +60,7 @@ pub struct TestBases {
 }
 
 /// `TeslaSyncResult` in docs/API.md.
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, utoipa::ToSchema)]
 pub struct SyncResult {
     pub fetched: u32,
     pub new: u32,
@@ -292,7 +292,8 @@ async fn process_pending(pool: &PgPool, opts: &ApplyOpts, res: &mut SyncResult) 
 }
 
 /// `TeslaRematchResult` in docs/API.md.
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, utoipa::ToSchema)]
+#[schema(as = TeslaRematchResult)]
 pub struct RematchResult {
     pub sessions: u32,
     pub matched: u32,
@@ -442,7 +443,8 @@ async fn sync_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, restart: bo
 }
 
 /// `TeslaFleetTestResult` in docs/API.md.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
+#[schema(as = TeslaFleetTestResult)]
 pub struct TestResult {
     pub ok: bool,
     pub provider: ProviderId,
@@ -475,7 +477,7 @@ pub async fn test(st: &AppState) -> Result<TestResult, FleetError> {
 
 // ------------------------------------------------------------------ status
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct FsdStatus {
     pub available: bool,
     pub stream: &'static str,
@@ -486,7 +488,8 @@ pub struct FsdStatus {
 }
 
 /// `TeslaFleetStatus` in docs/API.md.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
+#[schema(as = TeslaFleetStatus)]
 pub struct Status {
     pub provider: ProviderId,
     pub configured: bool,
@@ -784,7 +787,7 @@ fn series(readings: &[Reading], total: bool) -> Vec<(DateTime<Utc>, f64)> {
 }
 
 /// `DriveFsd` in docs/API.md.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct DriveFsd {
     pub drive_id: i64,
     pub available: bool,
@@ -865,7 +868,7 @@ fn empty_drive(drive_id: i64) -> DriveFsd {
     DriveFsd { drive_id, available: false, fsd_km: None, driven_km: None, pct: None, denominator: None, increments: 0, segments: vec![] }
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq, utoipa::ToSchema)]
 pub struct FsdMonth {
     pub month: Ts,
     pub fsd_km: f64,
@@ -873,7 +876,7 @@ pub struct FsdMonth {
     pub pct: Option<f64>,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq, utoipa::ToSchema)]
 pub struct FsdDrive {
     pub drive_id: i64,
     pub start_date: Ts,
@@ -883,7 +886,7 @@ pub struct FsdDrive {
 }
 
 /// `FsdSummary` in docs/API.md.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct FsdSummary {
     pub car_id: i64,
     pub from: Option<Ts>,

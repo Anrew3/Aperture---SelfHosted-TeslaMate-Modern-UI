@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DCFC_CURRENCY, DCFC_URL, fxLine, rateLabel, recommendedChip, statusLabel } from '@/lib/dcfc'
 import { money, shortDate } from '@/lib/format'
+import { useViewOnly } from '@/components/common/ViewOnly'
 
 /** "Recommended $x.xx" chip for the charging list (pending suggestions only). */
 export function RecommendedChip({ c }: { c: Pick<ChargeSummary, 'cost' | 'price_suggestion'> }) {
@@ -48,12 +49,14 @@ export function SuggestionTile({ c, currency }: { c: ChargeSummary; currency: st
   const has = c.price_suggestion != null
   const q = usePriceSuggestion(c.id, has)
   const m = usePriceSuggestionAction(c.id)
+  const viewOnly = useViewOnly()
   if (!has) return null
   const s = q.data
   const status = s?.status ?? c.price_suggestion!.status
-  const canAccept = (status === 'pending' || status === 'rejected' || status === 'undone') && c.cost == null
-  const canReject = status === 'pending' || status === 'undone'
-  const canUndo = status === 'auto' || status === 'accepted'
+  // View-only mode: the suggestion is shown without Accept / Reject / Undo.
+  const canAccept = !viewOnly && (status === 'pending' || status === 'rejected' || status === 'undone') && c.cost == null
+  const canReject = !viewOnly && (status === 'pending' || status === 'undone')
+  const canUndo = !viewOnly && (status === 'auto' || status === 'accepted')
   const fx = s?.converted ?? c.price_suggestion!.converted
   return (
 

@@ -121,7 +121,7 @@ impl LegEnergy {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BaseSource {
     History,
@@ -340,7 +340,7 @@ pub fn soc_after(start_soc: f64, kwh: f64, capacity_kwh: f64) -> f64 {
     start_soc - kwh / capacity_kwh * 100.0
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SocBand {
     pub p10: f64,
     pub p50: f64,
@@ -358,7 +358,7 @@ impl SocBand {
     }
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Yes,

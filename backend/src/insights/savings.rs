@@ -19,14 +19,14 @@ use crate::{
 /// Tank-to-wheel CO₂ of gasoline, kg per litre (km units; see `fuel::units`).
 pub const GASOLINE_KG_CO2_PER_L: f64 = crate::fuel::units::GASOLINE_KG_CO2_PER_L;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct FxUsed {
     pub source: &'static str,
     pub currency: String,
     pub date: NaiveDate,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct FuelUsed {
     pub vehicle: ComparisonVehicle,
     pub price_source: PriceSource,
@@ -38,7 +38,7 @@ pub struct FuelUsed {
     pub fx: Option<FxUsed>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Savings {
     pub car_id: i64,
     pub from: Option<Ts>,

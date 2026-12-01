@@ -25,12 +25,12 @@ pub const MILES_TO_KM: f64 = 1.609344;
 pub const DEBOUNCE: Duration = Duration::from_millis(250);
 
 macro_rules! live_state {
-    ($( $field:ident : $kind:ident ),* $(,)?) => {
-        #[derive(Serialize, Clone, Debug, Default, PartialEq)]
+    ($( $field:ident : $kind:ident => $ty:ty ),* $(,)?) => {
+        #[derive(Serialize, Clone, Debug, Default, PartialEq, utoipa::ToSchema)]
         pub struct LiveState {
             pub car_id: i64,
             pub updated_at: Option<Ts>,
-            $( pub $field: live_state!(@ty $kind), )*
+            $( pub $field: $ty, )*
         }
 
         impl LiveState {
@@ -43,10 +43,6 @@ macro_rules! live_state {
             }
         }
     };
-    (@ty str) => { Option<String> };
-    (@ty num) => { Option<f64> };
-    (@ty bool) => { Option<bool> };
-    (@ty ts) => { Option<Ts> };
     (@parse str, $p:expr) => { parse_str($p) };
     (@parse num, $p:expr) => { parse_num($p) };
     (@parse bool, $p:expr) => { parse_bool($p) };
@@ -54,61 +50,61 @@ macro_rules! live_state {
 }
 
 live_state! {
-    display_name: str,
-    state: str,
-    since: ts,
-    healthy: bool,
-    version: str,
-    update_available: bool,
-    update_version: str,
-    latitude: num,
-    longitude: num,
-    heading: num,
-    elevation: num,
-    geofence: str,
-    shift_state: str,
-    speed: num,
-    power: num,
-    odometer: num,
-    battery_level: num,
-    usable_battery_level: num,
-    est_battery_range_km: num,
-    rated_battery_range_km: num,
-    ideal_battery_range_km: num,
-    plugged_in: bool,
-    charge_port_door_open: bool,
-    charge_energy_added: num,
-    charge_limit_soc: num,
-    charger_power: num,
-    charger_voltage: num,
-    charger_actual_current: num,
-    charger_phases: num,
-    charge_current_request: num,
-    charge_current_request_max: num,
-    time_to_full_charge: num,
-    scheduled_charging_start_time: ts,
-    locked: bool,
-    sentry_mode: bool,
-    windows_open: bool,
-    doors_open: bool,
-    trunk_open: bool,
-    frunk_open: bool,
-    is_user_present: bool,
-    is_climate_on: bool,
-    is_preconditioning: bool,
-    inside_temp: num,
-    outside_temp: num,
-    tpms_pressure_fl: num,
-    tpms_pressure_fr: num,
-    tpms_pressure_rl: num,
-    tpms_pressure_rr: num,
-    active_route_destination: str,
-    active_route_minutes_to_arrival: num,
-    active_route_miles_to_arrival: num,
-    active_route_km_to_arrival: num,
-    active_route_energy_at_arrival: num,
-    active_route_traffic_minutes_delay: num,
-    center_display_state: num,
+    display_name: str => Option<String>,
+    state: str => Option<String>,
+    since: ts => Option<Ts>,
+    healthy: bool => Option<bool>,
+    version: str => Option<String>,
+    update_available: bool => Option<bool>,
+    update_version: str => Option<String>,
+    latitude: num => Option<f64>,
+    longitude: num => Option<f64>,
+    heading: num => Option<f64>,
+    elevation: num => Option<f64>,
+    geofence: str => Option<String>,
+    shift_state: str => Option<String>,
+    speed: num => Option<f64>,
+    power: num => Option<f64>,
+    odometer: num => Option<f64>,
+    battery_level: num => Option<f64>,
+    usable_battery_level: num => Option<f64>,
+    est_battery_range_km: num => Option<f64>,
+    rated_battery_range_km: num => Option<f64>,
+    ideal_battery_range_km: num => Option<f64>,
+    plugged_in: bool => Option<bool>,
+    charge_port_door_open: bool => Option<bool>,
+    charge_energy_added: num => Option<f64>,
+    charge_limit_soc: num => Option<f64>,
+    charger_power: num => Option<f64>,
+    charger_voltage: num => Option<f64>,
+    charger_actual_current: num => Option<f64>,
+    charger_phases: num => Option<f64>,
+    charge_current_request: num => Option<f64>,
+    charge_current_request_max: num => Option<f64>,
+    time_to_full_charge: num => Option<f64>,
+    scheduled_charging_start_time: ts => Option<Ts>,
+    locked: bool => Option<bool>,
+    sentry_mode: bool => Option<bool>,
+    windows_open: bool => Option<bool>,
+    doors_open: bool => Option<bool>,
+    trunk_open: bool => Option<bool>,
+    frunk_open: bool => Option<bool>,
+    is_user_present: bool => Option<bool>,
+    is_climate_on: bool => Option<bool>,
+    is_preconditioning: bool => Option<bool>,
+    inside_temp: num => Option<f64>,
+    outside_temp: num => Option<f64>,
+    tpms_pressure_fl: num => Option<f64>,
+    tpms_pressure_fr: num => Option<f64>,
+    tpms_pressure_rl: num => Option<f64>,
+    tpms_pressure_rr: num => Option<f64>,
+    active_route_destination: str => Option<String>,
+    active_route_minutes_to_arrival: num => Option<f64>,
+    active_route_miles_to_arrival: num => Option<f64>,
+    active_route_km_to_arrival: num => Option<f64>,
+    active_route_energy_at_arrival: num => Option<f64>,
+    active_route_traffic_minutes_delay: num => Option<f64>,
+    center_display_state: num => Option<f64>,
 }
 
 fn is_null(p: &str) -> bool {

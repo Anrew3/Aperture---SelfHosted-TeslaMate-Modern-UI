@@ -18,7 +18,7 @@ use serde::Serialize;
 pub const MAX_CARRY_DAYS: i64 = 7;
 
 /// `FxConverted` in docs/API.md.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct FxConverted {
     pub currency: String,
     pub cost: f64,

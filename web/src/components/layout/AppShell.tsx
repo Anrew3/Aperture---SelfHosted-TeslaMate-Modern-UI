@@ -11,6 +11,7 @@ import { AskButton, AskSheet } from '@/components/ai/AskSheet'
 import { SessionBanner } from './SessionBanner'
 import { UserMenu } from './UserMenu'
 import { UltraSecureShield } from '@/components/settings/SettingsPages'
+import { ViewOnlyPill } from '@/components/common/ViewOnly'
 
 const navGlass = 'bg-nav backdrop-blur-[20px] backdrop-saturate-[180%]'
 
@@ -51,6 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Search className="size-[18px]" />
             </button>
+            <ViewOnlyPill className="mr-1" />
             <UltraSecureShield />
             <ThemeToggle />
             <div className="ml-1">

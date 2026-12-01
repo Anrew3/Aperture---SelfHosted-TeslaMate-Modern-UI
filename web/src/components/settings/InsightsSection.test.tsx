@@ -18,6 +18,7 @@ const settings = (unit: 'km' | 'mi', currency = 'USD'): Settings => ({
   car_control: 'disabled',
   car_control_reason: 'disabled by environment',
   car_commands: [],
+  view_only: false,
 })
 
 function fuel(s: InsightSettings, over: Partial<FuelStatus['eia']['key']> = {}): FuelStatus {

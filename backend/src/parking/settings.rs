@@ -8,7 +8,7 @@ use crate::settings::KvStore;
 const KEY: &str = "parking";
 pub const MAX_HIDDEN: usize = 50;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ParkingSettings {
     /// Stays inside these geofences are left out of the heat map and top spots.
     pub hidden_geofence_ids: Vec<i64>,
@@ -22,10 +22,14 @@ impl Default for ParkingSettings {
     }
 }
 
-#[derive(Deserialize, Debug, Default, Clone)]
+#[derive(Deserialize, Debug, Default, Clone, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct ParkingSettingsPatch {
+    #[garde(length(max = 50), inner(inner(range(min = 1))))]
+    #[schema(max_items = 50)]
     pub hidden_geofence_ids: Option<Vec<i64>>,
+    #[garde(range(min = 0.0, max = 240.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0, maximum = 240.0)]
     pub min_stay_minutes: Option<f64>,
 }
 

@@ -57,7 +57,7 @@ pub fn sync_egress(s: &InsightSettings) {
 // ------------------------------------------------------------------ vehicle
 
 /// `ComparisonVehicle` in docs/API.md.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ComparisonVehicle {
     pub mode: VehicleMode,
     pub class_id: Option<ClassId>,
@@ -519,7 +519,8 @@ pub async fn run_background(st: crate::AppState) {
 
 // ---------------------------------------------------------------- status
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
+#[schema(as = FuelKeyView)]
 pub struct KeyView {
     pub configured: bool,
     pub source: Option<KeySource>,
@@ -528,13 +529,13 @@ pub struct KeyView {
     pub state_dir: String,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct WeekPrice {
     pub week: NaiveDate,
     pub usd_per_gal: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct EiaStatus {
     pub enabled: bool,
     pub area: EiaArea,
@@ -548,13 +549,13 @@ pub struct EiaStatus {
     pub latest: Option<WeekPrice>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct DayRate {
     pub date: NaiveDate,
     pub rate: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct EcbStatus {
     pub enabled: bool,
     pub needed: bool,
@@ -564,7 +565,7 @@ pub struct EcbStatus {
     pub latest: Option<DayRate>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct TodayPrice {
     pub source: PriceSource,
     pub per_l: f64,
@@ -575,7 +576,7 @@ pub struct TodayPrice {
 }
 
 /// `FuelStatus` in docs/API.md.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct FuelStatus {
     pub vehicle: Option<ComparisonVehicle>,
     pub classes: Vec<VehicleClass>,

@@ -33,7 +33,7 @@ use self::{
 };
 use crate::{state::AppState, time::Ts};
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Chemistry {
     Lfp,
@@ -54,7 +54,7 @@ impl Chemistry {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct NhtsaCheck {
     pub field: &'static str,
     pub offline: Option<String>,
@@ -62,7 +62,7 @@ pub struct NhtsaCheck {
     pub agree: Option<bool>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct NhtsaDecode {
     pub fetched_at: Ts,
     #[serde(flatten)]
@@ -72,7 +72,7 @@ pub struct NhtsaDecode {
 }
 
 /// `VehicleProfile` in docs/API.md. Never contains the full VIN.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VehicleProfile {
     pub car_id: i64,
     pub name: Option<String>,
@@ -339,7 +339,7 @@ impl Vehicle {
 
 // ---------------------------------------------------------------- report
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct BatteryBrief {
     pub nominal_capacity_kwh: Option<f64>,
     pub current_capacity_kwh: Option<f64>,
@@ -349,7 +349,7 @@ pub struct BatteryBrief {
 }
 
 /// `VehicleReport` in docs/API.md.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VehicleReport {
     pub profile: VehicleProfile,
     pub advice: ChargeAdvice,
@@ -445,7 +445,7 @@ pub async fn report(st: &AppState, pool: &PgPool, car_id: i64, allow_fetch: bool
 
 // --------------------------------------------------------------- recalls
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct RecallList {
     pub enabled: bool,
     pub make: &'static str,

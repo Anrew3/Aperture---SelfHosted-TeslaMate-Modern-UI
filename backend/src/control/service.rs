@@ -29,7 +29,7 @@ pub struct ConfirmedBy {
     pub via: &'static str,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct CommandResult {
     /// Audit log id.
     pub id: i64,

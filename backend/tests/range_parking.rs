@@ -301,7 +301,7 @@ async fn parking_privacy_setting() {
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
     }
     let (st, _) = call(&app, Method::PUT, "/api/v1/parking/settings", Some(json!({"nope": 1}))).await;
-    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "unknown fields are rejected by the JSON extractor");
+    assert_eq!(st, StatusCode::BAD_REQUEST, "unknown fields are rejected by the JSON extractor");
     // CSRF header required
     let req = Request::builder().method(Method::PUT).uri("/api/v1/parking/settings").header("content-type", "application/json").body(Body::from("{}")).unwrap();
     assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);

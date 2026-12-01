@@ -10,7 +10,7 @@ use super::{
     round,
 };
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct Car {
     pub id: i64,
     pub name: Option<String>,
@@ -58,7 +58,7 @@ pub async fn exists(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query_scalar::<_, i32>("SELECT 1 FROM cars WHERE id = $1").bind(id).fetch_optional(pool).await?.is_some())
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct Lifetime {
     pub distance_km: f64,
     pub drives: i64,
@@ -69,7 +69,7 @@ pub struct Lifetime {
     pub efficiency_wh_km: Option<f64>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct Last30d {
     pub distance_km: f64,
     pub drives: i64,
@@ -78,7 +78,7 @@ pub struct Last30d {
     pub efficiency_wh_km: Option<f64>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct CarSummary {
     pub car_id: i64,
     pub odometer_km: Option<f64>,

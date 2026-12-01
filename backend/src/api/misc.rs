@@ -13,18 +13,21 @@ use crate::{
     ultra_secure::{PatchError, SecurityPatch, SecurityState},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct Health {
     status: &'static str,
     db: bool,
     mqtt: bool,
     teslamate_schema_version: Option<String>,
     version: &'static str,
+    #[schema(value_type = super::openapi::EgressStatusSchema)]
     egress: crate::egress::EgressStatus,
     car_control: &'static str,
     car_control_reason: Option<&'static str>,
 }
 
+/// Liveness and dependency status (no auth).
+#[utoipa::path(get, path = "/api/v1/health", tag = "system", responses((status = 200, description = "Health", body = Health)))]
 pub async fn health(State(st): State<AppState>) -> Json<Health> {
     let (db_ok, schema) = match &st.db {
         Some(pool) => {
@@ -60,13 +63,18 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
     })
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct Settings {
     teslamate: TeslaMateSettings,
     app: AppSettings,
+    /// `enabled` | `disabled`
     car_control: &'static str,
     car_control_reason: Option<&'static str>,
+    /// Allowlisted command names; `[]` when disabled.
+    #[schema(value_type = Vec<super::command_doc::CommandNameDoc>)]
     car_commands: Vec<&'static str>,
+    /// View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls.
+    view_only: bool,
 }
 
 async fn settings(st: &AppState) -> Settings {
@@ -84,13 +92,24 @@ async fn settings(st: &AppState) -> Settings {
         car_control: cc.status,
         car_control_reason: cc.reason,
         car_commands: cc.commands,
+        view_only: crate::ultra_secure::view_only_active(&st.cfg, &st.kv).await,
     }
 }
 
+/// TeslaMate settings, app settings and car-control status.
+#[utoipa::path(get, path = "/api/v1/settings", tag = "settings", responses((status = 200, description = "Settings", body = Settings)))]
 pub async fn get_settings(State(st): State<AppState>) -> Json<Settings> {
     Json(settings(&st).await)
 }
 
+/// Change app settings (currency, heatmap resolution, theme).
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings",
+    tag = "settings",
+    request_body = AppSettingsPatch,
+    responses((status = 200, description = "Settings", body = Settings))
+)]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(patch): ApiJson<AppSettingsPatch>) -> ApiResult<Json<Settings>> {
     AppSettings::validate_patch(&patch).map_err(AppError::bad_request)?;
     AppSettings::apply(&st.kv, patch).await;
@@ -99,14 +118,16 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(patch): ApiJson<Ap
 
 // ------------------------------------------------------------ Privacy & Security
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = SecurityEffective)]
 pub struct SecurityEffective {
     internet: bool,
     vehicle_controls: bool,
 }
 
 /// `SecuritySettings` in docs/API.md.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = SecuritySettings)]
 pub struct SecurityView {
     ultra_secure: bool,
     internet_access: bool,
@@ -117,6 +138,10 @@ pub struct SecurityView {
     car_control_reason: Option<&'static str>,
     /// `EncryptionStatus` (docs/API.md "Secrets & encryption").
     encryption: crate::vault::EncryptionStatus,
+    /// View-only mode in effect (the stored switch, or forced by APERTURE_VIEW_ONLY).
+    view_only: bool,
+    /// APERTURE_VIEW_ONLY=on: View-only mode can't be turned off (PUT /security does not exist).
+    view_only_locked: bool,
 }
 
 fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
@@ -134,15 +159,36 @@ fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
         car_control: configured.status,
         car_control_reason: configured.reason,
         encryption: crate::vault::EncryptionStatus::new(st.cfg.master_key.is_some(), st.secrets.plaintext_pending()),
+        view_only: s.view_only || st.cfg.view_only,
+        view_only_locked: st.cfg.view_only,
     }
 }
 
+/// Privacy & Security: Ultra Secure Mode, Internet Access, Vehicle Controls, View-only mode.
+#[utoipa::path(get, path = "/api/v1/security", tag = "settings", responses((status = 200, description = "Security settings", body = SecurityView)))]
 pub async fn get_security(State(st): State<AppState>) -> Json<SecurityView> {
     let s = SecurityState::load(&st.kv).await;
     Json(security_view(&st, s))
 }
 
+/// Change Privacy & Security switches. Loosening (Ultra Secure or View-only off) needs
+/// `confirm: true`; while View-only mode is on, turning it off is the only change accepted.
+/// Not registered when `APERTURE_VIEW_ONLY` locks View-only mode.
+#[utoipa::path(
+    put,
+    path = "/api/v1/security",
+    tag = "settings",
+    request_body = SecurityPatch,
+    responses(
+        (status = 200, description = "Security settings", body = SecurityView),
+        (status = 409, description = "`ultra_secure_locked`: APERTURE_ULTRA_SECURE forbids loosening", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn put_security(State(st): State<AppState>, ApiJson(p): ApiJson<SecurityPatch>) -> ApiResult<Json<SecurityView>> {
+    if st.cfg.view_only {
+        // Unreachable: the route is not registered while APERTURE_VIEW_ONLY locks the mode.
+        return Err(super::guard::view_only_error());
+    }
     let cur = SecurityState::load(&st.kv).await;
     let next = cur.patched(&p, crate::egress::ultra_secure_locked()).map_err(|e| match e {
         PatchError::Locked => AppError::new(
@@ -153,8 +199,13 @@ pub async fn put_security(State(st): State<AppState>, ApiJson(p): ApiJson<Securi
         PatchError::ConfirmationRequired => AppError::new(
             StatusCode::BAD_REQUEST,
             "confirmation_required",
-            "turning Ultra Secure Mode off needs an explicit \"confirm\": true",
+            if cur.view_only {
+                "turning View-only mode off needs an explicit \"confirm\": true"
+            } else {
+                "turning Ultra Secure Mode off needs an explicit \"confirm\": true"
+            },
         ),
+        PatchError::ViewOnly => super::guard::view_only_error(),
     })?;
     next.save(&st.kv).await;
     next.apply();
@@ -163,18 +214,21 @@ pub async fn put_security(State(st): State<AppState>, ApiJson(p): ApiJson<Securi
             ultra_secure = next.ultra_secure,
             internet_access = next.internet_access,
             vehicle_controls = next.vehicle_controls,
+            view_only = next.view_only,
             "privacy & security settings changed"
         );
     }
     Ok(Json(security_view(&st, next)))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct MapConfig {
     pmtiles_url: Option<String>,
     attribution: Option<String>,
 }
 
+/// The offline basemap, if one is installed.
+#[utoipa::path(get, path = "/api/v1/map/config", tag = "system", responses((status = 200, description = "Map config", body = MapConfig)))]
 pub async fn map_config(State(st): State<AppState>) -> Json<MapConfig> {
     let dir = st.cfg.tiles_dir.clone();
     let found = tokio::task::spawn_blocking(move || tiles::find_basemap(&dir)).await.ok().flatten();

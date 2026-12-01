@@ -291,14 +291,14 @@ export const aiHandlers = [
   http.put(`${API}/ai/settings`, async ({ request }) => {
     const b = (await request.json()) as AiSettingsInput
     const target = b.provider ?? state.provider
-    if (b.enabled !== undefined) state.enabled = b.enabled
+    if (b.enabled != null) state.enabled = b.enabled
     if (b.provider) state.provider = b.provider
     if (b.model) state.models[target] = b.model
     if (b.local_url !== undefined) state.local_url = b.local_url || null
     if (b.effort) state.effort = b.effort
-    if (b.monthly_cap_usd !== undefined) state.monthly_cap_usd = b.monthly_cap_usd
-    if (b.share_precise_locations !== undefined) state.share_precise_locations = b.share_precise_locations
-    if (b.mcp_enabled !== undefined) state.mcp_enabled = b.mcp_enabled
+    if (b.monthly_cap_usd != null) state.monthly_cap_usd = b.monthly_cap_usd
+    if (b.share_precise_locations != null) state.share_precise_locations = b.share_precise_locations
+    if (b.mcp_enabled != null) state.mcp_enabled = b.mcp_enabled
     if (b.api_key) state.keys[target] = 'set'
     if (b.clear_key) state.keys[target] = null
     await delay(150)

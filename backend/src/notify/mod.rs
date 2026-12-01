@@ -32,7 +32,7 @@ use crate::{
 pub const TICK: Duration = Duration::from_secs(60);
 const KEY: &str = "notifications";
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 pub struct EventToggles {
     pub charge_complete: bool,
     pub plugged_not_charging: bool,
@@ -73,7 +73,7 @@ impl EventToggles {
     }
 }
 
-#[derive(Deserialize, Default, Debug, Clone, Copy)]
+#[derive(Deserialize, Default, Debug, Clone, Copy, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EventTogglesPatch {
     pub charge_complete: Option<bool>,
@@ -99,18 +99,30 @@ impl Default for NotifySettings {
     }
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = NotificationSettingsInput)]
 pub struct NotifySettingsPatch {
+    #[garde(skip)]
     pub enabled: Option<bool>,
+    #[garde(skip)]
     pub provider: Option<Provider>,
+    #[garde(skip)]
     pub events: Option<EventTogglesPatch>,
+    #[garde(range(min = 5.0, max = 95.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 5.0, maximum = 95.0)]
     pub unplugged_below_pct: Option<f64>,
     /// Write-only. Saved to `secrets.age`, never returned.
+    #[garde(length(min = 1, max = 2048), custom(crate::api::rules::opt_text))]
+    #[schema(min_length = 1, max_length = 2048, write_only)]
     pub url: Option<String>,
+    #[garde(skip)]
     pub clear_url: Option<bool>,
     /// Write-only. Saved to `secrets.age`, never returned.
+    #[garde(length(min = 1, max = 512), custom(crate::api::rules::opt_text))]
+    #[schema(min_length = 1, max_length = 512, write_only)]
     pub token: Option<String>,
+    #[garde(skip)]
     pub clear_token: Option<bool>,
 }
 

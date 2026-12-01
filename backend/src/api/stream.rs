@@ -14,7 +14,8 @@ use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 
 use crate::{mqtt::LiveState, state::AppState};
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = LiveEvent)]
 struct LiveEventJson<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
@@ -34,6 +35,12 @@ fn event(state: &LiveState) -> Option<Event> {
 /// Proxy-friendly: `Cache-Control: no-cache` and `X-Accel-Buffering: no` stop
 /// intermediaries (nginx-style proxies, Cloudflare) from buffering, and the
 /// compression layer skips `text/event-stream`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/stream",
+    tag = "stream",
+    responses((status = 200, description = "Server-sent events: `event: state` with a `LiveEvent` JSON body", content_type = "text/event-stream", body = LiveEventJson<'static>))
+)]
 pub async fn stream(State(st): State<AppState>) -> impl IntoResponse {
     (
         [

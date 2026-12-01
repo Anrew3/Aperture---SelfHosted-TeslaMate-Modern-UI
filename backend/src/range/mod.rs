@@ -99,14 +99,14 @@ fn check_point(lat: f64, lon: f64, name: &str) -> Result<(), String> {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Point {
     pub latitude: f64,
     pub longitude: f64,
     pub label: Option<String>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Origin {
     pub latitude: f64,
     pub longitude: f64,
@@ -114,7 +114,7 @@ pub struct Origin {
     pub source: &'static str,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct RouteInfo {
     pub source: &'static str,
     pub distance_km: f64,
@@ -130,7 +130,8 @@ pub struct RouteInfo {
     pub duration_min: f64,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
+#[schema(as = RangeModelInfo)]
 pub struct ModelInfo {
     pub base_wh_km: f64,
     pub speed_band_kmh: Option<i64>,
@@ -148,14 +149,14 @@ pub struct ModelInfo {
     pub samples: usize,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
 pub struct EnergyBand {
     pub p10: f64,
     pub p50: f64,
     pub p90: f64,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct RangePrediction {
     pub car_id: i64,
     pub origin: Origin,
@@ -179,7 +180,7 @@ pub struct RangePrediction {
     pub notes: Vec<String>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct PlaceHit {
     pub kind: &'static str,
     pub id: i64,

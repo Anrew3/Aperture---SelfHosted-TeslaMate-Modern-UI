@@ -11,10 +11,20 @@ use crate::{
     state::AppState,
 };
 
+/// All cars in TeslaMate.
+#[utoipa::path(get, path = "/api/v1/cars", tag = "cars", responses((status = 200, description = "Cars", body = Vec<cars::Car>)))]
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<cars::Car>>> {
     Ok(Json(cars::list(st.pool()?).await?))
 }
 
+/// The car's live state (MQTT, else the latest database row).
+#[utoipa::path(
+    get,
+    path = "/api/v1/cars/{id}/state",
+    tag = "cars",
+    params(("id" = i64, Path, minimum = 1, description = "Car id")),
+    responses((status = 200, description = "Live state", body = LiveState), (status = 404, description = "No such car", body = crate::error::ErrorBody))
+)]
 pub async fn state(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<LiveState>> {
     if let Some(s) = st.live.get(id).await {
         return Ok(Json(s));
@@ -25,6 +35,14 @@ pub async fn state(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<Liv
     }
 }
 
+/// Lifetime totals for the overview.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cars/{id}/summary",
+    tag = "cars",
+    params(("id" = i64, Path, minimum = 1, description = "Car id")),
+    responses((status = 200, description = "Summary", body = cars::CarSummary), (status = 404, description = "No such car", body = crate::error::ErrorBody))
+)]
 pub async fn summary(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<cars::CarSummary>> {
     let pool = st.pool()?;
     if !cars::exists(pool, id).await? {
@@ -46,11 +64,22 @@ pub(super) async fn check_car(st: &AppState, id: i64) -> ApiResult<()> {
     Ok(())
 }
 
+/// The departure plan ("Time to go").
+#[utoipa::path(get, path = "/api/v1/cars/{id}/departure", tag = "cars", params(("id" = i64, Path, minimum = 1, description = "Car id")), responses((status = 200, description = "Plan", body = DeparturePlan)))]
 pub async fn get_departure(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<DeparturePlan>> {
     check_car(&st, id).await?;
     Ok(Json(DeparturePlan::load(&st.kv, id).await))
 }
 
+/// Save the departure plan (sends nothing to the car).
+#[utoipa::path(
+    put,
+    path = "/api/v1/cars/{id}/departure",
+    tag = "cars",
+    params(("id" = i64, Path, minimum = 1, description = "Car id")),
+    request_body = DeparturePlanInput,
+    responses((status = 200, description = "The saved plan", body = DeparturePlan))
+)]
 pub async fn put_departure(
     State(st): State<AppState>,
     Id(id): Id,
@@ -63,11 +92,22 @@ pub async fn put_departure(
     Ok(Json(plan))
 }
 
+/// Smart charge scheduling: settings, plan and status.
+#[utoipa::path(get, path = "/api/v1/cars/{id}/smart-charge", tag = "cars", params(("id" = i64, Path, minimum = 1, description = "Car id")), responses((status = 200, description = "Smart charge", body = SmartCharge)))]
 pub async fn get_smart_charge(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<SmartCharge>> {
     check_car(&st, id).await?;
     Ok(Json(smart_charge::view(&st, id, chrono::Utc::now()).await))
 }
 
+/// Change smart charge settings (automation needs `confirm: true`).
+#[utoipa::path(
+    put,
+    path = "/api/v1/cars/{id}/smart-charge",
+    tag = "cars",
+    params(("id" = i64, Path, minimum = 1, description = "Car id")),
+    request_body = SmartChargePatch,
+    responses((status = 200, description = "Smart charge", body = SmartCharge))
+)]
 pub async fn put_smart_charge(
     State(st): State<AppState>,
     Extension(user): Extension<AuthUser>,

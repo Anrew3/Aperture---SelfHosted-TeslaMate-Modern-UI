@@ -60,7 +60,7 @@ pub struct StateSpan {
     pub end: Option<DateTime<Utc>>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct IdlePeriod {
     pub start: Ts,
     pub end: Ts,
@@ -78,7 +78,7 @@ pub struct IdlePeriod {
     pub per_day_kwh: Option<f64>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Clone, Debug, PartialEq, Default, utoipa::ToSchema)]
 pub struct VampireTotals {
     pub periods: u32,
     pub hours: f64,
@@ -91,13 +91,13 @@ pub struct VampireTotals {
     pub asleep_pct: Option<f64>,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Default, utoipa::ToSchema)]
 pub struct DrainRates {
     pub asleep_w: Option<f64>,
     pub awake_w: Option<f64>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VampireDrain {
     pub car_id: i64,
     pub min_hours: f64,
@@ -278,7 +278,7 @@ pub fn compute(car_id: i64, activities: &[Activity], states: &[StateSpan], effic
 
 // ------------------------------------------------------------- breakdown
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct EnergyBreakdown {
     pub car_id: i64,
     pub from: Option<Ts>,

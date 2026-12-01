@@ -20,6 +20,7 @@ import { EChart, axis, xaxis, baseOption, lineSeries, tooltipCard, useChartTheme
 import { tooltipBase } from '@/components/charts/theme'
 import { currencySymbol, dateTime, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
 import { type Units } from '@/lib/units'
+import { useViewOnly } from '@/components/common/ViewOnly'
 
 export const Route = createFileRoute('/charging/$id')({ component: ChargePage })
 
@@ -94,7 +95,10 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
 
 function CostEditor({ c, units }: { c: ChargeDetail; units: Units }) {
   const m = useUpdateChargeCost(c.id)
-  const [editing, setEditing] = useState(false)
+  const viewOnly = useViewOnly()
+  const [editingState, setEditing] = useState(false)
+  // View-only mode: the cost is shown, never edited.
+  const editing = editingState && !viewOnly
   const [value, setValue] = useState('')
   const parsed = value.trim() === '' ? null : Number(value.replace(',', '.'))
   const invalid = parsed !== null && (!Number.isFinite(parsed) || parsed < 0)
@@ -104,7 +108,7 @@ function CostEditor({ c, units }: { c: ChargeDetail; units: Units }) {
   }
   return (
     <Card data-reveal className="flex flex-col">
-      <CardHeader eyebrow="Cost" title="This session" action={!editing ? <Button variant="ghost" size="sm" onClick={() => { setValue(c.cost != null ? String(c.cost) : ''); setEditing(true) }}><EditPencil /> Edit</Button> : null} />
+      <CardHeader eyebrow="Cost" title="This session" action={!editing && !viewOnly ? <Button variant="ghost" size="sm" onClick={() => { setValue(c.cost != null ? String(c.cost) : ''); setEditing(true) }}><EditPencil /> Edit</Button> : null} />
       <CardBody className="flex flex-1 flex-col justify-between gap-4">
         {!editing ? (
           <div>

@@ -43,7 +43,7 @@ pub const RETRY_HOUR_UTC: u32 = 3;
 /// Candidates tried per session before giving up.
 const MAX_CANDIDATES: usize = 3;
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum KeySource {
     /// The plain environment variable.
@@ -61,7 +61,7 @@ impl KeySource {
     }
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, utoipa::ToSchema)]
 pub struct RunResult {
     pub processed: u32,
     pub suggested: u32,
@@ -94,7 +94,8 @@ impl std::fmt::Debug for Dcfc {
 }
 
 /// `DcfcStatus` in docs/API.md.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
+#[schema(as = DcfcStatus)]
 pub struct SyncStatus {
     pub enabled: bool,
     pub configured: bool,

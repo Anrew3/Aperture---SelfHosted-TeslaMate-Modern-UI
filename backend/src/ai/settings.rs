@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::providers::{ProviderId, default_model, valid_model_id};
 use crate::settings::KvStore;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     Low,
@@ -58,21 +58,36 @@ impl Default for AiSettings {
     }
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = AiSettingsInput)]
 pub struct AiSettingsPatch {
+    #[garde(skip)]
     pub enabled: Option<bool>,
+    #[garde(skip)]
     pub provider: Option<ProviderId>,
     /// Model for `provider` (or the current provider when absent).
+    #[garde(length(max = 100), custom(crate::api::rules::opt_text))]
+    #[schema(max_length = 100)]
     pub model: Option<String>,
     /// `""` clears it.
+    #[garde(length(max = 2048), custom(crate::api::rules::opt_text))]
+    #[schema(max_length = 2048)]
     pub local_url: Option<String>,
+    #[garde(skip)]
     pub effort: Option<Effort>,
+    #[garde(range(min = 0.0, max = 1000.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0, maximum = 1000.0)]
     pub monthly_cap_usd: Option<f64>,
+    #[garde(skip)]
     pub share_precise_locations: Option<bool>,
+    #[garde(skip)]
     pub mcp_enabled: Option<bool>,
     /// Write-only key for `provider` (or the current provider). Saved to `secrets.age`.
+    #[garde(length(min = 1, max = 512), custom(crate::api::rules::opt_text))]
+    #[schema(min_length = 1, max_length = 512, write_only)]
     pub api_key: Option<String>,
+    #[garde(skip)]
     pub clear_key: Option<bool>,
 }
 

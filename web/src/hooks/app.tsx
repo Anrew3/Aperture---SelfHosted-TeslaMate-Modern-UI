@@ -64,13 +64,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [resolvedTheme])
 
   const { mutate: saveSettings } = updateSettings
+  const viewOnly = settings.data?.view_only === true
   const setTheme = useCallback(
     (t: Theme) => {
       setLocalTheme(t)
       storageSet(THEME_KEY, t)
-      saveSettings({ theme: t })
+      // View-only mode: the theme stays a local (per-browser) choice; the server refuses writes.
+      if (!viewOnly) saveSettings({ theme: t })
     },
-    [saveSettings],
+    [saveSettings, viewOnly],
   )
 
   const list = useMemo(() => cars.data ?? [], [cars.data])

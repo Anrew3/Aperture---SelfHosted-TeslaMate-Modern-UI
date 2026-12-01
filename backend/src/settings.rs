@@ -113,7 +113,7 @@ impl KvStore {
 
 // ---------------------------------------------------------------- AppSettings
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct AppSettings {
     pub currency: String,
     pub heatmap_default_resolution: u8,
@@ -126,11 +126,17 @@ impl Default for AppSettings {
     }
 }
 
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct AppSettingsPatch {
+    #[garde(length(min = 3, max = 3), custom(crate::api::rules::opt_text))]
+    #[schema(min_length = 3, max_length = 3, pattern = "^[A-Za-z]{3}$")]
     pub currency: Option<String>,
+    #[garde(range(min = 6, max = 11))]
+    #[schema(minimum = 6, maximum = 11)]
     pub heatmap_default_resolution: Option<u8>,
+    #[garde(length(max = 6))]
+    #[schema(pattern = "^(system|dark|light)$")]
     pub theme: Option<String>,
 }
 
@@ -197,7 +203,7 @@ fn valid_theme(t: &str) -> bool {
 
 // ------------------------------------------------------------- DeparturePlan
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct DeparturePlan {
     pub car_id: i64,
     pub enabled: bool,
@@ -213,16 +219,28 @@ pub struct DeparturePlan {
     pub charge_ready: bool,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, utoipa::ToSchema, garde::Validate)]
+#[serde(deny_unknown_fields)]
 pub struct DeparturePlanInput {
+    #[garde(skip)]
     pub enabled: bool,
+    #[garde(length(min = 5, max = 5))]
+    #[schema(pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")]
     pub time: String,
+    #[garde(length(max = 7), inner(range(min = 0, max = 6)))]
+    #[schema(max_items = 7)]
     pub days: Vec<i64>,
+    #[garde(length(min = 1, max = 64), custom(crate::api::rules::text))]
+    #[schema(min_length = 1, max_length = 64)]
     pub timezone: String,
+    #[garde(range(min = 1, max = 100))]
+    #[schema(minimum = 1, maximum = 100)]
     pub target_soc: Option<i64>,
     #[serde(default)]
+    #[garde(skip)]
     pub precondition: bool,
     #[serde(default)]
+    #[garde(skip)]
     pub charge_ready: bool,
 }
 
@@ -259,16 +277,18 @@ impl DeparturePlan {
         if !valid_hhmm(&i.time) {
             return Err("time must be HH:MM (00:00..23:59)".into());
         }
-        let mut days = Vec::with_capacity(i.days.len());
-        for d in i.days {
-            if !(0..=6).contains(&d) {
-                return Err("days must be 0..6 (0 = Sunday)".into());
-            }
-            if !days.contains(&(d as u8)) {
-                days.push(d as u8);
-            }
+        // Fixed 7-day bitmap: nothing here is sized by the input (garde caps `days` at 7 too).
+        if i.days.len() > 7 {
+            return Err("days has at most 7 entries".into());
         }
-        days.sort_unstable();
+        let mut seen = [false; 7];
+        for &d in &i.days {
+            let Some(slot) = usize::try_from(d).ok().and_then(|d| seen.get_mut(d)) else {
+                return Err("days must be 0..6 (0 = Sunday)".into());
+            };
+            *slot = true;
+        }
+        let days: Vec<u8> = (0u8..7).filter(|d| seen[*d as usize]).collect();
         if !valid_timezone(&i.timezone) {
             return Err("timezone must be an IANA name such as Europe/Berlin".into());
         }
@@ -334,6 +354,9 @@ mod tests {
         assert!(DeparturePlan::from_input(1, input("7:30", vec![], "UTC", None)).is_err());
         assert!(DeparturePlan::from_input(1, input("07:60", vec![], "UTC", None)).is_err());
         assert!(DeparturePlan::from_input(1, input("07:30", vec![7], "UTC", None)).is_err());
+        assert!(DeparturePlan::from_input(1, input("07:30", vec![-1], "UTC", None)).is_err());
+        assert!(DeparturePlan::from_input(1, input("07:30", vec![1; 8], "UTC", None)).is_err());
+        assert!(DeparturePlan::from_input(1, input("07:30", vec![i64::MAX], "UTC", None)).is_err());
         assert!(DeparturePlan::from_input(1, input("07:30", vec![], "UTC", Some(0))).is_err());
         assert!(DeparturePlan::from_input(1, input("07:30", vec![], "UTC", Some(101))).is_err());
         assert!(DeparturePlan::from_input(1, input("07:30", vec![], "../etc", None)).is_err());

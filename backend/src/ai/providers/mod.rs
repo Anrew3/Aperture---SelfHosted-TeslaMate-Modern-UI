@@ -32,8 +32,9 @@ use crate::{
 
 pub const MAX_OUTPUT_TOKENS: u32 = 16_000;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
+#[schema(as = AiProviderId)]
 pub enum ProviderId {
     Anthropic,
     #[serde(rename = "openai")]
@@ -85,7 +86,8 @@ impl ProviderId {
 }
 
 /// A curated model with its price (USD per million tokens).
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
+#[schema(as = AiModelInfo)]
 pub struct ModelInfo {
     pub id: &'static str,
     pub label: &'static str,
@@ -176,6 +178,10 @@ pub enum Delta {
     /// A server-side fallback took over (Anthropic `fallback` block).
     Fallback,
 }
+
+/// Upper bound on content-block / output-item indices accepted from a provider stream,
+/// so a hostile or broken upstream cannot make us allocate by index.
+pub const MAX_STREAM_BLOCKS: usize = 256;
 
 /// A finished assistant message in canonical form.
 #[derive(Debug, Clone, Default)]

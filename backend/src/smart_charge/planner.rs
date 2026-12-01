@@ -63,7 +63,7 @@ pub fn soc_after(a: f64, hours: f64, capacity_kwh: f64, power_kw: f64) -> f64 {
     (TAPER_START + (1.0 - x) / K).min(100.0)
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RateKind {
     Free,
@@ -71,7 +71,7 @@ pub enum RateKind {
     Regular,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct RateSpan {
     pub start: Ts,
     pub end: Ts,
@@ -79,7 +79,7 @@ pub struct RateSpan {
     pub kind: RateKind,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ChargeWindow {
     pub start: Ts,
     pub end: Ts,

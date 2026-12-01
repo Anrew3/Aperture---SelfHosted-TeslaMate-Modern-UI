@@ -18,6 +18,26 @@ pub struct AppError {
 
 pub type ApiResult<T> = Result<T, AppError>;
 
+/// `{ "error": { "code", "message", "auth_mode"? } }` (OpenAPI component `ApiError`).
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[schema(as = ApiError)]
+pub struct ErrorBody {
+    pub error: ErrorDetail,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ErrorDetail {
+    /// Machine-readable code, e.g. `invalid_request`, `unauthorized`, `csrf`, `view_only`,
+    /// `not_found`, `rate_limited`.
+    pub code: String,
+    /// Human-readable; never contains internals (SQL, stack traces, secrets).
+    pub message: String,
+    /// Present on every 401: how the UI should recover.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::config::AuthMode>)]
+    pub auth_mode: Option<String>,
+}
+
 impl AppError {
     pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         Self { status, code, message: message.into(), auth_mode: None }
@@ -26,8 +46,13 @@ impl AppError {
         self.auth_mode = Some(mode);
         self
     }
+    /// 400 `invalid_request`: the request does not match the contract (docs/openapi.json).
+    pub fn invalid_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
+    }
+    /// A semantic validation failure; same uniform shape as [`AppError::invalid_request`].
     pub fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
+        Self::invalid_request(message)
     }
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)

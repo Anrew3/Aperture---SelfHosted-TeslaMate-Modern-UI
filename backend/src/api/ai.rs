@@ -6,7 +6,7 @@ use std::{convert::Infallible, time::Duration};
 
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::State,
     http::{HeaderValue, StatusCode, header},
     response::{
         IntoResponse, Response,
@@ -16,7 +16,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use tokio_stream::{StreamExt, wrappers::UnboundedReceiverStream};
 
-use super::{ApiJson, ApiQuery};
+use super::{ApiJson, ApiQuery, Key, rules};
 use crate::{
     ai::{
         self, agent, mcp, proposals,
@@ -34,14 +34,16 @@ use crate::{
 
 // ------------------------------------------------------------ settings
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = AiKeyView)]
 pub struct KeyView {
     configured: bool,
     source: Option<KeySource>,
     last4: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = AiProviderView)]
 pub struct ProviderView {
     id: ProviderId,
     label: &'static str,
@@ -57,7 +59,8 @@ pub struct ProviderView {
     priced: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = AiSettings)]
 pub struct AiView {
     enabled: bool,
     provider: ProviderId,
@@ -117,10 +120,20 @@ async fn view(st: &AppState) -> ApiResult<AiView> {
     })
 }
 
+/// Ion settings, providers and this month's usage. Keys are never returned.
+#[utoipa::path(get, path = "/api/v1/ai/settings", tag = "ai", responses((status = 200, description = "Ion settings", body = AiView)))]
 pub async fn get_settings(State(st): State<AppState>) -> ApiResult<Json<AiView>> {
     Ok(Json(view(&st).await?))
 }
 
+/// Change Ion settings; save or clear a provider key (write-only).
+#[utoipa::path(
+    put,
+    path = "/api/v1/ai/settings",
+    tag = "ai",
+    request_body = AiSettingsPatch,
+    responses((status = 200, description = "Ion settings", body = AiView), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+)]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSettingsPatch>) -> ApiResult<Json<AiView>> {
     AiSettings::validate(&p).map_err(AppError::bad_request)?;
     let clear = p.clear_key == Some(true);
@@ -170,6 +183,15 @@ async fn ready(st: &AppState) -> ApiResult<&sqlx::PgPool> {
     Ok(pool)
 }
 
+/// Ask Ion. Answers as `text/event-stream` (events `start`, `delta`, `tool`, `proposal`,
+/// `done`, `error`; see docs/API.md "Ion").
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/chat",
+    tag = "ai",
+    request_body = agent::ChatInput,
+    responses((status = 200, description = "Server-sent events", content_type = "text/event-stream", body = String))
+)]
 pub async fn chat(State(st): State<AppState>, ApiJson(input): ApiJson<agent::ChatInput>) -> ApiResult<Response> {
     let prepared = agent::prepare(&st, input).await?;
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -187,18 +209,29 @@ pub async fn chat(State(st): State<AppState>, ApiJson(input): ApiJson<agent::Cha
 
 // ------------------------------------------------------------ conversations
 
+/// Recent Ion conversations.
+#[utoipa::path(get, path = "/api/v1/ai/conversations", tag = "ai", responses((status = 200, description = "Conversations", body = Vec<store::Conversation>)))]
 pub async fn list_conversations(State(st): State<AppState>) -> ApiResult<Json<Vec<store::Conversation>>> {
     let pool = ready(&st).await?;
     Ok(Json(crate::ai::history::History::of(&st, pool).list(50).await?))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = AiConversationDetail)]
 pub struct ConversationDetail {
     conversation: store::Conversation,
     messages: Vec<agent::MessageView>,
 }
 
-pub async fn get_conversation(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<ConversationDetail>> {
+/// One conversation with its messages.
+#[utoipa::path(
+    get,
+    path = "/api/v1/ai/conversations/{id}",
+    tag = "ai",
+    params(("id" = String, Path, pattern = "^[A-Za-z0-9_-]{1,64}$", description = "Conversation id")),
+    responses((status = 200, description = "The conversation", body = ConversationDetail), (status = 404, description = "No such conversation", body = crate::error::ErrorBody))
+)]
+pub async fn get_conversation(State(st): State<AppState>, Key(id): Key) -> ApiResult<Json<ConversationDetail>> {
     let pool = ready(&st).await?;
     let hist = crate::ai::history::History::of(&st, pool);
     let conversation = hist.get(&id).await?.ok_or_else(|| AppError::not_found("no such conversation"))?;
@@ -207,29 +240,61 @@ pub async fn get_conversation(State(st): State<AppState>, Path(id): Path<String>
     Ok(Json(ConversationDetail { messages: agent::view_messages(&st, &msgs, &props), conversation }))
 }
 
-pub async fn delete_conversation(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+/// Delete a conversation.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/ai/conversations/{id}",
+    tag = "ai",
+    params(("id" = String, Path, pattern = "^[A-Za-z0-9_-]{1,64}$", description = "Conversation id")),
+    responses((status = 204, description = "Deleted"), (status = 404, description = "No such conversation", body = crate::error::ErrorBody))
+)]
+pub async fn delete_conversation(State(st): State<AppState>, Key(id): Key) -> ApiResult<StatusCode> {
     let pool = ready(&st).await?;
     if crate::ai::history::History::of(&st, pool).delete(&id).await? { Ok(StatusCode::NO_CONTENT) } else { Err(AppError::not_found("no such conversation")) }
 }
 
 // ------------------------------------------------------------ proposals
 
-#[derive(Deserialize, Default)]
+/// `all` | `pending` | `applied` | `dismissed` | `undone` | `expired`
+#[derive(Deserialize, Clone, Copy, Debug, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProposalStatusFilter {
+    All,
+    Pending,
+    Applied,
+    Dismissed,
+    Undone,
+    Expired,
+}
+
+#[derive(Deserialize, Default, utoipa::IntoParams, garde::Validate)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct ProposalQuery {
-    status: Option<String>,
+    /// Default `all`.
+    #[garde(skip)]
+    #[param(inline)]
+    status: Option<ProposalStatusFilter>,
+    #[garde(custom(rules::key))]
+    #[param(pattern = "^[A-Za-z0-9_-]{1,64}$")]
     conversation_id: Option<String>,
 }
 
+/// Change proposals (newest first).
+#[utoipa::path(get, path = "/api/v1/ai/proposals", tag = "ai", params(ProposalQuery), responses((status = 200, description = "Proposals", body = Vec<store::ProposalView>)))]
 pub async fn list_proposals(State(st): State<AppState>, ApiQuery(q): ApiQuery<ProposalQuery>) -> ApiResult<Json<Vec<store::ProposalView>>> {
     let pool = ready(&st).await?;
     store::expire_proposals(pool).await?;
-    let status = q.status.as_deref().filter(|s| !s.is_empty() && *s != "all");
-    if let Some(s) = status
-        && !matches!(s, "pending" | "applied" | "dismissed" | "undone" | "expired")
-    {
-        return Err(AppError::bad_request("unknown status"));
-    }
-    let rows = store::list_proposals(pool, status, q.conversation_id.as_deref(), 100).await?;
+    let status = match q.status.unwrap_or(ProposalStatusFilter::All) {
+        ProposalStatusFilter::All => None,
+        ProposalStatusFilter::Pending => Some("pending"),
+        ProposalStatusFilter::Applied => Some("applied"),
+        ProposalStatusFilter::Dismissed => Some("dismissed"),
+        ProposalStatusFilter::Undone => Some("undone"),
+        ProposalStatusFilter::Expired => Some("expired"),
+    };
+    let conversation_id = q.conversation_id.as_deref().filter(|s| !s.is_empty());
+    let rows = store::list_proposals(pool, status, conversation_id, 100).await?;
     Ok(Json(rows.iter().map(|r| r.view()).collect()))
 }
 
@@ -237,30 +302,68 @@ fn actor(u: &Option<Extension<AuthUser>>) -> Option<String> {
     Some(u.as_ref().and_then(|e| e.0.0.clone()).unwrap_or_else(|| "user".into()))
 }
 
+/// Apply a proposal.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/proposals/{id}/apply",
+    tag = "ai",
+    params(("id" = String, Path, pattern = "^[A-Za-z0-9_-]{1,64}$", description = "Proposal id")),
+    responses(
+        (status = 200, description = "The proposal", body = store::ProposalView),
+        (status = 404, description = "No such proposal", body = crate::error::ErrorBody),
+        (status = 409, description = "The proposal is not in a state that allows this", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn apply_proposal(
     State(st): State<AppState>,
     user: Option<Extension<AuthUser>>,
-    Path(id): Path<String>,
+    Key(id): Key,
 ) -> ApiResult<Json<store::ProposalView>> {
     Ok(Json(proposals::apply(&st, &id, actor(&user).as_deref()).await?))
 }
 
+/// Dismiss a proposal.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/proposals/{id}/dismiss",
+    tag = "ai",
+    params(("id" = String, Path, pattern = "^[A-Za-z0-9_-]{1,64}$", description = "Proposal id")),
+    responses(
+        (status = 200, description = "The proposal", body = store::ProposalView),
+        (status = 404, description = "No such proposal", body = crate::error::ErrorBody),
+        (status = 409, description = "The proposal is not in a state that allows this", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn dismiss_proposal(
     State(st): State<AppState>,
     user: Option<Extension<AuthUser>>,
-    Path(id): Path<String>,
+    Key(id): Key,
 ) -> ApiResult<Json<store::ProposalView>> {
     Ok(Json(proposals::dismiss(&st, &id, actor(&user).as_deref()).await?))
 }
 
+/// Undo a proposal.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/proposals/{id}/undo",
+    tag = "ai",
+    params(("id" = String, Path, pattern = "^[A-Za-z0-9_-]{1,64}$", description = "Proposal id")),
+    responses(
+        (status = 200, description = "The proposal", body = store::ProposalView),
+        (status = 404, description = "No such proposal", body = crate::error::ErrorBody),
+        (status = 409, description = "The proposal is not in a state that allows this", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn undo_proposal(
     State(st): State<AppState>,
     user: Option<Extension<AuthUser>>,
-    Path(id): Path<String>,
+    Key(id): Key,
 ) -> ApiResult<Json<store::ProposalView>> {
     Ok(Json(proposals::undo(&st, &id, actor(&user).as_deref()).await?))
 }
 
+/// The AI audit log (tool calls, applies, undos), newest first.
+#[utoipa::path(get, path = "/api/v1/ai/audit", tag = "ai", responses((status = 200, description = "Audit entries", body = Vec<store::AuditEntry>)))]
 pub async fn audit(State(st): State<AppState>) -> ApiResult<Json<Vec<store::AuditEntry>>> {
     let pool = ready(&st).await?;
     Ok(Json(store::list_audit(pool, 200).await?))
@@ -268,24 +371,39 @@ pub async fn audit(State(st): State<AppState>) -> ApiResult<Json<Vec<store::Audi
 
 // ------------------------------------------------------------ MCP clients
 
+/// MCP clients (tokens are never returned after creation).
+#[utoipa::path(get, path = "/api/v1/ai/mcp/clients", tag = "ai", responses((status = 200, description = "Clients", body = Vec<store::McpClient>)))]
 pub async fn list_clients(State(st): State<AppState>) -> ApiResult<Json<Vec<store::McpClient>>> {
     let pool = ready(&st).await?;
     Ok(Json(store::list_clients(pool).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = McpClientInput)]
 pub struct NewClient {
+    /// 1..60 characters.
+    #[garde(length(chars, min = 1, max = 60), custom(rules::text))]
+    #[schema(min_length = 1, max_length = 60)]
     name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = McpClientCreated)]
 pub struct ClientCreated {
     client: store::McpClient,
     /// Shown once; only the argon2 hash is stored.
     token: String,
 }
 
+/// Create an MCP client; the token is shown once.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ai/mcp/clients",
+    tag = "ai",
+    request_body = NewClient,
+    responses((status = 201, description = "Created", body = ClientCreated))
+)]
 pub async fn create_client(State(st): State<AppState>, ApiJson(b): ApiJson<NewClient>) -> ApiResult<(StatusCode, Json<ClientCreated>)> {
     let name = b.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
@@ -303,7 +421,15 @@ pub async fn create_client(State(st): State<AppState>, ApiJson(b): ApiJson<NewCl
     Ok((StatusCode::CREATED, Json(ClientCreated { client, token })))
 }
 
-pub async fn revoke_client(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+/// Revoke an MCP client.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/ai/mcp/clients/{id}",
+    tag = "ai",
+    params(("id" = String, Path, pattern = "^[A-Za-z0-9_-]{1,64}$", description = "MCP client id")),
+    responses((status = 204, description = "Revoked"), (status = 404, description = "No such active client", body = crate::error::ErrorBody))
+)]
+pub async fn revoke_client(State(st): State<AppState>, Key(id): Key) -> ApiResult<StatusCode> {
     let pool = ready(&st).await?;
     if !store::revoke_client(pool, &id).await? {
         return Err(AppError::not_found("no such active MCP client"));

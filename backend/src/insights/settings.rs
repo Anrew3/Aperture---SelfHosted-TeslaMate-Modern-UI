@@ -12,7 +12,7 @@ use crate::{
 
 const KEY: &str = "insights";
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VehicleMode {
     /// Class picked from TeslaMate `cars.model`.
@@ -24,7 +24,7 @@ pub enum VehicleMode {
     Custom,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GradeChoice {
     #[default]
@@ -33,7 +33,7 @@ pub enum GradeChoice {
     Premium,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PriceSource {
     /// "My price": `petrol_price_per_l`.
@@ -43,7 +43,7 @@ pub enum PriceSource {
     Eia,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
 pub struct InsightSettings {
     /// Consecutive drives closer than this form one trip.
     pub trip_gap_hours: f64,
@@ -85,20 +85,37 @@ impl Default for InsightSettings {
     }
 }
 
-#[derive(Deserialize, Debug, Default, Clone, Copy)]
+#[derive(Deserialize, Debug, Default, Clone, Copy, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct InsightSettingsPatch {
+    #[garde(range(min = 0.5, max = 48.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.5, maximum = 48.0)]
     pub trip_gap_hours: Option<f64>,
+    #[garde(range(min = 10.0, max = 5000.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 10.0, maximum = 5000.0)]
     pub trip_min_km: Option<f64>,
+    #[garde(range(min = 0.0, max = 2000.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0, maximum = 2000.0)]
     pub grid_co2_g_per_kwh: Option<f64>,
+    #[garde(skip)]
     pub vehicle_mode: Option<VehicleMode>,
+    #[garde(skip)]
     pub vehicle_class: Option<ClassId>,
+    #[garde(range(min = 1.0, max = 40.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 1.0, maximum = 40.0)]
     pub petrol_l_per_100km: Option<f64>,
+    #[garde(skip)]
     pub fuel_grade: Option<GradeChoice>,
+    #[garde(skip)]
     pub fuel_price_source: Option<PriceSource>,
+    #[garde(range(min = 0.0, max = 20.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0, maximum = 20.0)]
     pub petrol_price_per_l: Option<f64>,
+    #[garde(skip)]
     pub eia_enabled: Option<bool>,
+    #[garde(skip)]
     pub eia_area: Option<EiaArea>,
+    #[garde(skip)]
     pub ecb_enabled: Option<bool>,
 }
 

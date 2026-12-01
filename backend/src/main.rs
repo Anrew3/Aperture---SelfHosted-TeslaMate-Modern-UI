@@ -47,6 +47,11 @@ async fn main() -> anyhow::Result<()> {
     if aperture::egress::init_ultra_secure_from_env() {
         tracing::warn!("Ultra Secure Mode is on (APERTURE_ULTRA_SECURE): no vehicle controls, no internet access");
     }
+    // View-only mode (APERTURE_VIEW_ONLY=on): no mutating route is registered, locked on.
+    if cfg.view_only {
+        aperture::ultra_secure::lock_view_only();
+        tracing::warn!("View-only mode is on (APERTURE_VIEW_ONLY): the API only reads");
+    }
     // Refuse to start if the compiled-in allowlist does not match the build fingerprint.
     let fingerprint = aperture::egress::verify_fingerprint()?;
     tracing::info!("egress policy fingerprint: {fingerprint}");

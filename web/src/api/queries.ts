@@ -405,7 +405,8 @@ export function usePriceSuggestionAction(id: number) {
 /** Car control as reported by Settings: `enabled` only when the backend was built with it AND it is switched on. */
 export function useCarControl() {
   const s = useSettings()
-  const enabled = s.data?.car_control === 'enabled'
+  // View-only mode refuses every command, so no command UI is offered.
+  const enabled = s.data?.car_control === 'enabled' && s.data?.view_only !== true
   return {
     enabled,
     reason: s.data?.car_control_reason ?? null,

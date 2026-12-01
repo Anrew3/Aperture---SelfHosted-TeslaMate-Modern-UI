@@ -19,7 +19,8 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = DcfcKeyView)]
 pub struct KeyView {
     configured: bool,
     source: Option<KeySource>,
@@ -29,7 +30,8 @@ pub struct KeyView {
     state_dir: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = DcfcSettings)]
 pub struct DcfcView {
     enabled: bool,
     mode: Mode,
@@ -66,6 +68,8 @@ async fn view(st: &AppState) -> DcfcView {
     }
 }
 
+/// DCFC Tracker settings. The key is never returned (only `last4`).
+#[utoipa::path(get, path = "/api/v1/integrations/dcfc", tag = "dcfc", responses((status = 200, description = "Settings", body = DcfcView)))]
 pub async fn get_settings(State(st): State<AppState>) -> Json<DcfcView> {
     Json(view(&st).await)
 }
@@ -81,6 +85,14 @@ fn not_writable(st: &AppState) -> AppError {
     )
 }
 
+/// Change DCFC Tracker settings; save or clear the API key (write-only).
+#[utoipa::path(
+    put,
+    path = "/api/v1/integrations/dcfc",
+    tag = "dcfc",
+    request_body = DcfcSettingsPatch,
+    responses((status = 200, description = "Settings", body = DcfcView), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+)]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<DcfcSettingsPatch>) -> ApiResult<Json<DcfcView>> {
     let clear = p.clear_key == Some(true);
     if clear && p.api_key.is_some() {
@@ -130,7 +142,8 @@ fn map_dcfc(e: DcfcError) -> AppError {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = DcfcTestResult)]
 pub struct TestResult {
     ok: bool,
     plan: String,
@@ -141,6 +154,12 @@ pub struct TestResult {
 }
 
 /// Validates the configured key with `GET /usage` (not counted against the quota).
+#[utoipa::path(
+    post,
+    path = "/api/v1/integrations/dcfc/test",
+    tag = "dcfc",
+    responses((status = 200, description = "The key works", body = TestResult), (status = 502, description = "`dcfc_unavailable`", body = crate::error::ErrorBody))
+)]
 pub async fn test(State(st): State<AppState>) -> ApiResult<Json<TestResult>> {
     let Some((key, _)) = dcfc::resolve_key(&st.cfg, &st.secrets) else {
         return Err(AppError::new(StatusCode::BAD_REQUEST, "dcfc_not_configured", "no DCFC Tracker API key is configured"));
@@ -166,11 +185,14 @@ async fn status_of(st: &AppState) -> dcfc::SyncStatus {
     st.dcfc.status(pool, s.enabled, configured).await
 }
 
+/// Background sync status.
+#[utoipa::path(get, path = "/api/v1/integrations/dcfc/status", tag = "dcfc", responses((status = 200, description = "Status", body = dcfc::SyncStatus)))]
 pub async fn status(State(st): State<AppState>) -> Json<dcfc::SyncStatus> {
     Json(status_of(&st).await)
 }
 
 /// Starts a run now (in the background) and returns 202 with the status.
+#[utoipa::path(post, path = "/api/v1/integrations/dcfc/sync", tag = "dcfc", responses((status = 202, description = "Started", body = dcfc::SyncStatus)))]
 pub async fn sync(State(st): State<AppState>) -> ApiResult<impl IntoResponse> {
     if dcfc::resolve_key(&st.cfg, &st.secrets).is_none() {
         return Err(AppError::new(StatusCode::BAD_REQUEST, "dcfc_not_configured", "no DCFC Tracker API key is configured"));
@@ -214,21 +236,65 @@ fn map_action(e: ActionError) -> AppError {
     }
 }
 
+/// The price suggestion for one charging session.
+#[utoipa::path(
+    get,
+    path = "/api/v1/charges/{id}/price-suggestion",
+    tag = "dcfc",
+    params(("id" = i64, Path, minimum = 1, description = "Charge id")),
+    responses((status = 200, description = "The suggestion", body = PriceSuggestion), (status = 404, description = "No suggestion", body = crate::error::ErrorBody))
+)]
 pub async fn get_suggestion(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<PriceSuggestion>> {
     let pool = ready(&st).await?;
     store::get(pool, id).await?.map(Json).ok_or_else(|| AppError::not_found("no price suggestion for this charge"))
 }
 
+/// Accept (apply the suggested cost).
+#[utoipa::path(
+    post,
+    path = "/api/v1/charges/{id}/price-suggestion/accept",
+    tag = "dcfc",
+    params(("id" = i64, Path, minimum = 1, description = "Charge id")),
+    responses(
+        (status = 200, description = "The suggestion", body = PriceSuggestion),
+        (status = 404, description = "No suggestion", body = crate::error::ErrorBody),
+        (status = 409, description = "`invalid_status`, `cost_already_set` or `cost_changed`", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn accept(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<PriceSuggestion>> {
     let pool = ready(&st).await?;
     store::accept(pool, id).await?.map(Json).map_err(map_action)
 }
 
+/// Reject.
+#[utoipa::path(
+    post,
+    path = "/api/v1/charges/{id}/price-suggestion/reject",
+    tag = "dcfc",
+    params(("id" = i64, Path, minimum = 1, description = "Charge id")),
+    responses(
+        (status = 200, description = "The suggestion", body = PriceSuggestion),
+        (status = 404, description = "No suggestion", body = crate::error::ErrorBody),
+        (status = 409, description = "`invalid_status`, `cost_already_set` or `cost_changed`", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn reject(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<PriceSuggestion>> {
     let pool = ready(&st).await?;
     store::reject(pool, id).await?.map(Json).map_err(map_action)
 }
 
+/// Undo an accept or reject.
+#[utoipa::path(
+    post,
+    path = "/api/v1/charges/{id}/price-suggestion/undo",
+    tag = "dcfc",
+    params(("id" = i64, Path, minimum = 1, description = "Charge id")),
+    responses(
+        (status = 200, description = "The suggestion", body = PriceSuggestion),
+        (status = 404, description = "No suggestion", body = crate::error::ErrorBody),
+        (status = 409, description = "`invalid_status`, `cost_already_set` or `cost_changed`", body = crate::error::ErrorBody),
+    )
+)]
 pub async fn undo(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<PriceSuggestion>> {
     let pool = ready(&st).await?;
     store::undo(pool, id).await?.map(Json).map_err(map_action)

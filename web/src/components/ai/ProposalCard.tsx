@@ -15,6 +15,7 @@ export function ProposalCard({
   busy,
   error,
   onAction,
+  readOnly = false,
   className,
 }: {
   proposal: AiProposal
@@ -22,6 +23,8 @@ export function ProposalCard({
   busy?: boolean
   error?: string | null
   onAction: (action: 'apply' | 'dismiss' | 'undo') => void
+  /** View-only mode: no Apply / Dismiss / Undo */
+  readOnly?: boolean
   className?: string
 }) {
   const rows = diffRows(p, currency)
@@ -64,7 +67,7 @@ export function ProposalCard({
       ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {p.status === 'pending' ? (
+        {readOnly ? null : p.status === 'pending' ? (
           <>
             <Button size="sm" disabled={busy} onClick={() => onAction('apply')}>
               <Check /> Apply

@@ -1,5 +1,6 @@
-//! Settings → Privacy & Security: Ultra Secure Mode, the Internet Access switch and the
-//! Vehicle Controls switch (docs/API.md "Ultra Secure Mode").
+//! Settings → Privacy & Security: Ultra Secure Mode, the Internet Access switch, the
+//! Vehicle Controls switch (docs/API.md "Ultra Secure Mode") and View-only mode
+//! (docs/API.md "View-only mode").
 //!
 //! Stored in `aperture.settings` under [`KEY`] and applied to two process-wide gates at
 //! startup and on every change:
@@ -7,10 +8,30 @@
 //!   itself ignores the call while `APERTURE_ULTRA_SECURE` locks it);
 //! - vehicle controls: [`crate::control::set_runtime_block`].
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{control::RuntimeBlock, settings::KvStore};
+use crate::{config::Config, control::RuntimeBlock, settings::KvStore};
+
+/// `APERTURE_VIEW_ONLY=on` (set once at startup by `main`).
+static VIEW_ONLY_ENV: AtomicBool = AtomicBool::new(false);
+
+/// Locks View-only mode on for the life of the process (`APERTURE_VIEW_ONLY=on`).
+pub fn lock_view_only() {
+    VIEW_ONLY_ENV.store(true, Ordering::SeqCst);
+}
+
+/// Whether `APERTURE_VIEW_ONLY=on` locked View-only mode at startup.
+pub fn view_only_env_locked() -> bool {
+    VIEW_ONLY_ENV.load(Ordering::SeqCst)
+}
+
+/// View-only mode in effect: forced by the environment, or switched on in Settings.
+pub async fn view_only_active(cfg: &Config, kv: &KvStore) -> bool {
+    cfg.view_only || SecurityState::load(kv).await.view_only
+}
 
 /// `aperture.settings` key.
 pub const KEY: &str = "security";
@@ -22,23 +43,34 @@ pub struct SecurityState {
     pub ultra_secure: bool,
     pub internet_access: bool,
     pub vehicle_controls: bool,
+    /// View-only mode: every mutating API route answers 403 `view_only`, except turning
+    /// this switch back off (with a confirmation).
+    pub view_only: bool,
 }
 
 impl Default for SecurityState {
     fn default() -> Self {
-        Self { ultra_secure: false, internet_access: true, vehicle_controls: true }
+        Self { ultra_secure: false, internet_access: true, vehicle_controls: true, view_only: false }
     }
 }
 
 /// `PUT /api/v1/security` body.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct SecurityPatch {
+    #[garde(skip)]
     pub ultra_secure: Option<bool>,
+    #[garde(skip)]
     pub internet_access: Option<bool>,
+    #[garde(skip)]
     pub vehicle_controls: Option<bool>,
+    /// Turning View-only mode off needs `confirm: true`.
+    #[garde(skip)]
+    pub view_only: Option<bool>,
+    /// `true` to confirm loosening a switch (Ultra Secure Mode or View-only mode off).
     #[serde(default)]
-    pub confirm: Option<Value>,
+    #[garde(skip)]
+    pub confirm: Option<bool>,
 }
 
 /// Why a patch was refused (mapped to HTTP by the handler).
@@ -46,8 +78,10 @@ pub struct SecurityPatch {
 pub enum PatchError {
     /// `APERTURE_ULTRA_SECURE=on`: nothing can be loosened (409 `ultra_secure_locked`).
     Locked,
-    /// Turning Ultra Secure off needs `confirm: true` (400 `confirmation_required`).
+    /// Turning Ultra Secure or View-only off needs `confirm: true` (400 `confirmation_required`).
     ConfirmationRequired,
+    /// View-only mode is on: the only accepted change is turning it off (403 `view_only`).
+    ViewOnly,
 }
 
 impl SecurityState {
@@ -68,6 +102,8 @@ impl SecurityState {
     pub fn controls_block(&self, env_locked: bool) -> Option<RuntimeBlock> {
         if env_locked || self.ultra_secure {
             Some(RuntimeBlock::UltraSecure)
+        } else if self.view_only {
+            Some(RuntimeBlock::ViewOnly)
         } else if !self.vehicle_controls {
             Some(RuntimeBlock::SwitchedOff)
         } else {
@@ -101,10 +137,23 @@ impl SecurityState {
 
     /// The new state after `p`, or why it is refused.
     pub fn patched(&self, p: &SecurityPatch, env_locked: bool) -> Result<Self, PatchError> {
+        if self.view_only {
+            let only_off = p.view_only == Some(false)
+                && p.ultra_secure.is_none()
+                && p.internet_access.is_none()
+                && p.vehicle_controls.is_none();
+            if !only_off {
+                return Err(PatchError::ViewOnly);
+            }
+            if p.confirm != Some(true) {
+                return Err(PatchError::ConfirmationRequired);
+            }
+            return Ok(Self { view_only: false, ..*self });
+        }
         if env_locked && (p.ultra_secure == Some(false) || p.internet_access == Some(true) || p.vehicle_controls == Some(true)) {
             return Err(PatchError::Locked);
         }
-        if self.ultra_secure && p.ultra_secure == Some(false) && p.confirm != Some(Value::Bool(true)) {
+        if self.ultra_secure && p.ultra_secure == Some(false) && p.confirm != Some(true) {
             return Err(PatchError::ConfirmationRequired);
         }
         let mut n = *self;
@@ -117,6 +166,9 @@ impl SecurityState {
         if let Some(v) = p.vehicle_controls {
             n.vehicle_controls = v;
         }
+        if let Some(v) = p.view_only {
+            n.view_only = v;
+        }
         Ok(n)
     }
 }
@@ -126,14 +178,14 @@ mod tests {
     use super::*;
 
     fn patch(u: Option<bool>, i: Option<bool>, v: Option<bool>, confirm: bool) -> SecurityPatch {
-        SecurityPatch { ultra_secure: u, internet_access: i, vehicle_controls: v, confirm: confirm.then_some(Value::Bool(true)) }
+        SecurityPatch { ultra_secure: u, internet_access: i, vehicle_controls: v, view_only: None, confirm: confirm.then_some(true) }
     }
 
     #[tokio::test]
     async fn persists_and_defaults() {
         let kv = KvStore::memory_only();
         assert_eq!(SecurityState::load(&kv).await, SecurityState::default());
-        let s = SecurityState { ultra_secure: true, internet_access: false, vehicle_controls: true };
+        let s = SecurityState { ultra_secure: true, internet_access: false, vehicle_controls: true, view_only: false };
         s.save(&kv).await;
         assert_eq!(SecurityState::load(&kv).await, s);
         // Missing fields fall back to the defaults; garbage falls back entirely.
@@ -172,7 +224,7 @@ mod tests {
         assert_eq!(off, d);
         // Sub-switches are independent and keep their value under Ultra Secure.
         let s = d.patched(&patch(None, Some(false), Some(false), false), false).unwrap();
-        assert_eq!(s, SecurityState { ultra_secure: false, internet_access: false, vehicle_controls: false });
+        assert_eq!(s, SecurityState { ultra_secure: false, internet_access: false, vehicle_controls: false, view_only: false });
         // A no-op "off" while already off needs nothing.
         assert!(d.patched(&patch(Some(false), None, None, false), false).is_ok());
     }
@@ -185,5 +237,28 @@ mod tests {
         }
         // Tightening is still accepted (it is stored for when the lock goes away).
         assert!(d.patched(&patch(Some(true), Some(false), Some(false), false), true).is_ok());
+    }
+
+    #[test]
+    fn view_only_only_accepts_turning_itself_off() {
+        let d = SecurityState::default();
+        let on = d.patched(&SecurityPatch { view_only: Some(true), ..Default::default() }, false).unwrap();
+        assert!(on.view_only);
+        assert_eq!(on.controls_block(false), Some(RuntimeBlock::ViewOnly));
+        // Nothing else can change while it is on.
+        for p in [
+            patch(Some(true), None, None, true),
+            patch(None, Some(false), None, true),
+            patch(None, None, Some(false), true),
+            SecurityPatch { view_only: Some(false), vehicle_controls: Some(true), confirm: Some(true), ..Default::default() },
+            SecurityPatch { view_only: Some(true), ..Default::default() },
+        ] {
+            assert_eq!(on.patched(&p, false), Err(PatchError::ViewOnly), "{p:?}");
+        }
+        // Turning it off needs the confirmation.
+        let off = SecurityPatch { view_only: Some(false), ..Default::default() };
+        assert_eq!(on.patched(&off, false), Err(PatchError::ConfirmationRequired));
+        let off = SecurityPatch { view_only: Some(false), confirm: Some(true), ..Default::default() };
+        assert_eq!(on.patched(&off, false).unwrap(), d);
     }
 }

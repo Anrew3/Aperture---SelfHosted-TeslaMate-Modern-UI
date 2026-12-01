@@ -15,6 +15,7 @@ const settings: Settings = {
   car_control: 'disabled',
   car_control_reason: 'disabled by environment',
   car_commands: [],
+  view_only: false,
 }
 const fleet = (over: Partial<TeslaFleetSettings> = {}): TeslaFleetSettings => ({
   provider: 'teslemetry', client_id: null, import_charging: true, overwrite_manual: false, fsd_enabled: true, daily_call_cap: 200, backfill_from: null,

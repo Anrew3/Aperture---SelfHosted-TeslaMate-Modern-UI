@@ -24,6 +24,7 @@ const baseSettings: Settings = {
   car_control: 'disabled',
   car_control_reason: 'disabled by environment',
   car_commands: [],
+  view_only: false,
 }
 
 function render(node: ReactNode, settings?: Settings) {

@@ -10,7 +10,7 @@ use crate::db::round;
 
 const MILE_KM: f64 = 1.609_344;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Confidence {
     Exact,
@@ -67,7 +67,7 @@ struct RawTable {
     wheels: Vec<RawWheel>,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Warranty {
     pub years: u32,
     /// `None` = unlimited distance.
@@ -75,7 +75,7 @@ pub struct Warranty {
     pub min_retention_pct: Option<f64>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VehicleSpec {
     pub id: String,
     pub label: String,
@@ -92,7 +92,7 @@ pub struct VehicleSpec {
     pub matched_on: Vec<&'static str>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct WheelSpec {
     pub wheel_type: String,
     pub diameter_in: Option<u8>,

@@ -4,7 +4,7 @@
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiJson, ApiQuery, Id, RangeQuery};
+use super::{ApiJson, ApiQuery, Id, WindowQuery};
 use crate::{
     db::cars,
     dcfc::KeySource,
@@ -20,7 +20,8 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = TeslaTokenView)]
 pub struct TokenView {
     configured: bool,
     source: Option<KeySource>,
@@ -28,7 +29,8 @@ pub struct TokenView {
 }
 
 /// `TeslaFleetSettings` in docs/API.md.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = TeslaFleetSettings)]
 pub struct FleetView {
     provider: ProviderId,
     client_id: Option<String>,
@@ -71,6 +73,8 @@ async fn view(st: &AppState) -> FleetView {
     }
 }
 
+/// Tesla connection settings. Tokens are never returned (only `last4`).
+#[utoipa::path(get, path = "/api/v1/integrations/tesla", tag = "tesla", responses((status = 200, description = "Settings", body = FleetView)))]
 pub async fn get_settings(State(st): State<AppState>) -> Json<FleetView> {
     Json(view(&st).await)
 }
@@ -83,6 +87,14 @@ fn not_writable(st: &AppState) -> AppError {
     )
 }
 
+/// Change Tesla connection settings; save or clear the token (write-only).
+#[utoipa::path(
+    put,
+    path = "/api/v1/integrations/tesla",
+    tag = "tesla",
+    request_body = FleetSettingsPatch,
+    responses((status = 200, description = "Settings", body = FleetView), (status = 409, description = "`key_set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+)]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<FleetSettingsPatch>) -> ApiResult<Json<FleetView>> {
     let clear = p.clear_token == Some(true);
     if clear && p.token.is_some() {
@@ -139,27 +151,42 @@ fn map_err(e: FleetError) -> AppError {
     }
 }
 
+/// Check the token against the selected provider.
+#[utoipa::path(
+    post,
+    path = "/api/v1/integrations/tesla/test",
+    tag = "tesla",
+    responses((status = 200, description = "The token works", body = fleet::TestResult), (status = 502, description = "`tesla_unavailable`", body = crate::error::ErrorBody))
+)]
 pub async fn test(State(st): State<AppState>) -> ApiResult<Json<fleet::TestResult>> {
     fleet::test(&st).await.map(Json).map_err(map_err)
 }
 
+/// Background sync status.
+#[utoipa::path(get, path = "/api/v1/integrations/tesla/status", tag = "tesla", responses((status = 200, description = "Status", body = fleet::Status)))]
 pub async fn status(State(st): State<AppState>) -> Json<fleet::Status> {
     Json(fleet::status(&st).await)
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = TeslaSyncInput)]
 pub struct SyncBody {
+    /// Restart the history import from `backfill_from`.
+    #[garde(skip)]
     backfill: Option<bool>,
 }
 
 /// Starts a run now (charging history + FSD history) in the background; 202 with the status.
-pub async fn sync(State(st): State<AppState>, body: axum::body::Bytes) -> ApiResult<impl IntoResponse> {
-    let b: SyncBody = if body.iter().all(u8::is_ascii_whitespace) {
-        SyncBody::default()
-    } else {
-        serde_json::from_slice(&body).map_err(|e| AppError::bad_request(format!("invalid body: {e}")))?
-    };
+/// The body is optional.
+#[utoipa::path(
+    post,
+    path = "/api/v1/integrations/tesla/sync",
+    tag = "tesla",
+    request_body(content = Option<SyncBody>, content_type = "application/json"),
+    responses((status = 202, description = "Started", body = fleet::Status))
+)]
+pub async fn sync(State(st): State<AppState>, super::ApiOptionalJson(b): super::ApiOptionalJson<SyncBody>) -> ApiResult<impl IntoResponse> {
     let restart = b.backfill.unwrap_or(false);
     let s = FleetSettings::load(&st.kv).await;
     if !fleet::configured(&st, &s) {
@@ -181,48 +208,94 @@ pub async fn sync(State(st): State<AppState>, body: axum::body::Bytes) -> ApiRes
     Ok((StatusCode::ACCEPTED, Json(fleet::status(&st).await)))
 }
 
+/// Re-match imported sessions to TeslaMate charges.
+#[utoipa::path(post, path = "/api/v1/integrations/tesla/rematch", tag = "tesla", responses((status = 200, description = "Result", body = fleet::RematchResult)))]
 pub async fn rematch(State(st): State<AppState>) -> ApiResult<Json<fleet::RematchResult>> {
     st.pool()?;
     fleet::rematch(&st).await.map(Json).map_err(AppError::internal)
 }
 
-#[derive(Deserialize, Default)]
+/// Match status of an imported session.
+#[derive(Deserialize, Clone, Copy, Debug, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = TeslaSessionStatus)]
+pub enum SessionStatus {
+    Applied,
+    Matched,
+    Unmatched,
+    Ambiguous,
+    SkippedManual,
+    NeedsFx,
+    NoCar,
+}
+
+impl SessionStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            SessionStatus::Applied => "applied",
+            SessionStatus::Matched => "matched",
+            SessionStatus::Unmatched => "unmatched",
+            SessionStatus::Ambiguous => "ambiguous",
+            SessionStatus::SkippedManual => "skipped_manual",
+            SessionStatus::NeedsFx => "needs_fx",
+            SessionStatus::NoCar => "no_car",
+        }
+    }
+}
+
+#[derive(Deserialize, Default, utoipa::IntoParams, garde::Validate)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct SessionsQuery {
-    status: Option<String>,
+    #[garde(skip)]
+    #[param(inline)]
+    status: Option<SessionStatus>,
+    /// 1..500, default 50.
+    #[garde(range(min = 1, max = 500))]
+    #[param(minimum = 1, maximum = 500)]
     limit: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = TeslaSessions)]
 pub struct Sessions {
     items: Vec<SessionView>,
 }
 
-const STATUSES: [&str; 7] = ["applied", "matched", "unmatched", "ambiguous", "skipped_manual", "needs_fx", "no_car"];
-
+/// Imported Tesla charging sessions, newest first.
+#[utoipa::path(get, path = "/api/v1/integrations/tesla/sessions", tag = "tesla", params(SessionsQuery), responses((status = 200, description = "Sessions", body = Sessions)))]
 pub async fn sessions(State(st): State<AppState>, ApiQuery(q): ApiQuery<SessionsQuery>) -> ApiResult<Json<Sessions>> {
     let limit = q.limit.unwrap_or(50);
-    if !(1..=500).contains(&limit) {
-        return Err(AppError::bad_request("limit must be 1..500"));
-    }
-    if let Some(s) = &q.status
-        && !STATUSES.contains(&s.as_str())
-    {
-        return Err(AppError::bad_request("unknown status"));
-    }
     let pool = st.pool()?;
     if !st.fleet.ensure_schema(pool, st.cfg.no_migrate).await {
         return Ok(Json(Sessions { items: vec![] }));
     }
-    Ok(Json(Sessions { items: store::list(pool, q.status.as_deref(), limit).await? }))
+    Ok(Json(Sessions { items: store::list(pool, q.status.map(SessionStatus::as_str), limit).await? }))
 }
 
+/// FSD miles of one drive.
+#[utoipa::path(
+    get,
+    path = "/api/v1/drives/{id}/fsd",
+    tag = "tesla",
+    params(("id" = i64, Path, minimum = 1, description = "Drive id")),
+    responses((status = 200, description = "FSD share", body = fleet::DriveFsd), (status = 404, description = "No such drive", body = crate::error::ErrorBody))
+)]
 pub async fn drive_fsd(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<fleet::DriveFsd>> {
     st.pool()?;
     fleet::drive_fsd(&st, id).await?.map(Json).ok_or_else(|| AppError::not_found("no such drive"))
 }
 
-pub async fn insights_fsd(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuery<RangeQuery>) -> ApiResult<Json<fleet::FsdSummary>> {
-    let (from, to) = q.window()?;
+/// FSD miles over a period.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cars/{id}/insights/fsd",
+    tag = "tesla",
+    params(("id" = i64, Path, minimum = 1, description = "Car id"), WindowQuery),
+    responses((status = 200, description = "FSD summary", body = fleet::FsdSummary), (status = 404, description = "No such car", body = crate::error::ErrorBody))
+)]
+pub async fn insights_fsd(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuery<WindowQuery>) -> ApiResult<Json<fleet::FsdSummary>> {
+    let (from, to) = q.window();
     let pool = st.pool()?;
     if !cars::exists(pool, car).await? {
         return Err(AppError::not_found("no such car"));
