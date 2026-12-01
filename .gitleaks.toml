@@ -23,6 +23,13 @@ description = "Tailscale 100.x CGNAT address"
 regex = '''\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'''
 
 [[rules]]
+id = "dcfc-api-key"
+description = "DCFC Tracker API key (tests use dcfc_test_… placeholders)"
+regex = '''\bdcfc_[A-Za-z0-9_-]{16,}'''
+[rules.allowlist]
+regexes = ['''dcfc_test_[A-Za-z0-9_-]*''', '''dcfc_(not_configured|plan_required|rate_limited|invalid_key|unavailable)''']
+
+[[rules]]
 id = "postgres-url-with-password"
 description = "Postgres URL with an inline password that is not a test placeholder"
 regex = '''postgres(ql)?://[^:/\s]+:[^@\s]{4,}@'''

@@ -80,6 +80,10 @@ pub struct Config {
     pub tiles_dir: PathBuf,
     /// Skip creating the `aperture` schema/table (in-memory app settings only).
     pub no_migrate: bool,
+    /// Writable state volume holding `secrets.env` (`APERTURE_STATE_DIR`, default `/data/state`).
+    pub state_dir: PathBuf,
+    /// `APERTURE_DCFC_API_KEY` from the real process env (beats `secrets.env`).
+    pub dcfc_api_key: Option<crate::secrets_file::Secret>,
 }
 
 impl fmt::Debug for Config {
@@ -98,6 +102,8 @@ impl fmt::Debug for Config {
             .field("logout_url", &self.logout_url)
             .field("tiles_dir", &self.tiles_dir)
             .field("no_migrate", &self.no_migrate)
+            .field("state_dir", &self.state_dir)
+            .field("dcfc_api_key", &self.dcfc_api_key.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -224,6 +230,16 @@ impl Config {
             None => None,
         };
 
+        let state_dir = PathBuf::from(get("APERTURE_STATE_DIR").unwrap_or_else(|| "/data/state".into()));
+        let dcfc_api_key = match get("APERTURE_DCFC_API_KEY") {
+            Some(k) => {
+                crate::secrets_file::validate_dcfc_key(&k)
+                    .map_err(|e| anyhow::anyhow!("APERTURE_DCFC_API_KEY is invalid: {e}"))?;
+                Some(crate::secrets_file::Secret::new(k))
+            }
+            None => None,
+        };
+
         match auth {
             AuthMode::None if !bind.ip().is_loopback() => {
                 bail!("APERTURE_AUTH=none is only allowed when APERTURE_BIND is a loopback address")
@@ -265,6 +281,8 @@ impl Config {
             logout_url,
             tiles_dir,
             no_migrate,
+            state_dir,
+            dcfc_api_key,
         })
     }
 
@@ -498,6 +516,17 @@ mod tests {
             cfg(&[("APERTURE_AUTH", "cloudflare_access"), ("APERTURE_CF_TEAM_DOMAIN", "bad/domain"), ("APERTURE_CF_AUD", "x")])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn state_dir_and_dcfc_key() {
+        let c = cfg(&[]).unwrap();
+        assert_eq!(c.state_dir, PathBuf::from("/data/state"));
+        assert!(c.dcfc_api_key.is_none());
+        let c = cfg(&[("APERTURE_DCFC_API_KEY", "dcfc_test_xxxxxxxxxxxx"), ("APERTURE_STATE_DIR", "/tmp/s")]).unwrap();
+        assert_eq!(c.state_dir, PathBuf::from("/tmp/s"));
+        assert!(!format!("{c:?}").contains("dcfc_test_xxxxxxxxxxxx"));
+        assert!(cfg(&[("APERTURE_DCFC_API_KEY", "not-a-key")]).is_err());
     }
 
     #[test]

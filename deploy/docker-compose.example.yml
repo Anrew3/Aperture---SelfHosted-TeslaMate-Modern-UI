@@ -43,8 +43,14 @@ services:
       # - APERTURE_ALLOWED_USERS=you@example.com
       # - APERTURE_PASSWORD_HASH=$$argon2id$$...   (password mode; $ doubled for compose)
       # - APERTURE_SESSION_SECRET=${APERTURE_SESSION_SECRET}
+      # Optional DCFC Tracker price fallback. Either set the key here (read-only in the UI)…
+      # - APERTURE_DCFC_API_KEY=${APERTURE_DCFC_API_KEY}
     volumes:
       - ./aperture/tiles:/data/tiles:ro        # optional offline basemap: basemap.pmtiles
+      # …or enter it in Settings: it is saved to ./aperture/state/secrets.env (mode 0600).
+      # This folder holds secrets: keep it out of git and back it up privately.
+      # Create it writable for the container user first: mkdir -p aperture/state && sudo chown 65532:65532 aperture/state
+      - ./aperture/state:/data/state
 
 volumes:
   aperture-ts-state:
