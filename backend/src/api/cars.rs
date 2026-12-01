@@ -32,7 +32,7 @@ pub async fn summary(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<c
     Ok(Json(cars::summary(pool, rk, id).await?))
 }
 
-async fn check_car(st: &AppState, id: i64) -> ApiResult<()> {
+pub(super) async fn check_car(st: &AppState, id: i64) -> ApiResult<()> {
     // Without a DB we cannot verify the car; accept any positive id.
     if let Some(pool) = &st.db {
         if !cars::exists(pool, id).await? {

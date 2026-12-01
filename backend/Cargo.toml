@@ -39,6 +39,13 @@ url = "2.5.9"
 # build.rs embeds the egress policy fingerprint (sha256 of src/egress.rs + allowlist).
 sha2 = "0.11.3"
 
+[features]
+default = []
+# Car commands through TeslaMateApi. OFF by default: without it the binary
+# contains no command code at all (read-only). Enable with
+# `cargo build --features car-control`, then also set APERTURE_CAR_CONTROL=on.
+car-control = []
+
 [dev-dependencies]
 http-body-util = "0.1.5"
 # Test-only: generates throwaway RSA keys to sign Cloudflare Access test tokens.

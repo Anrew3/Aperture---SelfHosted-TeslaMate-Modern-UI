@@ -184,6 +184,12 @@ pub struct DeparturePlan {
     pub days: Vec<u8>,
     pub timezone: String,
     pub target_soc: Option<u8>,
+    /// "Precondition before departure" (sent to the car only via a confirmed command).
+    #[serde(default)]
+    pub precondition: bool,
+    /// "Start charging so it's ready" (off-peak charging finished by departure).
+    #[serde(default)]
+    pub charge_ready: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -193,6 +199,10 @@ pub struct DeparturePlanInput {
     pub days: Vec<i64>,
     pub timezone: String,
     pub target_soc: Option<i64>,
+    #[serde(default)]
+    pub precondition: bool,
+    #[serde(default)]
+    pub charge_ready: bool,
 }
 
 impl DeparturePlan {
@@ -204,6 +214,8 @@ impl DeparturePlan {
             days: vec![1, 2, 3, 4, 5],
             timezone: "UTC".into(),
             target_soc: None,
+            precondition: false,
+            charge_ready: false,
         }
     }
 
@@ -244,7 +256,16 @@ impl DeparturePlan {
             Some(_) => return Err("target_soc must be 1..100 or null".into()),
             None => None,
         };
-        Ok(Self { car_id, enabled: i.enabled, time: i.time, days, timezone: i.timezone, target_soc })
+        Ok(Self {
+            car_id,
+            enabled: i.enabled,
+            time: i.time,
+            days,
+            timezone: i.timezone,
+            target_soc,
+            precondition: i.precondition,
+            charge_ready: i.charge_ready,
+        })
     }
 }
 
@@ -272,7 +293,15 @@ mod tests {
     use super::*;
 
     fn input(time: &str, days: Vec<i64>, tz: &str, soc: Option<i64>) -> DeparturePlanInput {
-        DeparturePlanInput { enabled: true, time: time.into(), days, timezone: tz.into(), target_soc: soc }
+        DeparturePlanInput {
+            enabled: true,
+            time: time.into(),
+            days,
+            timezone: tz.into(),
+            target_soc: soc,
+            precondition: false,
+            charge_ready: false,
+        }
     }
 
     #[test]

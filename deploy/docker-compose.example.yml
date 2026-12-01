@@ -45,6 +45,12 @@ services:
       # - APERTURE_SESSION_SECRET=${APERTURE_SESSION_SECRET}
       # Optional DCFC Tracker price fallback. Either set the key here (read-only in the UI)…
       # - APERTURE_DCFC_API_KEY=${APERTURE_DCFC_API_KEY}
+      # Car control (OFF by default; Aperture is read-only and cannot command the car).
+      # Needs an image built with --build-arg APERTURE_FEATURES=car-control AND these:
+      # - APERTURE_CAR_CONTROL=on
+      # - TESLAMATEAPI_URL=http://teslamateapi:8080
+      # - TESLAMATEAPI_TOKEN=${TESLAMATEAPI_TOKEN}            # TeslaMateApi's API_TOKEN
+      # - APERTURE_CAR_COMMANDS=charge_start,charge_stop,set_charge_limit   # optional, narrows the allowlist
     volumes:
       - ./aperture/tiles:/data/tiles:ro        # optional offline basemap: basemap.pmtiles
       # …or enter it in Settings: it is saved to ./aperture/state/secrets.env (mode 0600).

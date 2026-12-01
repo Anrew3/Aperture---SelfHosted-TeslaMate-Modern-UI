@@ -19,7 +19,11 @@ The single source of truth for `backend/` and `web/`. Change it here first.
 ```ts
 type ISO = string;
 
-interface Health { status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string; egress: EgressStatus }
+interface Health {
+  status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string;
+  egress: EgressStatus;
+  car_control: CarControlStatus; car_control_reason: CarControlReason | null /* null when enabled */;
+}
 // docs/NETWORK.md. external: public hosts Aperture may contact right now (e.g. "dcfctracker.com");
 // internal_allowed: internal clients are limited to private Docker-network addresses (always true);
 // internal: active internal purposes ("notifications" | "teslamate_api" | "ai_local"); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
@@ -41,6 +45,8 @@ interface Me {
 interface Settings {
   teslamate: { unit_of_length: "km" | "mi"; unit_of_temperature: "C" | "F"; preferred_range: "ideal" | "rated"; language: string };
   app: AppSettings;
+  car_control: CarControlStatus; car_control_reason: CarControlReason | null;
+  car_commands: CarCommandName[] /* allowlisted commands; [] when disabled */;
 }
 interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_default_resolution: number /* 6..11, default 9 */; theme: "system" | "dark" | "light" /* default "light" */ }
 
@@ -57,7 +63,11 @@ interface DeparturePlan {
   car_id: number; enabled: boolean;
   time: string /* "HH:MM" local to `timezone` */; days: number[] /* 0=Sun..6=Sat; empty = next occurrence only */;
   timezone: string /* IANA, sent by the browser */; target_soc: number | null /* null = use charge_limit_soc */;
+  precondition: boolean /* "Precondition before departure"; default false; only acted on when car control is enabled */;
+  charge_ready: boolean /* "Start charging so it's ready" (off-peak charging, done by departure); default false */;
 }
+// precondition/charge_ready are optional in the PUT body (default false). Saving the plan never sends a command:
+// the UI then asks for confirmation and sends `set_scheduled_departure` through the command endpoint.
 // Readiness is computed client-side from LiveState + Car.battery_capacity_kwh:
 // kwh_needed = max(0, target - battery_level)/100 × capacity; eta = now + kwh_needed / charger_power (or time_to_full_charge when target == limit)
 
@@ -200,6 +210,31 @@ interface DcfcStatus {
 }
 ```
 
+// ---- Car control (optional, off by default; see "Car control" below)
+type CarControlStatus = "enabled" | "disabled";
+type CarControlReason = "disabled by environment" | "not compiled in";
+type CarCommandName =
+  | "wake_up" | "charge_start" | "charge_stop" | "set_charge_limit" | "set_charging_amps"
+  | "charge_port_door_open" | "charge_port_door_close" | "auto_conditioning_start" | "auto_conditioning_stop"
+  | "set_temps" | "door_lock" | "door_unlock" | "honk_horn" | "flash_lights" | "set_scheduled_departure";
+// Typed params per command (any other command takes no params; extra keys are rejected with 400):
+//   set_charge_limit        { percent: 50..100 }
+//   set_charging_amps       { charging_amps: 1..48 }
+//   set_temps               { driver_temp: 15..28 (°C), passenger_temp?: 15..28 (defaults to driver_temp) }
+//   set_scheduled_departure { enable: boolean, departure_time: 0..1439 (minutes after local midnight),
+//                             preconditioning_enabled: boolean, off_peak_charging_enabled: boolean }
+interface CarCommandRequest { confirm: true; params?: Record<string, number | boolean> }
+interface CommandResult {
+  id: number /* audit log id */; car_id: number; command: CarCommandName;
+  ok: boolean /* the car accepted it (Tesla `response.result`) */; reason: string | null /* car/Tesla reason when !ok */;
+  at: ISO;
+}
+interface CommandLogEntry {
+  id: number; at: ISO; car_id: number; user: string | null; via: "ui" | string /* later: "agent" for applied AI proposals */;
+  command: CarCommandName; params: Record<string, number | boolean>;
+  result: "ok" | "failed" | "error" | "pending"; detail: string | null /* reason or error code */; duration_ms: number | null;
+}
+
 ## Endpoints
 
 | Method | Path | Returns | Notes |
@@ -239,6 +274,8 @@ interface DcfcStatus {
 | DELETE | `/api/v1/geofences/:id` | 204 | nulls references first (same as TeslaMate) |
 | POST | `/api/v1/geofences/impact` | `GeofenceImpact` | body `GeofenceInput & {id?: number}`; read-only preview |
 | POST | `/api/v1/geofences/:id/recalculate-costs` | `RecalcResult` | body `{dry_run: boolean, only_empty: boolean}` |
+| POST | `/api/v1/cars/:id/commands/:command` | `CommandResult` | **only registered when car control is enabled** (else 404). Body `CarCommandRequest`. See "Car control" |
+| GET | `/api/v1/commands/log` | `CommandLogEntry[]` | newest first, `?limit=` (default 50, max 500), `?car_id=`; only registered when car control is enabled |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
 | GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
 | GET | `/*` | SPA | `index.html` fallback for client routes |
@@ -274,6 +311,42 @@ interface DcfcStatus {
     currency USD; otherwise suggestions only.
   - Background job: every 15 min when enabled and configured (≤ 25 sessions/run, sequential, single in-flight request, stops when
     < 100 requests remain today), nightly retry (03:00 UTC) of sessions that found no price (≤ 5 attempts). 429 honours `Retry-After`.
+
+## Car control (TeslaMateApi, optional)
+
+Aperture is **read-only by default**. Sending commands to the car needs both layers switched on:
+
+1. **Compile time:** Cargo feature `car-control` (off by default). The default image has no command code at all.
+   `docker build .` → read-only image; `docker build --build-arg APERTURE_FEATURES=car-control .` → control-capable image.
+2. **Run time:** env `APERTURE_CAR_CONTROL=on` (default `off`; accepts `on|off|true|false|1|0`).
+
+When either layer is off: the command routes are not registered (404 like any unknown `/api` path), no TeslaMateApi
+client is built, `TESLAMATEAPI_URL` / `TESLAMATEAPI_TOKEN` / `APERTURE_CAR_COMMANDS` are never read, and `Health` /
+`Settings` report `car_control: "disabled"` with `car_control_reason` `"disabled by environment"` or `"not compiled in"`
+(`APERTURE_CAR_CONTROL=on` in a read-only image logs a warning and stays disabled). Startup logs one line either way.
+
+When enabled:
+- Env: `TESLAMATEAPI_URL` (e.g. `http://teslamateapi:8080`, required, `http(s)://`), `TESLAMATEAPI_TOKEN` (TeslaMateApi's
+  `API_TOKEN`, required, sent as `Authorization: Bearer`; never logged or returned), optional `APERTURE_CAR_COMMANDS`
+  (comma list of `CarCommandName`; narrows the allowlist, unknown names refuse startup; default = all of them),
+  optional `APERTURE_CAR_COMMAND_TIMEOUT_SECS` (default 20, 1..120).
+- Upstream (TeslaMateApi v1.25): `POST {TESLAMATEAPI_URL}/api/v1/cars/:id/command/:command` with the Tesla JSON body, and
+  `POST /api/v1/cars/:id/wake_up`. TeslaMateApi itself must have `ENABLE_COMMANDS=true` and allow the commands
+  (`COMMANDS_WAKE`, `COMMANDS_CHARGING`, `COMMANDS_CLIMATE`, `COMMANDS_DOORS`, `COMMANDS_ALERT`, or `COMMANDS_ALL`).
+- Safety, enforced in order: `X-Aperture: 1` (403 `csrf`) → known command (404 `unknown_command`) → allowlist
+  (403 `command_not_allowed`) → body `confirm: true` (400 `confirmation_required`) → typed params (400 `bad_request`)
+  → car exists (404) → at most one command per car per 3 s (429 `rate_limited`, `Retry-After`) → audit row written
+  (`aperture.command_log`, `pending`) → TeslaMateApi call → audit row updated.
+- Results: 200 `CommandResult` when the request reached Tesla (`ok: false` + `reason` when the car refused, e.g. asleep);
+  502 `teslamateapi_unauthorized` (TeslaMateApi 401: wrong token **or** the command is not in its `COMMANDS_*` allowlist),
+  502 `teslamateapi_commands_disabled` (TeslaMateApi 403: `ENABLE_COMMANDS` is not true), 502 `teslamateapi_error`
+  (other failures), 504 `teslamateapi_timeout`.
+- Audit: `aperture.command_log(id, at, car_id, user_name, via, command, params, result, detail, duration_ms)`; in memory
+  (last 500) when the database is not writable. Every attempt that passed validation is logged, including failures.
+- UI: shows no controls at all unless `Settings.car_control === "enabled"`, and only allowlisted commands. Every command
+  opens a confirmation sheet; `door_unlock` and `charge_port_door_open` need a second confirmation.
+- Service API (for the AI agent, later): `CarControl::execute(car_id, CarCommand, ConfirmedBy)` in `backend/src/control`.
+  An agent may only *propose* a command; it is executed when the user presses Apply, with `ConfirmedBy { user, via }`.
 
 ## Auth & SSO proxies
 

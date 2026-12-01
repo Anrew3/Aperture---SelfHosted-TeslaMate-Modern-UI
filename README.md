@@ -47,6 +47,26 @@ for you to confirm or apply it automatically. Only the backend contacts `dcfctra
 - **Key via environment:** `APERTURE_DCFC_API_KEY=dcfc_…` takes precedence and is shown read-only in Settings.
 - The key is never stored in the database, never returned by the API and never logged.
 
+### Car control through TeslaMateApi (optional, off by default)
+Aperture is **read-only** out of the box: it reads TeslaMate's database and MQTT and has no way to send anything
+to the car. Car commands (charge start/stop, charge limit and amps, charge port, climate, lock/unlock, wake,
+honk/flash, scheduled departure) are available through
+[TeslaMateApi](https://github.com/tobiasehlert/teslamateapi), behind **two** independent switches:
+
+| Layer | Off (default) | On |
+|---|---|---|
+| Image (compile time) | `docker build .` → no command code in the binary at all | `docker build --build-arg APERTURE_FEATURES=car-control .` (or `cargo build --features car-control`) |
+| Environment (run time) | `APERTURE_CAR_CONTROL` unset or `off` | `APERTURE_CAR_CONTROL=on` + `TESLAMATEAPI_URL=http://teslamateapi:8080` + `TESLAMATEAPI_TOKEN=<API_TOKEN>` |
+
+If either layer is off, the command endpoints don't exist (404), no TeslaMateApi client is created, the
+TeslaMateApi variables are not even read, and Settings shows "Read-only mode". To guarantee a container can
+never control the car, run the default image and leave `APERTURE_CAR_CONTROL` unset.
+
+When on: TeslaMateApi needs `ENABLE_COMMANDS=true` plus its own allowlist (`COMMANDS_CHARGING`, `COMMANDS_CLIMATE`,
+`COMMANDS_DOORS`, `COMMANDS_WAKE`, `COMMANDS_ALERT`). `APERTURE_CAR_COMMANDS=charge_start,charge_stop,…` narrows
+Aperture's side further. Every command needs a confirmation in the UI (unlock and opening the charge port need two),
+is rate-limited to one per car every 3 s, and is recorded in `aperture.command_log` (visible in Settings).
+
 ### Offline maps (optional)
 The app never contacts the internet except the APIs of features you turn on, from the backend only: `dcfctracker.com`
 when you configure a DCFC key, and Cloudflare's key endpoint in `cloudflare_access` mode. Notifications and

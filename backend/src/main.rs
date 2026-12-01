@@ -30,6 +30,8 @@ async fn main() -> anyhow::Result<()> {
         env!("CARGO_PKG_VERSION")
     );
 
+    aperture::control::log_startup(&cfg);
+
     let pool = cfg.db.clone().map(|opts| {
         let opts = opts
             .application_name("aperture")

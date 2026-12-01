@@ -17,7 +17,7 @@ TeslaMate's Docker network and is reached only over Tailscale.
 | F7 | **Geofence editor**: create, move, resize and delete geofences on a map. Set the cost per kWh or per minute and the session fee. See the impact before saving. Optionally recalculate past session costs | `geofences` (write) |
 
 Later (v2+): vampire drain, battery degradation, software update timeline, CSV export, PWA push
-notifications, car commands through the optional TeslaMateApi.
+notifications. Car commands through the optional TeslaMateApi are in §5c (off by default).
 
 ## 2. Key decisions
 
@@ -26,7 +26,7 @@ TeslaMate has no REST API of its own. The community *TeslaMateApi* mostly wraps 
 tables and adds car commands, which need Tesla tokens. Aperture does not need car commands in
 v1, so it reads **Postgres directly** (full SQL power for stats and heat maps) and subscribes to
 **TeslaMate's MQTT broker** for live state. This gives no extra moving parts and no Tesla
-credentials. A TeslaMateApi adapter can be added in v2 for commands only.
+credentials. A TeslaMateApi adapter is used for commands only, and only when explicitly enabled (§5c).
 
 ### 2.2 Separate container on the same Docker network (not inside TeslaMate's container)
 Putting it inside TeslaMate's image would break on every TeslaMate update and mix runtimes
@@ -193,6 +193,21 @@ Pro plan, 3,000 requests per day, at most 2 concurrent) fills in a charge's pric
   `GET /api/v1/charges/:id/price-suggestion`, `POST /api/v1/charges/:id/price-suggestion/{accept|reject}`,
   and `ChargeSummary.cost_source: "teslamate"|"geofence"|"manual"|"dcfc"|null`.
 
+## 5c. Car control through TeslaMateApi (opt-in, two kill switches)
+Owner requirement: a setting that **completely** disables car control, so the container can only read data.
+- **Compile time:** all command code lives in `backend/src/control/{client,command,service,store}.rs` and
+  `backend/src/api/commands.rs` behind the Cargo feature `car-control` (off by default). The Dockerfile takes
+  `ARG APERTURE_FEATURES=""`; the default image is read-only.
+- **Run time:** `APERTURE_CAR_CONTROL=off|on` (default off). Off (or not compiled in) → no routes, no client, the
+  TeslaMateApi env vars are never read, `Health`/`Settings` say `car_control: "disabled"` + reason, startup logs it.
+- **On:** `TESLAMATEAPI_URL`, `TESLAMATEAPI_TOKEN`, optional `APERTURE_CAR_COMMANDS` allowlist. Safety: `X-Aperture`,
+  body `confirm: true`, typed + range-checked params, 1 command / car / 3 s, audit row in `aperture.command_log`
+  before sending, double confirmation in the UI for unlock and charge-port-open.
+- **Departure planner:** optional "Precondition before departure" / "Start charging so it's ready" toggles, sent as
+  `set_scheduled_departure` after a confirmation; hidden unless car control is enabled.
+- **AI agent hook:** `CarControl::execute(car_id, cmd, ConfirmedBy)` is the single execution path; agents may only
+  propose commands that the user applies.
+
 ## 6. Public-repo secret policy (hard limit)
 The repo is public. No tokens, keys, passwords, hostnames, IPs, tailnet names, VINs or real coordinates are ever
 committed. These are enforced by: `CLAUDE.md` rules, `.gitignore` (env files, pmtiles, data), a gitleaks pre-commit hook
@@ -201,6 +216,7 @@ committed. These are enforced by: `CLAUDE.md` rules, `.gitignore` (env files, pm
 tunnel and credentials held outside the repo.
 
 ## 7. Risks / notes
+- **Car commands** are impossible in the default build and off by default at run time (§5c).
 - **Writes to TeslaMate's DB** are limited to geofences, geofence assignment and charge cost, the
   same fields TeslaMate's own UI edits. TeslaMate reads geofences from the DB on each lookup, so
   edits take effect for the next drive or charge without a restart.
