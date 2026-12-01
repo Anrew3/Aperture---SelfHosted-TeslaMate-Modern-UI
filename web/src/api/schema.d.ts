@@ -2808,6 +2808,52 @@ export interface components {
             counts: components["schemas"]["MirrorCounts"];
             /** @description Every finished drive/charge has its detail. */
             backfill_complete: boolean;
+            config_source?: components["schemas"]["MirrorConfigSource"] | null;
+            provider?: components["schemas"]["MirrorProvider"] | null;
+            /** @description Basic-auth user name (not a secret); null for bearer. */
+            user?: string | null;
+        };
+        /** @enum {string} */
+        MirrorConfigSource: "env" | "file" | "settings";
+        /** @enum {string} */
+        MirrorProvider: "myteslamate" | "teslamateapi";
+        /** @description `MirrorConfigInput` in docs/API.md (hand-added until `pnpm gen:api`). */
+        MirrorConfigInput: {
+            url: string;
+            auth: components["schemas"]["MirrorAuth"];
+            user?: string | null;
+            token: string;
+            reset?: boolean | null;
+        };
+        MirrorTestCar: {
+            /** Format: int64 */
+            id: number;
+            name?: string | null;
+        };
+        MirrorUnits: {
+            /** @enum {string} */
+            length: "km" | "mi";
+            /** @enum {string} */
+            temperature: "C" | "F";
+        };
+        /** @description `MirrorTestResult` in docs/API.md (hand-added until `pnpm gen:api`). */
+        MirrorTestResult: {
+            ok: boolean;
+            provider: components["schemas"]["MirrorProvider"];
+            cars: components["schemas"]["MirrorTestCar"][];
+            units?: components["schemas"]["MirrorUnits"] | null;
+            error?: string | null;
+            /** @enum {string|null} */
+            error_code?: "blocked" | "unauthorized" | "addon_off" | "unreachable" | "upstream" | null;
+        };
+        /** @enum {string} */
+        SetupState: "unconfigured" | "teslamate" | "myteslamate" | "teslamateapi";
+        /** @description `SetupStatus` in docs/API.md (hand-added until `pnpm gen:api`). */
+        SetupStatus: {
+            state: components["schemas"]["SetupState"];
+            can_configure_mirror: boolean;
+            encryption: boolean;
+            view_only: boolean;
         };
         /** @enum {string} */
         Mode: "suggest" | "auto";

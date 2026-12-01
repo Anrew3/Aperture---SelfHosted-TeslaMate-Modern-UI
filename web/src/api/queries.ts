@@ -1,8 +1,9 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { session } from '@/lib/session'
+import { providerOf } from '@/lib/mirror'
 import { api, type RangeQuery } from './client'
 import type {
-  AppSettings, Bucket, CarCommandName, DataSource, MirrorStatus, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
+  AppSettings, Bucket, CarCommandName, DataSource, MirrorConfigInput, MirrorProvider, MirrorStatus, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
   NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
@@ -29,6 +30,7 @@ export const qk = {
   dcfc: ['dcfc'] as const,
   dcfcStatus: ['dcfc', 'status'] as const,
   mirror: ['mirror'] as const,
+  setup: ['setup'] as const,
   tesla: ['tesla'] as const,
   teslaStatus: ['tesla', 'status'] as const,
   teslaSessions: (q: object) => ['tesla', 'sessions', q] as const,
@@ -274,6 +276,14 @@ export const useMirrorStatus = (enabled = true) =>
       return d.syncing ? 3_000 : d.backfill_complete ? 60_000 : 15_000
     },
   })
+/** The mirror's provider ("myteslamate" | "teslamateapi"), null in TeslaMate mode, undefined while loading. */
+export function useMirrorProvider(): MirrorProvider | null | undefined {
+  const source = useDataSource()
+  const m = useMirrorStatus(source === 'teslamateapi').data
+  if (source === undefined) return undefined
+  if (source !== 'teslamateapi') return null
+  return m ? providerOf(m) : undefined
+}
 /** "Sync now" (POST /mirror/sync); shared by the hook and its test. */
 export function syncMirrorOptions(qc: QueryClient) {
   return {
@@ -285,6 +295,39 @@ export function syncMirrorOptions(qc: QueryClient) {
 }
 export function useSyncMirror() {
   return useMutation(syncMirrorOptions(useQueryClient()))
+}
+
+// ---------------------------------------------------------------- First-run setup (MyTeslaMate)
+/** GET /setup; an older backend without it (404) means "configured" to the caller (isError). */
+export const useSetup = () => useQuery({ queryKey: qk.setup, queryFn: api.setup, retry: false, staleTime: 30_000 })
+/** POST /mirror/test: a dry run, stores nothing. */
+export const useTestMirror = () => useMutation({ mutationFn: (body: MirrorConfigInput) => api.testMirror(body) })
+/** After the data source changed: everything read from TeslaMate's data is stale. */
+function invalidateSourceChange(qc: QueryClient) {
+  for (const key of [qk.setup, qk.health, qk.settings, qk.cars, qk.geofences]) qc.invalidateQueries({ queryKey: key })
+  qc.invalidateQueries({ predicate: (q) => ['car', 'drive', 'charge', 'trip', 'fuel'].includes(String(q.queryKey[0])) })
+}
+/** PUT /mirror/config (409 mirror_not_empty: resend with `reset: true` after confirming). */
+export function useSaveMirrorConfig() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: MirrorConfigInput) => api.saveMirrorConfig(body),
+    onSuccess: (data: MirrorStatus) => {
+      qc.setQueryData(qk.mirror, data)
+      invalidateSourceChange(qc)
+    },
+  })
+}
+/** DELETE /mirror/config (UI-saved config only). */
+export function useDeleteMirrorConfig() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.deleteMirrorConfig(),
+    onSuccess: (data: MirrorStatus) => {
+      qc.setQueryData(qk.mirror, data)
+      invalidateSourceChange(qc)
+    },
+  })
 }
 
 // ---------------------------------------------------------------- Tesla Fleet connection
