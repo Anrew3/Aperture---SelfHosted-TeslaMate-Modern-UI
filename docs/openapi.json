@@ -11067,6 +11067,14 @@
           }
         }
       },
+      "BillingType": {
+        "type": "string",
+        "description": "OpenAPI: `per_kwh` | `per_minute` (stored as TeslaMate's text column).",
+        "enum": [
+          "per_kwh",
+          "per_minute"
+        ]
+      },
       "ByLocation": {
         "type": "object",
         "required": [
@@ -13716,7 +13724,7 @@
             "format": "double"
           },
           "billing_type": {
-            "type": "string"
+            "$ref": "#/components/schemas/BillingType"
           },
           "cost_per_unit": {
             "type": [
@@ -13822,8 +13830,7 @@
             "minimum": 1
           },
           "billing_type": {
-            "type": "string",
-            "pattern": "^(per_kwh|per_minute)$"
+            "$ref": "#/components/schemas/BillingType"
           },
           "cost_per_unit": {
             "type": [

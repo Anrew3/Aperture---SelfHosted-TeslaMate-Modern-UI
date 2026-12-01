@@ -26,6 +26,15 @@ pub struct GeofenceStats {
     pub drives_end: i64,
 }
 
+/// OpenAPI: `per_kwh` | `per_minute` (stored as TeslaMate's text column).
+#[derive(utoipa::ToSchema)]
+#[schema(as = BillingType, rename_all = "snake_case")]
+#[allow(dead_code)]
+pub enum BillingTypeSchema {
+    PerKwh,
+    PerMinute,
+}
+
 #[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct Geofence {
     pub id: i64,
@@ -33,6 +42,7 @@ pub struct Geofence {
     pub latitude: f64,
     pub longitude: f64,
     pub radius: f64,
+    #[schema(value_type = BillingTypeSchema)]
     pub billing_type: String,
     pub cost_per_unit: Option<f64>,
     pub session_fee: Option<f64>,
@@ -59,7 +69,7 @@ pub struct GeofenceInput {
     #[schema(minimum = 1.0, maximum = 32767.0)]
     pub radius: f64,
     #[garde(length(max = 10))]
-    #[schema(pattern = "^(per_kwh|per_minute)$")]
+    #[schema(value_type = BillingTypeSchema)]
     pub billing_type: String,
     #[garde(range(min = 0.0, max = 99999.9999), custom(crate::api::rules::finite))]
     #[schema(minimum = 0.0, maximum = 99999.9999)]
