@@ -22,9 +22,14 @@ const LABELS: Record<string, string> = {
   days: 'Days',
   timezone: 'Time zone',
   target_soc: 'Target charge',
+  command: 'Command',
+  percent: 'Charge limit',
+  charging_amps: 'Charging current',
+  driver_temp: 'Driver temperature',
+  passenger_temp: 'Passenger temperature',
 }
 const MONEY = new Set(['cost', 'cost_per_unit', 'session_fee'])
-const HIDDEN = new Set(['currency'])
+const HIDDEN = new Set(['currency', 'cost_source', 'suggestion'])
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 export interface DiffRow {
@@ -39,7 +44,9 @@ export function formatValue(key: string, v: unknown, currency: string): string {
   if (v === null || v === undefined) return key === 'cost' ? 'No cost' : '—'
   if (MONEY.has(key) && typeof v === 'number') return money(v, currency, { digits: 2 })
   if (key === 'radius_m' && typeof v === 'number') return `${Math.round(v)} m`
-  if (key === 'target_soc' && typeof v === 'number') return `${v}%`
+  if ((key === 'target_soc' || key === 'percent') && typeof v === 'number') return `${v}%`
+  if (key === 'charging_amps' && typeof v === 'number') return `${v} A`
+  if ((key === 'driver_temp' || key === 'passenger_temp') && typeof v === 'number') return `${v} °C`
   if ((key === 'latitude' || key === 'longitude') && typeof v === 'number') return v.toFixed(5)
   if (key === 'enabled' && typeof v === 'boolean') return v ? 'On' : 'Off'
   if (key === 'billing_type') return v === 'per_minute' ? 'Per minute' : 'Per kWh'
@@ -56,7 +63,8 @@ export function diffRows(p: Pick<AiProposal, 'before' | 'after'>, fallbackCurren
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => !HIDDEN.has(k))
   const rows = keys.map((k) => {
     const b = p.before && k in before ? formatValue(k, before[k], currency) : null
-    const a = p.after && k in after ? formatValue(k, after[k], currency) : null
+    // A field only in `before` is unchanged (e.g. context like charges assigned), unless the target is removed.
+    const a = p.after ? (k in after ? formatValue(k, after[k], currency) : b) : null
     return { key: k, label: LABELS[k] ?? k.replace(/_/g, ' '), before: b, after: a, changed: b !== a }
   })
   return [...rows.filter((r) => r.changed), ...rows.filter((r) => !r.changed)]

@@ -677,14 +677,15 @@ export interface NotificationTestResult {
   status: number
 }
 
-// ---- "Ask Aperture" AI assistant + MCP server (docs/API.md). Money in USD.
-export type AiModel = 'claude-opus-5-5' | 'claude-sonnet-5-5' | 'claude-haiku-5-5'
+// ---- Ion: the AI assistant + MCP server (docs/API.md). Money in USD.
+export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'local'
 export type AiEffort = 'low' | 'medium' | 'high'
 export interface AiModelInfo {
-  id: AiModel
+  id: string
   label: string
   input_usd_per_mtok: number
   output_usd_per_mtok: number
+  cache_read_usd_per_mtok: number | null
 }
 export interface AiUsage {
   /** "2026-11" (UTC) */
@@ -697,26 +698,44 @@ export interface AiUsage {
   output_tokens: number
   cache_read_tokens: number
   cache_write_tokens: number
+  /** calls to models without a known price (not counted in spent_usd) */
+  unpriced_requests: number
+}
+export interface AiProviderView {
+  id: AiProvider
+  label: string
+  /** fixed host; null for local */
+  host: string | null
+  key_required: boolean
+  key: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null }
+  model: string
+  models: AiModelInfo[]
+  priced: boolean
 }
 export interface AiSettings {
   enabled: boolean
-  model: AiModel
+  provider: AiProvider
+  model: string
+  local_url: string | null
   effort: AiEffort
   monthly_cap_usd: number
   share_precise_locations: boolean
   mcp_enabled: boolean
-  key: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null; writable: boolean; state_dir: string }
+  providers: AiProviderView[]
+  keys_writable: boolean
+  state_dir: string
   usage: AiUsage
-  models: AiModelInfo[]
 }
 export interface AiSettingsInput {
   enabled?: boolean
-  model?: AiModel
+  provider?: AiProvider
+  model?: string
+  local_url?: string
   effort?: AiEffort
   monthly_cap_usd?: number
   share_precise_locations?: boolean
   mcp_enabled?: boolean
-  /** write-only */
+  /** write-only, for `provider` (else the current one) */
   api_key?: string
   clear_key?: true
 }
@@ -752,7 +771,7 @@ export interface AiConversationDetail {
   messages: AiMessage[]
 }
 
-export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'dcfc_accept' | 'departure_plan'
+export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'dcfc_accept' | 'departure_plan' | 'car_command'
 export type AiProposalStatus = 'pending' | 'applied' | 'dismissed' | 'undone' | 'expired'
 export interface AiProposal {
   id: string

@@ -21,6 +21,8 @@ import { DcfcSection } from '@/components/settings/DcfcSection'
 import { CarControlSection } from '@/components/settings/CarControlSection'
 import { InsightsSection } from '@/components/settings/InsightsSection'
 import { NotificationsSection } from '@/components/settings/NotificationsSection'
+import { IonSection } from '@/components/settings/IonSection'
+import { McpSection } from '@/components/settings/McpSection'
 
 export const Route = createFileRoute('/settings')({ component: SettingsPage })
 
@@ -178,6 +180,8 @@ function SettingsPage() {
         </CardBody>
       </Card>
 
+      <IonSection />
+      <McpSection />
       <InsightsSection />
       <NotificationsSection />
       <DcfcSection />

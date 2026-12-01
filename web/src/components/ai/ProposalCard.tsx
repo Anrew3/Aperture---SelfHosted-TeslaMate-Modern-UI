@@ -78,7 +78,7 @@ export function ProposalCard({
             <RotateCcw /> Undo
           </Button>
         ) : null}
-        <span className="ml-auto text-[11px] text-subtle">{p.source === 'mcp' ? p.source_label : 'Ask Aperture'}</span>
+        <span className="ml-auto text-[11px] text-subtle">{p.source === 'mcp' ? p.source_label : 'Ion'}</span>
       </div>
       {error ? <div className="mt-2 text-xs text-danger">{error}</div> : null}
     </div>

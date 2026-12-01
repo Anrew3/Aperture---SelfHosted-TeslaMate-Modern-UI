@@ -6,6 +6,8 @@ import { NAV } from './nav'
 import { CarSelector } from './CarSelector'
 import { ThemeToggle } from './ThemeToggle'
 import { CommandPalette } from './CommandPalette'
+import { AskProvider } from '@/components/ai/ask-context'
+import { AskButton, AskSheet } from '@/components/ai/AskSheet'
 import { SessionBanner } from './SessionBanner'
 import { UserMenu } from './UserMenu'
 
@@ -17,6 +19,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to))
 
   return (
+    <AskProvider>
     <div className="flex min-h-full flex-col">
       <header data-noprint className={cn('sticky top-0 z-30 h-[52px] border-b border-line', navGlass)}>
         <div className="mx-auto grid h-full max-w-[1200px] grid-cols-[1fr_auto] items-center md:grid-cols-[1fr_auto_1fr] gap-4 px-5">
@@ -73,6 +76,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </nav>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <AskButton />
+      <AskSheet />
     </div>
+    </AskProvider>
   )
 }
