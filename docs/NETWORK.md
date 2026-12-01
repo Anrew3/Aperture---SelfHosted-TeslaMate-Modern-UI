@@ -3,8 +3,8 @@
 Aperture talks to TeslaMate's database and MQTT broker on your Docker network. Outbound HTTP is limited to two
 kinds of destination, and the limit is enforced in code by `backend/src/egress.rs`:
 
-- **Internet:** only the APIs of features you turned on. Today that is DCFC Tracker, and Cloudflare's key endpoint in
-  `cloudflare_access` mode. The AI agent's provider API will follow the same rule.
+- **Internet:** only the APIs of features you turned on: DCFC Tracker, the AI provider you selected for the
+  assistant (Ion), and Cloudflare's key endpoint in `cloudflare_access` mode.
 - **Your Docker network:** notifications (ntfy or a webhook) and TeslaMateApi. These never reach the internet.
 
 ## What is allowed
@@ -12,11 +12,16 @@ kinds of destination, and the limit is enforced in code by `backend/src/egress.r
 | Purpose | Kind | May reach | Active when |
 |---|---|---|---|
 | DCFC Tracker | external | `https://dcfctracker.com` (port 443) | a DCFC API key is configured |
-| AI provider | external | `https://api.anthropic.com` (port 443) | an AI provider is configured |
+| AI provider: Anthropic | external | `https://api.anthropic.com` (port 443) | selected in settings |
+| AI provider: OpenAI | external | `https://api.openai.com` (port 443) | selected in settings |
+| AI provider: Google Gemini | external | `https://generativelanguage.googleapis.com` (port 443) | selected in settings |
+| AI provider: Local (Ollama / OpenAI-compatible) | internal | private addresses on the Docker network (or tailnet with the flag) | selected in settings |
 | Cloudflare Access keys | external | `https://<team>.cloudflareaccess.com` (port 443) | `APERTURE_AUTH=cloudflare_access` |
 | Notifications (ntfy / webhook) | internal | private addresses on the Docker network | a notification URL is saved |
 | TeslaMateApi | internal | private addresses on the Docker network | a TeslaMateApi URL is saved |
 
+- Only the AI provider selected in settings is active. A client for any other provider can't be built, and an existing
+  one stops sending when the selection changes. External providers have no configurable base URL.
 - **External** clients reach only their exact host name over HTTPS on port 443, with rustls and the bundled Mozilla
   roots. That host must also resolve to a public IP address, so a DNS answer pointing at your LAN is refused.
 - **Internal** clients reach only private addresses: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and IPv6
@@ -51,9 +56,22 @@ kinds of destination, and the limit is enforced in code by `backend/src/egress.r
 - **Checked when you save.** A notification, webhook or TeslaMateApi URL must parse, use `http` or `https`, and
   resolve to an allowed private address. Otherwise the save fails with `400 egress_blocked`:
   *"Notifications can only be sent to services on your private Docker network (e.g. http://ntfy:80/topic)"*.
-- **Visible.** At startup Aperture logs one line, for example
-  `egress: external=[dcfctracker.com] internal=[] tailnet=off`. `GET /api/v1/health` reports the same information
-  as `egress`.
+- **Visible.** At startup Aperture logs, for example,
+  `egress: external=[dcfctracker.com,api.openai.com] internal=[] ai=api.openai.com tailnet=off`.
+  `GET /api/v1/health` reports the same information as `egress`.
+
+## Integrity and fingerprint
+
+- `security/egress.lock` pins the sha256 of `backend/src/egress.rs` and the external allowlist. The pre-commit hook
+  and the CI job `egress-integrity` run `scripts/check-egress-lock.sh`, and fail if either changed without a lock
+  update. `.github/CODEOWNERS` makes the owner the required reviewer for `egress.rs`, `security/`, the hooks and
+  the workflows.
+- `backend/build.rs` embeds a fingerprint: sha256 over the source hash and the allowlist. At startup the binary logs
+  `egress policy fingerprint: <hex>`, derives the value again from its compiled-in allowlist, and refuses to start if
+  the two differ. `GET /api/v1/health` returns it as `egress.fingerprint`.
+- **Check your build:** compare `egress.fingerprint` (or the startup log line) with the value published in the
+  release notes, which is the `fingerprint` line of `security/egress.lock` for that release. A different value means
+  the binary was built from a modified network policy.
 
 Tests reach their mock servers over loopback with a debug-build-only switch (`egress::testing::allow_loopback`).
 That switch is not compiled into release builds, so the release image can never reach loopback.

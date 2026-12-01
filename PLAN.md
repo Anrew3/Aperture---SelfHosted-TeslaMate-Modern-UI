@@ -54,13 +54,18 @@ Auth modes (`APERTURE_AUTH`):
 "ntfy or a webhook both stay on the backend and only communicate with their appropriate other containers or other
 things on that Docker network. The only outgoing internet traffic should be the DCFC API and whatever agent API the
 user is using." This is enforced in `backend/src/egress.rs` (docs/NETWORK.md):
-- `egress::external(Purpose)` (`DcfcTracker` → `dcfctracker.com`, `AiProvider` → `api.anthropic.com`) and
-  `egress::cloudflare_jwks(team)` reach only their exact host, over HTTPS on port 443, and only at public IPs.
+- `egress::external(Purpose)` (`DcfcTracker` → `dcfctracker.com`; `AiProvider(Anthropic | OpenAi | Gemini)` →
+  `api.anthropic.com` / `api.openai.com` / `generativelanguage.googleapis.com`, only the provider selected in
+  settings, no custom base URL) and `egress::cloudflare_jwks(team)` reach only their exact host, over HTTPS on
+  port 443, and only at public IPs. `AiProvider(Local)` (Ollama / OpenAI-compatible) is internal only.
 - `egress::internal(Purpose)` (`Notifications`, `TeslaMateApi`) reaches only RFC 1918 and `fd00::/8` addresses.
   Tailnet `100.64.0.0/10` is allowed only with `APERTURE_EGRESS_ALLOW_TAILNET=1`.
 - Loopback, link-local, metadata, multicast and `0.0.0.0` are always refused. The check runs in a DNS resolver
   at connect time, redirects are off, and env proxies are ignored (`APERTURE_EGRESS_PROXY` only).
 - Saved internal URLs are validated (`400 egress_blocked`). Clippy forbids building a reqwest client elsewhere.
+- Integrity: `security/egress.lock` pins the sha256 of `egress.rs` and the allowlist (pre-commit + CI job
+  `egress-integrity`, CODEOWNERS review). The binary embeds a build fingerprint, logs it, refuses to start on a
+  mismatch, and reports it in `/api/v1/health`.
 
 ### 2.4 Fully offline at runtime
 - No CDN fonts, scripts or tiles. Everything is bundled into the binary (`rust-embed`).

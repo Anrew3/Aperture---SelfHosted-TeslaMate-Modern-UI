@@ -98,7 +98,12 @@ async fn read_endpoints() {
     assert_eq!(h["status"], "ok");
     assert_eq!(h["teslamate_schema_version"], "20261102130000");
     // No DCFC key, no Cloudflare mode: no external egress at all.
-    assert_eq!(h["egress"], json!({ "external": [], "internal_allowed": true, "internal": [], "tailnet": false }));
+    assert_eq!(h["egress"]["external"], json!([]));
+    assert_eq!(h["egress"]["internal"], json!([]));
+    assert_eq!(h["egress"]["internal_allowed"], true);
+    assert_eq!(h["egress"]["tailnet"], false);
+    assert_eq!(h["egress"]["ai_provider"], Value::Null);
+    assert_eq!(h["egress"]["fingerprint"], aperture::egress::BUILD_FINGERPRINT);
 
     let cars = get(&app, "/api/v1/cars").await;
     assert_eq!(cars.as_array().unwrap().len(), 1);

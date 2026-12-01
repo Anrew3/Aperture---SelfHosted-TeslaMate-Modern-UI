@@ -7,6 +7,8 @@ if ! command -v gitleaks >/dev/null 2>&1; then
   exit 1
 fi
 gitleaks git --staged --redact --no-banner --config .gitleaks.toml
+# The egress policy (backend/src/egress.rs + allowlist) must match security/egress.lock.
+scripts/check-egress-lock.sh >/dev/null
 # Never commit env files, pmtiles, or anything under data/
 if git diff --cached --name-only | grep -E '(^|/)\.env($|\.)|\.pmtiles$|^data/' | grep -v '\.env\.example$'; then
   echo "pre-commit: refusing to commit env/data files listed above." >&2

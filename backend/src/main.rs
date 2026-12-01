@@ -17,6 +17,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cfg = Config::from_env()?;
+    // Refuse to start if the compiled-in allowlist does not match the build fingerprint.
+    let fingerprint = aperture::egress::verify_fingerprint()?;
+    tracing::info!("egress policy fingerprint: {fingerprint}");
     aperture::egress::init_from_env()?;
     tracing::info!(
         bind = %cfg.bind,

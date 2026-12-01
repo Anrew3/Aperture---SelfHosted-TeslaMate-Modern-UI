@@ -47,19 +47,88 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a save-time URL check waits for DNS.
 const VALIDATE_DNS_TIMEOUT: Duration = Duration::from_secs(3);
 const USER_AGENT: &str = concat!("aperture/", env!("CARGO_PKG_VERSION"));
-const CF_ACCESS_SUFFIX: &str = ".cloudflareaccess.com";
 /// AWS IMDS over IPv6 (inside `fd00::/8`, so it needs an explicit block).
 const AWS_V6_METADATA: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
 
+// --------------------------------------------------------------- allowlist
+
+// The canonical external allowlist: `(key, host)`. build.rs parses the lines
+// between the markers into the build fingerprint, and
+// scripts/check-egress-lock.sh compares them with security/egress.lock.
+// Keep one entry per line in exactly this form.
+// egress-allowlist:begin
+pub const EXTERNAL_ALLOWLIST: &[(&str, &str)] = &[
+    ("dcfc_tracker", "dcfctracker.com"),
+    ("ai_anthropic", "api.anthropic.com"),
+    ("ai_openai", "api.openai.com"),
+    ("ai_gemini", "generativelanguage.googleapis.com"),
+    ("cloudflare_jwks", "*.cloudflareaccess.com"),
+];
+// egress-allowlist:end
+
+fn allowlisted(key: &str) -> &'static str {
+    EXTERNAL_ALLOWLIST.iter().find(|(k, _)| *k == key).map(|(_, h)| *h).expect("key in EXTERNAL_ALLOWLIST")
+}
+
+fn cf_access_suffix() -> &'static str {
+    allowlisted("cloudflare_jwks").trim_start_matches('*')
+}
+
 // ---------------------------------------------------------------- purposes
+
+/// The assistant's ("Ion") model provider. Only the one selected in settings is active
+/// (see [`select_ai_provider`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AiProvider {
+    /// External: `api.anthropic.com`.
+    Anthropic,
+    /// External: `api.openai.com`.
+    OpenAi,
+    /// External: `generativelanguage.googleapis.com`.
+    Gemini,
+    /// Internal: an Ollama / OpenAI-compatible server on the Docker network (or tailnet with the flag).
+    Local,
+}
+
+impl AiProvider {
+    pub const ALL: [AiProvider; 4] = [AiProvider::Anthropic, AiProvider::OpenAi, AiProvider::Gemini, AiProvider::Local];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AiProvider::Anthropic => "anthropic",
+            AiProvider::OpenAi => "openai",
+            AiProvider::Gemini => "gemini",
+            AiProvider::Local => "local",
+        }
+    }
+
+    /// The fixed public host (`None` for `Local`, which is internal).
+    pub fn host(self) -> Option<&'static str> {
+        match self {
+            AiProvider::Anthropic => Some(allowlisted("ai_anthropic")),
+            AiProvider::OpenAi => Some(allowlisted("ai_openai")),
+            AiProvider::Gemini => Some(allowlisted("ai_gemini")),
+            AiProvider::Local => None,
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            AiProvider::Anthropic => 1,
+            AiProvider::OpenAi => 2,
+            AiProvider::Gemini => 3,
+            AiProvider::Local => 4,
+        }
+    }
+}
 
 /// Why a client talks to the network. Each purpose is either external or internal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
     /// External: `dcfctracker.com` (only used once an API key is configured).
     DcfcTracker,
-    /// External: `api.anthropic.com` (only used once an AI provider is configured).
-    AiProvider,
+    /// The selected AI provider: external with a fixed host, or internal for `Local`.
+    AiProvider(AiProvider),
     /// External: `<team>.cloudflareaccess.com`, only in `cloudflare_access` auth mode.
     /// Build it with [`cloudflare_jwks`].
     CloudflareJwks,
@@ -73,7 +142,10 @@ impl Purpose {
     pub fn as_str(self) -> &'static str {
         match self {
             Purpose::DcfcTracker => "dcfc_tracker",
-            Purpose::AiProvider => "ai_provider",
+            Purpose::AiProvider(AiProvider::Anthropic) => "ai_anthropic",
+            Purpose::AiProvider(AiProvider::OpenAi) => "ai_openai",
+            Purpose::AiProvider(AiProvider::Gemini) => "ai_gemini",
+            Purpose::AiProvider(AiProvider::Local) => "ai_local",
             Purpose::CloudflareJwks => "cloudflare_jwks",
             Purpose::Notifications => "notifications",
             Purpose::TeslaMateApi => "teslamate_api",
@@ -81,14 +153,19 @@ impl Purpose {
     }
 
     pub fn is_external(self) -> bool {
-        matches!(self, Purpose::DcfcTracker | Purpose::AiProvider | Purpose::CloudflareJwks)
+        match self {
+            Purpose::DcfcTracker | Purpose::CloudflareJwks => true,
+            Purpose::AiProvider(p) => p != AiProvider::Local,
+            Purpose::Notifications | Purpose::TeslaMateApi => false,
+        }
     }
 
-    /// The fixed public host of an external purpose (`None` for Cloudflare, whose host is per team).
+    /// The fixed public host of an external purpose (`None` for Cloudflare, whose host is
+    /// per team, and for internal purposes).
     pub fn fixed_host(self) -> Option<&'static str> {
         match self {
-            Purpose::DcfcTracker => Some("dcfctracker.com"),
-            Purpose::AiProvider => Some("api.anthropic.com"),
+            Purpose::DcfcTracker => Some(allowlisted("dcfc_tracker")),
+            Purpose::AiProvider(p) => p.host(),
             _ => None,
         }
     }
@@ -102,6 +179,9 @@ impl Purpose {
             Purpose::TeslaMateApi => {
                 "TeslaMateApi must be a service on your private Docker network (e.g. http://teslamateapi:8080)"
             }
+            Purpose::AiProvider(AiProvider::Local) => {
+                "A local AI server must be on your private Docker network (e.g. http://ollama:11434)"
+            }
             _ => "This address is not allowed by Aperture's network policy",
         }
     }
@@ -109,7 +189,7 @@ impl Purpose {
     fn total_timeout(self) -> Duration {
         match self {
             Purpose::CloudflareJwks => Duration::from_secs(5),
-            Purpose::AiProvider => Duration::from_secs(300),
+            Purpose::AiProvider(_) => Duration::from_secs(300),
             Purpose::DcfcTracker => Duration::from_secs(20),
             Purpose::Notifications | Purpose::TeslaMateApi => Duration::from_secs(15),
         }
@@ -117,10 +197,68 @@ impl Purpose {
 
     fn read_timeout(self) -> Duration {
         match self {
-            Purpose::AiProvider => Duration::from_secs(120),
+            Purpose::AiProvider(_) => Duration::from_secs(120),
             p => p.total_timeout(),
         }
     }
+}
+
+// ------------------------------------------------------- AI selection
+
+/// 0 = none, else [`AiProvider::code`].
+static AI_SELECTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Records the AI provider selected in settings (`None` = assistant off). Call it when
+/// settings load and on every change. AI clients for any other provider can't be built,
+/// and existing ones stop sending.
+pub fn select_ai_provider(p: Option<AiProvider>) {
+    AI_SELECTED.store(p.map_or(0, AiProvider::code), std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The AI provider currently selected in settings.
+pub fn selected_ai_provider() -> Option<AiProvider> {
+    let c = AI_SELECTED.load(std::sync::atomic::Ordering::SeqCst);
+    AiProvider::ALL.into_iter().find(|p| p.code() == c)
+}
+
+fn check_ai_selected(purpose: Purpose) -> Result<(), EgressError> {
+    match purpose {
+        Purpose::AiProvider(p) if selected_ai_provider() != Some(p) => {
+            Err(blocked(purpose, format!("{} is not the AI provider selected in settings", p.as_str())))
+        }
+        _ => Ok(()),
+    }
+}
+
+// ------------------------------------------------------------- fingerprint
+
+/// sha256 of `egress.rs` at build time (build.rs).
+pub const SOURCE_SHA256: &str = env!("APERTURE_EGRESS_SRC_SHA256");
+/// Fingerprint computed by build.rs from the source hash and the allowlist it parsed.
+pub const BUILD_FINGERPRINT: &str = env!("APERTURE_EGRESS_FINGERPRINT");
+
+/// `sha256("aperture-egress-v1\n" + source_sha256 + "\n" + "key host\n"…)`, hex.
+/// Must match build.rs and scripts/check-egress-lock.sh.
+pub fn fingerprint_of(source_sha256: &str, allowlist: &[(&str, &str)]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(format!("aperture-egress-v1\n{source_sha256}\n"));
+    for (k, v) in allowlist {
+        h.update(format!("{k} {v}\n"));
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The fingerprint re-derived from the compiled-in allowlist. Startup refuses to run
+/// when it differs from [`BUILD_FINGERPRINT`].
+pub fn verify_fingerprint() -> Result<&'static str, EgressError> {
+    let derived = fingerprint_of(SOURCE_SHA256, EXTERNAL_ALLOWLIST);
+    if derived != BUILD_FINGERPRINT {
+        return Err(EgressError::Config(format!(
+            "egress policy fingerprint mismatch (built {BUILD_FINGERPRINT}, compiled allowlist gives {derived})"
+        )));
+    }
+    Ok(BUILD_FINGERPRINT)
 }
 
 impl fmt::Display for Purpose {
@@ -550,11 +688,13 @@ fn spec(purpose: Purpose, hosts: Vec<String>) -> Result<Spec, EgressError> {
     })
 }
 
-/// A client for an external purpose with a fixed host (`DcfcTracker`, `AiProvider`).
+/// A client for an external purpose with a fixed host (`DcfcTracker`, or
+/// `AiProvider(Anthropic | OpenAi | Gemini)` while that provider is selected).
 pub fn external(purpose: Purpose) -> Result<EgressClient, EgressError> {
     if !purpose.is_external() {
         return Err(EgressError::Config(format!("{purpose} is an internal purpose; use egress::internal")));
     }
+    check_ai_selected(purpose)?;
     let Some(host) = purpose.fixed_host() else {
         return Err(EgressError::Config(format!("{purpose} has no fixed host; use egress::cloudflare_jwks")));
     };
@@ -563,12 +703,13 @@ pub fn external(purpose: Purpose) -> Result<EgressClient, EgressError> {
 
 /// Checks a Cloudflare Access team domain (`<team>.cloudflareaccess.com`).
 pub fn validate_cf_team_domain(team: &str) -> Result<(), String> {
-    let label = team.strip_suffix(CF_ACCESS_SUFFIX).unwrap_or("");
+    let suffix = cf_access_suffix();
+    let label = team.strip_suffix(suffix).unwrap_or("");
     if label.is_empty()
         || label.starts_with(['.', '-'])
         || !team.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
     {
-        return Err(format!("the Cloudflare team domain must look like your-team{CF_ACCESS_SUFFIX}"));
+        return Err(format!("the Cloudflare team domain must look like your-team{suffix}"));
     }
     Ok(())
 }
@@ -580,11 +721,13 @@ pub fn cloudflare_jwks(team_domain: &str) -> Result<EgressClient, EgressError> {
     build(spec(Purpose::CloudflareJwks, vec![team])?)
 }
 
-/// A client for an internal purpose (`Notifications`, `TeslaMateApi`): private Docker-network addresses only.
+/// A client for an internal purpose (`Notifications`, `TeslaMateApi`, `AiProvider(Local)`
+/// while selected): private Docker-network addresses only.
 pub fn internal(purpose: Purpose) -> Result<EgressClient, EgressError> {
     if purpose.is_external() {
         return Err(EgressError::Config(format!("{purpose} is an external purpose; use egress::external")));
     }
+    check_ai_selected(purpose)?;
     build(spec(purpose, Vec::new())?)
 }
 
@@ -644,8 +787,10 @@ impl EgressClient {
         }
     }
 
-    /// A request builder for `url`, after [`Self::check_url`].
+    /// A request builder for `url`, after [`Self::check_url`]. AI clients also require
+    /// their provider to still be the one selected in settings.
     pub fn request(&self, method: Method, url: &str) -> Result<RequestBuilder, EgressError> {
+        check_ai_selected(self.purpose)?;
         let u = Url::parse(url).map_err(|_| blocked(self.purpose, "invalid URL"))?;
         self.check_url(&u)?;
         Ok(self.http.request(method, u))
@@ -732,6 +877,12 @@ pub struct EgressStatus {
     pub internal: Vec<&'static str>,
     /// `APERTURE_EGRESS_ALLOW_TAILNET`.
     pub tailnet: bool,
+    /// The selected AI provider (`anthropic` | `openai` | `gemini` | `local`), if any.
+    pub ai_provider: Option<&'static str>,
+    /// The selected AI provider's host (`local` for the internal provider).
+    pub ai_host: Option<&'static str>,
+    /// Build fingerprint of the egress policy (compare with the release notes).
+    pub fingerprint: &'static str,
 }
 
 /// Active purposes. Add new purposes here when their feature is enabled/configured.
@@ -743,18 +894,33 @@ pub fn status(st: &AppState) -> EgressStatus {
     if let Some(cf) = &st.cf {
         external.push(cf.cfg.team_domain.clone());
     }
-    let internal: Vec<&'static str> = Vec::new();
-    EgressStatus { external, internal_allowed: true, internal, tailnet: tailnet_allowed() }
+    let mut internal: Vec<&'static str> = Vec::new();
+    let ai = selected_ai_provider();
+    match ai.map(Purpose::AiProvider) {
+        Some(p) if p.is_external() => external.extend(p.fixed_host().map(String::from)),
+        Some(p) => internal.push(p.as_str()),
+        None => {}
+    }
+    EgressStatus {
+        external,
+        internal_allowed: true,
+        internal,
+        tailnet: tailnet_allowed(),
+        ai_provider: ai.map(AiProvider::as_str),
+        ai_host: ai.map(|p| p.host().unwrap_or("local")),
+        fingerprint: BUILD_FINGERPRINT,
+    }
 }
 
-/// The one startup line, e.g. `egress: external=[dcfctracker.com] internal=[] tailnet=off`.
+/// The startup line, e.g. `egress: external=[dcfctracker.com] internal=[] ai=none tailnet=off`.
 pub fn log_startup(st: &AppState) {
     let s = status(st);
     let proxy = if settings().proxy.is_some() { " proxy=on" } else { "" };
     tracing::info!(
-        "egress: external=[{}] internal=[{}] tailnet={}{proxy}",
+        "egress: external=[{}] internal=[{}] ai={} tailnet={}{proxy}",
         s.external.join(","),
         s.internal.join(","),
+        s.ai_host.unwrap_or("none"),
         if s.tailnet { "on" } else { "off" }
     );
 }
@@ -919,7 +1085,6 @@ mod tests {
         assert!(external(Purpose::CloudflareJwks).is_err());
         assert!(internal(Purpose::DcfcTracker).is_err());
         assert_eq!(external(Purpose::DcfcTracker).unwrap().hosts(), ["dcfctracker.com"]);
-        assert_eq!(external(Purpose::AiProvider).unwrap().hosts(), ["api.anthropic.com"]);
         assert_eq!(cloudflare_jwks("Your-Team.cloudflareaccess.com").unwrap().hosts(), ["your-team.cloudflareaccess.com"]);
         for bad in ["evil.example.com", "cloudflareaccess.com", ".cloudflareaccess.com", "x.cloudflareaccess.com.evil.example", "a/b.cloudflareaccess.com"] {
             assert!(cloudflare_jwks(bad).is_err(), "{bad}");
@@ -1105,5 +1270,50 @@ mod tests {
             "Notifications can only be sent to services on your private Docker network (e.g. http://ntfy:80/topic)"
         ));
         assert!(validate_internal_url(Purpose::Notifications, "http://10.0.0.7/topic").await.is_ok());
+    }
+
+    #[test]
+    fn ai_providers_and_selection() {
+        // The only test that touches the global selection.
+        use AiProvider::*;
+        assert_eq!(
+            AiProvider::ALL.map(|p| p.host()),
+            [Some("api.anthropic.com"), Some("api.openai.com"), Some("generativelanguage.googleapis.com"), None]
+        );
+        assert!(Purpose::AiProvider(Anthropic).is_external() && !Purpose::AiProvider(Local).is_external());
+
+        select_ai_provider(None);
+        assert!(external(Purpose::AiProvider(Anthropic)).is_err(), "nothing selected");
+        assert!(internal(Purpose::AiProvider(Local)).is_err(), "nothing selected");
+
+        select_ai_provider(Some(OpenAi));
+        let c = external(Purpose::AiProvider(OpenAi)).unwrap();
+        assert_eq!(c.hosts(), ["api.openai.com"]);
+        assert!(c.get("https://api.openai.com/v1/chat/completions").is_ok());
+        assert!(c.get("https://api.anthropic.com/v1/messages").is_err(), "other provider's host");
+        assert!(external(Purpose::AiProvider(Anthropic)).is_err(), "not selected");
+        assert!(external(Purpose::AiProvider(Local)).is_err(), "local is internal only");
+
+        select_ai_provider(Some(Gemini));
+        assert!(c.get("https://api.openai.com/v1/chat/completions").is_err(), "deselected client stops sending");
+        assert_eq!(external(Purpose::AiProvider(Gemini)).unwrap().hosts(), ["generativelanguage.googleapis.com"]);
+
+        select_ai_provider(Some(Local));
+        let l = internal(Purpose::AiProvider(Local)).unwrap();
+        assert!(l.get("http://ollama:11434/api/chat").is_ok());
+        assert!(l.get("https://8.8.8.8/v1/chat/completions").is_err());
+        assert!(internal(Purpose::Notifications).is_ok(), "other internal purposes are unaffected");
+        select_ai_provider(None);
+    }
+
+    #[test]
+    fn fingerprint_matches_build() {
+        assert_eq!(verify_fingerprint().unwrap(), BUILD_FINGERPRINT);
+        assert_eq!(BUILD_FINGERPRINT.len(), 64);
+        // Any allowlist change changes the fingerprint.
+        let mut tampered = EXTERNAL_ALLOWLIST.to_vec();
+        tampered.push(("ai_extra", "evil.example.com"));
+        assert_ne!(fingerprint_of(SOURCE_SHA256, &tampered), BUILD_FINGERPRINT);
+        assert_eq!(cf_access_suffix(), ".cloudflareaccess.com");
     }
 }

@@ -35,6 +35,10 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 # URL parsing for the egress guard (already a reqwest dependency).
 url = "2.5.9"
 
+[build-dependencies]
+# build.rs embeds the egress policy fingerprint (sha256 of src/egress.rs + allowlist).
+sha2 = "0.11.3"
+
 [dev-dependencies]
 http-body-util = "0.1.5"
 # Test-only: generates throwaway RSA keys to sign Cloudflare Access test tokens.

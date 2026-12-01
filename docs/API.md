@@ -22,8 +22,13 @@ type ISO = string;
 interface Health { status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string; egress: EgressStatus }
 // docs/NETWORK.md. external: public hosts Aperture may contact right now (e.g. "dcfctracker.com");
 // internal_allowed: internal clients are limited to private Docker-network addresses (always true);
-// internal: active internal purposes ("notifications" | "teslamate_api"); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
-interface EgressStatus { external: string[]; internal_allowed: boolean; internal: string[]; tailnet: boolean }
+// internal: active internal purposes ("notifications" | "teslamate_api" | "ai_local"); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
+// ai_provider: the AI provider selected in settings; ai_host: its host ("local" for the internal provider).
+// fingerprint: sha256 build fingerprint of the egress policy; compare with the release notes.
+interface EgressStatus {
+  external: string[]; internal_allowed: boolean; internal: string[]; tailnet: boolean;
+  ai_provider: "anthropic" | "openai" | "gemini" | "local" | null; ai_host: string | null; fingerprint: string;
+}
 
 type AuthMode = "tailscale" | "password" | "none" | "cloudflare_access" | "pangolin" | "proxy_header";
 interface Me {
@@ -243,7 +248,7 @@ interface DcfcStatus {
 - Geofence PUT/DELETE: rows that leave a fence are moved to the nearest *other* containing geofence, else set to NULL (TeslaMate's own behaviour).
 - Free supercharging applies when the session's `fast_charger_type` starts with `Tesla` and `car_settings.free_supercharging` is on.
 - Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
-- Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, `api.anthropic.com`, `<team>.cloudflareaccess.com`, HTTPS:443 only, each only when its feature is configured. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
+- Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
