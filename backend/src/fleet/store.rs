@@ -145,7 +145,8 @@ pub async fn upsert(pool: &PgPool, car_id: Option<i64>, s: &BillSession, fields:
 }
 
 /// A stored session (`TeslaChargingSession` in docs/API.md).
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+#[schema(as = TeslaChargingSession)]
 pub struct SessionView {
     pub id: String,
     pub car_id: Option<i64>,
@@ -205,7 +206,7 @@ pub async fn pending(pool: &PgPool, limit: i64) -> Result<Vec<SessionView>, sqlx
     sqlx::query(sql).bind(limit).fetch_all(pool).await?.iter().map(read).collect()
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Debug, Default, Clone, PartialEq, utoipa::ToSchema)]
 pub struct Counts {
     pub total: i64,
     pub applied: i64,
@@ -441,7 +442,7 @@ async fn apply(pool: &PgPool, s: &SessionView, charge_id: i64, score: f64, opts:
 // --------------------------------------------------------------- annotation
 
 /// `TeslaBillBrief` in docs/API.md.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct BillBrief {
     pub session_id: String,
     pub site_name: Option<String>,

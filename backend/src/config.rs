@@ -18,7 +18,8 @@ use crate::{
     proxy_auth::{self, ProxyAuthConfig},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum AuthMode {
     Tailscale,
     Password,
@@ -152,6 +153,52 @@ pub struct Config {
     /// The age master identity, when the key file exists. `None`: no encryption at rest
     /// (Settings cannot save secrets, Ion history and raw Tesla JSON are not stored).
     pub master_key: Option<Arc<crate::vault::MasterKey>>,
+    /// `APERTURE_VIEW_ONLY=on`: View-only mode, locked for the life of the process. No mutating
+    /// route is registered at all (see `api::build_router`).
+    pub view_only: bool,
+    /// Per-client request rate limits (`APERTURE_RATE_LIMIT*`).
+    pub rate_limit: RateLimitConfig,
+}
+
+/// Per-client rate limits (tower_governor, GCRA). `None` = that limit is off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RateLimitConfig {
+    /// Every `/api` request: `APERTURE_RATE_LIMIT_PER_MIN` (default 600) with a burst of
+    /// `APERTURE_RATE_LIMIT_BURST` (default 120).
+    pub global: Option<(u32, u32)>,
+    /// Login, Ion chat and car commands: `APERTURE_RATE_LIMIT_STRICT_PER_MIN` (default 10)
+    /// with a burst of `APERTURE_RATE_LIMIT_STRICT_BURST` (default 10).
+    pub strict: Option<(u32, u32)>,
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self { global: Some((600, 120)), strict: Some((10, 10)) }
+    }
+}
+
+fn rate_limit_config(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<RateLimitConfig> {
+    if let Some(v) = get("APERTURE_RATE_LIMIT")
+        && !parse_bool("APERTURE_RATE_LIMIT", &v)?
+    {
+        return Ok(RateLimitConfig { global: None, strict: None });
+    }
+    let num = |name: &str, default: u32| -> anyhow::Result<u32> {
+        match get(name) {
+            None => Ok(default),
+            Some(v) => match v.parse::<u32>() {
+                Ok(n) if (1..=1_000_000).contains(&n) => Ok(n),
+                _ => bail!("{name} must be a whole number 1..1000000"),
+            },
+        }
+    };
+    let d = RateLimitConfig::default();
+    let (g, gb) = d.global.unwrap_or((600, 120));
+    let (s, sb) = d.strict.unwrap_or((10, 10));
+    Ok(RateLimitConfig {
+        global: Some((num("APERTURE_RATE_LIMIT_PER_MIN", g)?, num("APERTURE_RATE_LIMIT_BURST", gb)?)),
+        strict: Some((num("APERTURE_RATE_LIMIT_STRICT_PER_MIN", s)?, num("APERTURE_RATE_LIMIT_STRICT_BURST", sb)?)),
+    })
 }
 
 impl fmt::Debug for Config {
@@ -182,6 +229,8 @@ impl fmt::Debug for Config {
             .field("file_secrets", &self.file_secrets)
             .field("master_key_path", &self.master_key_path)
             .field("master_key", &self.master_key.as_ref().map(|_| "<present>"))
+            .field("view_only", &self.view_only)
+            .field("rate_limit", &self.rate_limit)
             .finish()
     }
 }
@@ -373,6 +422,11 @@ impl Config {
             Some(v) => parse_bool("APERTURE_NO_MIGRATE", &v)?,
             None => false,
         };
+        let view_only = match get("APERTURE_VIEW_ONLY") {
+            Some(v) => parse_bool("APERTURE_VIEW_ONLY", &v)?,
+            None => false,
+        };
+        let rate_limit = rate_limit_config(&get)?;
 
         let proxy = match auth {
             AuthMode::Pangolin | AuthMode::ProxyHeader => Some(proxy_config(auth, get)?),
@@ -506,6 +560,8 @@ impl Config {
             file_secrets: BTreeSet::new(),
             master_key_path,
             master_key,
+            view_only,
+            rate_limit,
         })
     }
 

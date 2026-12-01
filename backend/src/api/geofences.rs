@@ -2,7 +2,7 @@ use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiJson, Id};
+use super::{ApiJson, Id, rules};
 use crate::{
     db::{
         self,
@@ -14,20 +14,41 @@ use crate::{
     time::{Ts, parse_iso},
 };
 
+/// All geofences with usage stats and tariffs.
+#[utoipa::path(get, path = "/api/v1/geofences", tag = "geofences", responses((status = 200, description = "Geofences", body = Vec<Geofence>)))]
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Geofence>>> {
     Ok(Json(geofences::list(st.pool()?).await?))
 }
 
+/// Create a geofence (in TeslaMate's table).
+#[utoipa::path(post, path = "/api/v1/geofences", tag = "geofences", request_body = GeofenceInput, responses((status = 201, description = "Created", body = Geofence)))]
 pub async fn create(State(st): State<AppState>, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<(StatusCode, Json<Geofence>)> {
     i.validate().map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(geofences::create(st.pool()?, &i).await?)))
 }
 
+/// Update a geofence.
+#[utoipa::path(
+    put,
+    path = "/api/v1/geofences/{id}",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    request_body = GeofenceInput,
+    responses((status = 200, description = "Updated", body = Geofence), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+)]
 pub async fn update(State(st): State<AppState>, Id(id): Id, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<Json<Geofence>> {
     i.validate().map_err(AppError::bad_request)?;
     geofences::update(st.pool()?, id, &i).await?.map(Json).ok_or_else(|| AppError::not_found("no such geofence"))
 }
 
+/// Delete a geofence.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/geofences/{id}",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    responses((status = 204, description = "Deleted"), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+)]
 pub async fn delete(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusCode> {
     if geofences::delete(st.pool()?, id).await? {
         Ok(StatusCode::NO_CONTENT)
@@ -36,20 +57,39 @@ pub async fn delete(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusC
     }
 }
 
+/// What a geofence (draft) would match: charges and drive ends. Changes nothing.
+#[utoipa::path(post, path = "/api/v1/geofences/impact", tag = "geofences", request_body = GeofenceInput, responses((status = 200, description = "Impact", body = GeofenceImpact)))]
 pub async fn impact(State(st): State<AppState>, ApiJson(i): ApiJson<GeofenceInput>) -> ApiResult<Json<GeofenceImpact>> {
     i.validate().map_err(AppError::bad_request)?;
     Ok(Json(geofences::impact(st.pool()?, &i).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema, garde::Validate)]
+#[serde(deny_unknown_fields)]
+#[schema(as = RecalcInput)]
 pub struct RecalcBody {
+    /// `true`: only report what would change.
+    #[garde(skip)]
     dry_run: bool,
+    /// Only sessions without a cost.
     #[serde(default)]
+    #[garde(skip)]
     only_empty: bool,
+    /// Also replace costs entered by hand.
     #[serde(default)]
+    #[garde(skip)]
     overwrite_manual: bool,
 }
 
+/// Recalculate session costs in a geofence from its pricing.
+#[utoipa::path(
+    post,
+    path = "/api/v1/geofences/{id}/recalculate-costs",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    request_body = RecalcBody,
+    responses((status = 200, description = "Result", body = RecalcResult), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+)]
 pub async fn recalculate(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJson<RecalcBody>) -> ApiResult<Json<RecalcResult>> {
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
@@ -71,18 +111,38 @@ async fn tariff_pool(st: &AppState) -> ApiResult<&sqlx::PgPool> {
     Ok(pool)
 }
 
+/// The geofence's time-of-use schedule.
+#[utoipa::path(
+    get,
+    path = "/api/v1/geofences/{id}/tariff",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    responses((status = 200, description = "Tariff", body = GeofenceTariff), (status = 404, description = "No schedule", body = crate::error::ErrorBody))
+)]
 pub async fn get_tariff(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<GeofenceTariff>> {
     let pool = tariff_pool(&st).await?;
     crate::tariff::store::get(pool, id).await?.map(Json).ok_or_else(|| AppError::not_found("no schedule for this geofence"))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = GeofenceTariffInput)]
 pub struct TariffBody {
+    #[garde(skip)]
     enabled: bool,
+    #[garde(dive)]
     schedule: RateSchedule,
 }
 
+/// Save the geofence's time-of-use schedule.
+#[utoipa::path(
+    put,
+    path = "/api/v1/geofences/{id}/tariff",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    request_body = TariffBody,
+    responses((status = 200, description = "Tariff", body = GeofenceTariff), (status = 404, description = "No such geofence", body = crate::error::ErrorBody))
+)]
 pub async fn put_tariff(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJson<TariffBody>) -> ApiResult<Json<GeofenceTariff>> {
     b.schedule.validate().map_err(AppError::bad_request)?;
     let pool = tariff_pool(&st).await?;
@@ -93,6 +153,14 @@ pub async fn put_tariff(State(st): State<AppState>, Id(id): Id, ApiJson(b): ApiJ
     Ok(Json(t))
 }
 
+/// Delete the geofence's schedule.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/geofences/{id}/tariff",
+    tag = "geofences",
+    params(("id" = i64, Path, minimum = 1, description = "Geofence id")),
+    responses((status = 204, description = "Deleted"), (status = 404, description = "No schedule", body = crate::error::ErrorBody))
+)]
 pub async fn delete_tariff(State(st): State<AppState>, Id(id): Id) -> ApiResult<StatusCode> {
     let pool = tariff_pool(&st).await?;
     if crate::tariff::store::delete(pool, id).await? {
@@ -102,17 +170,25 @@ pub async fn delete_tariff(State(st): State<AppState>, Id(id): Id) -> ApiResult<
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = TariffPreviewInput)]
 pub struct PreviewBody {
+    #[garde(dive)]
     schedule: RateSchedule,
+    /// Default: this week (ISO-8601).
     #[serde(default)]
+    #[garde(custom(rules::iso))]
+    #[schema(value_type = Option<String>, format = DateTime, max_length = 40)]
     from: Option<String>,
+    /// Default: `from` + 7 days; at most 31 days after `from`.
     #[serde(default)]
+    #[garde(custom(rules::iso))]
+    #[schema(value_type = Option<String>, format = DateTime, max_length = 40)]
     to: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct PreviewSegment {
     start: Ts,
     end: Ts,
@@ -120,14 +196,14 @@ pub struct PreviewSegment {
     rule: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct RateHours {
     rate: Rate,
     hours: f64,
 }
 
 /// `TariffPreview` in docs/API.md.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct TariffPreview {
     from: Ts,
     to: Ts,
@@ -149,6 +225,8 @@ pub fn preview(s: &RateSchedule, from: DateTime<Utc>, to: DateTime<Utc>) -> Tari
     }
 }
 
+/// Preview a schedule: segments and hours per rate. Changes nothing.
+#[utoipa::path(post, path = "/api/v1/tariffs/preview", tag = "geofences", request_body = PreviewBody, responses((status = 200, description = "Preview", body = TariffPreview)))]
 pub async fn preview_tariff(ApiJson(b): ApiJson<PreviewBody>) -> ApiResult<Json<TariffPreview>> {
     b.schedule.validate().map_err(AppError::bad_request)?;
     let p = |v: &Option<String>, name: &str| -> ApiResult<Option<DateTime<Utc>>> {

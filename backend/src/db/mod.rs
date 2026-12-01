@@ -12,7 +12,7 @@ pub mod state;
 use serde::Serialize;
 use sqlx::{PgPool, Row, postgres::PgRow};
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct TeslaMateSettings {
     pub unit_of_length: String,
     pub unit_of_temperature: String,
@@ -72,7 +72,7 @@ pub async fn range_kind(pool: &PgPool) -> Result<RangeKind, sqlx::Error> {
     Ok(if r.as_deref() == Some("ideal") { RangeKind::Ideal } else { RangeKind::Rated })
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, utoipa::ToSchema)]
 pub struct Place {
     pub address: Option<String>,
     pub geofence_id: Option<i64>,
@@ -126,7 +126,7 @@ pub fn decode_cursor(s: &str) -> Option<(chrono::NaiveDateTime, i64)> {
     Some((ts, id.parse().ok()?))
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct Page<T> {
     pub items: Vec<T>,
     pub next_cursor: Option<String>,

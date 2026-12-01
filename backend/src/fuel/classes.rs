@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::units::mpg_to_l_per_100km;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FuelGrade {
     Regular,
@@ -35,7 +35,7 @@ impl FuelGrade {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ClassId {
     MidsizeSedanV6,
@@ -46,7 +46,7 @@ pub enum ClassId {
 }
 
 /// `VehicleClass` in docs/API.md.
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VehicleClass {
     pub id: ClassId,
     pub label: &'static str,

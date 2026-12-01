@@ -17,7 +17,8 @@ use crate::{
     time::Ts,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = NotificationTargetView)]
 pub struct TargetView {
     configured: bool,
     source: Option<KeySource>,
@@ -26,14 +27,16 @@ pub struct TargetView {
     state_dir: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = NotificationTokenView)]
 pub struct TokenView {
     configured: bool,
     source: Option<KeySource>,
     last4: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = NotificationSettings)]
 pub struct NotifyView {
     enabled: bool,
     provider: Provider,
@@ -70,6 +73,8 @@ async fn view(st: &AppState) -> NotifyView {
     }
 }
 
+/// Notification settings. The URL and token are never returned (host / last4 only).
+#[utoipa::path(get, path = "/api/v1/integrations/notifications", tag = "notifications", responses((status = 200, description = "Settings", body = NotifyView)))]
 pub async fn get_settings(State(st): State<AppState>) -> Json<NotifyView> {
     Json(view(&st).await)
 }
@@ -94,6 +99,14 @@ async fn write_secret(st: &AppState, key: &'static str, value: Option<String>, e
     }
 }
 
+/// Change notification settings; save or clear the URL and token (write-only).
+#[utoipa::path(
+    put,
+    path = "/api/v1/integrations/notifications",
+    tag = "notifications",
+    request_body = NotifySettingsPatch,
+    responses((status = 200, description = "Settings", body = NotifyView), (status = 409, description = "`set_via_env` or `state_not_writable`", body = crate::error::ErrorBody))
+)]
 pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<NotifySettingsPatch>) -> ApiResult<Json<NotifyView>> {
     NotifySettings::validate(&p).map_err(AppError::bad_request)?;
     let mut s = NotifySettings::load(&st.kv).await;
@@ -123,13 +136,20 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<Notify
     Ok(Json(view(&st).await))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
+#[schema(as = NotificationTestResult)]
 pub struct TestResult {
     ok: bool,
     status: u16,
 }
 
 /// Sends one test message to the configured target (works while disabled, so it can be tried first).
+#[utoipa::path(
+    post,
+    path = "/api/v1/integrations/notifications/test",
+    tag = "notifications",
+    responses((status = 200, description = "Delivered", body = TestResult), (status = 502, description = "`notify_failed`", body = crate::error::ErrorBody))
+)]
 pub async fn test(State(st): State<AppState>) -> ApiResult<Json<TestResult>> {
     let n = Notification {
         event: NotifyEvent::ChargeComplete,

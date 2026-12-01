@@ -15,7 +15,7 @@ use crate::{
 
 // ------------------------------------------------------------------ advice
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ChargeAdvice {
     pub chemistry: Chemistry,
     pub daily_limit_pct: u8,
@@ -67,7 +67,7 @@ pub const SLOW_THRESHOLD_PCT: f64 = 50.0;
 pub const MIN_START_SOC: f64 = 40.0;
 const MAX_SLOW: usize = 20;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SlowSession {
     pub charge_id: i64,
     pub start_date: Ts,
@@ -79,7 +79,7 @@ pub struct SlowSession {
     pub ratio_pct: f64,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct ChargingCurveCheck {
     pub rated_peak_kw: Option<f64>,
     pub threshold_pct: f64,
@@ -145,7 +145,7 @@ pub async fn load_charging_curve(pool: &PgPool, car_id: i64, rated_peak_kw: Opti
 
 // ------------------------------------------------------------ efficiency
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct EfficiencyCheck {
     pub rated_wh_km: Option<f64>,
     pub real_wh_km: Option<f64>,
@@ -186,7 +186,7 @@ pub async fn load_efficiency(pool: &PgPool, car_id: i64, rated_wh_km: Option<f64
 
 // -------------------------------------------------------------- warranty
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct WarrantyItem {
     pub years: u32,
     pub km: Option<f64>,
@@ -196,7 +196,7 @@ pub struct WarrantyItem {
     pub active: bool,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct WarrantyStatus {
     pub delivery_date: String,
     /// `override` (Settings) | `teslamate` (earliest TeslaMate data).

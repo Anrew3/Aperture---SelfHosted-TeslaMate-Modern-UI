@@ -95,14 +95,14 @@ impl Period {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct TopPlace {
     pub name: String,
     pub geofence_id: Option<i64>,
     pub visits: u32,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct RecapBucket {
     pub start: Ts,
     pub distance_km: f64,
@@ -110,7 +110,7 @@ pub struct RecapBucket {
     pub cost: Option<f64>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct Recap {
     pub car_id: i64,
     pub period: &'static str,

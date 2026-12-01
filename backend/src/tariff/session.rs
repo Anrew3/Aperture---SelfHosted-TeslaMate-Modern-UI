@@ -36,7 +36,7 @@ pub struct SessionInput<'a> {
 }
 
 /// `CostSegment` in docs/API.md.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct CostSegment {
     pub start: Ts,
     pub end: Ts,
@@ -49,7 +49,7 @@ pub struct CostSegment {
 }
 
 /// `CostBreakdown` in docs/API.md.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SessionCost {
     /// Rounded to cents. `None` when a per-kWh rate applies and no energy is known.
     pub total: Option<f64>,

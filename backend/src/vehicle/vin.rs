@@ -31,7 +31,7 @@ use serde::Serialize;
 use super::Chemistry;
 
 /// One decoded VIN position (or group of positions).
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VinCode {
     pub code: String,
     /// `"unknown"` when the code is not in the reviewed tables.
@@ -48,7 +48,7 @@ impl VinCode {
 pub const UNKNOWN: &str = "unknown";
 
 /// The decode of one VIN. It never contains the VIN itself.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct VinDecode {
     pub valid_format: bool,
     pub check_digit_ok: bool,

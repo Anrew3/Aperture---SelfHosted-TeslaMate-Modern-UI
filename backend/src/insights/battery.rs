@@ -33,7 +33,7 @@ pub struct ChargeEnd {
     pub soc: f64,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct BatteryMonth {
     pub month: Ts,
     pub capacity_kwh: f64,
@@ -41,7 +41,7 @@ pub struct BatteryMonth {
     pub samples: u32,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct BatteryHealth {
     pub car_id: i64,
     pub samples: u32,

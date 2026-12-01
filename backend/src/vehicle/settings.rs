@@ -13,7 +13,7 @@ use crate::{
 const KEY: &str = "vehicle";
 
 /// Both NHTSA lookups are off by default (they send data to a public US government API).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, utoipa::ToSchema)]
 pub struct VehicleSettings {
     /// "Decode VIN with NHTSA" (sends the VIN to vpic.nhtsa.dot.gov).
     #[serde(default)]
@@ -23,10 +23,12 @@ pub struct VehicleSettings {
     pub nhtsa_recalls: bool,
 }
 
-#[derive(Deserialize, Debug, Default, Clone, Copy)]
+#[derive(Deserialize, Debug, Default, Clone, Copy, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleSettingsPatch {
+    #[garde(skip)]
     pub nhtsa_vin_decode: Option<bool>,
+    #[garde(skip)]
     pub nhtsa_recalls: Option<bool>,
 }
 

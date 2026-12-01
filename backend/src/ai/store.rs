@@ -94,7 +94,8 @@ pub fn month_of(t: DateTime<Utc>) -> String {
 
 // ------------------------------------------------------------ conversations
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+#[schema(as = AiConversation)]
 pub struct Conversation {
     pub id: String,
     pub title: String,
@@ -227,7 +228,7 @@ pub async fn delete_turn(pool: &PgPool, conversation_id: &str, turn_id: &str) ->
 
 // ------------------------------------------------------------ usage
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, utoipa::ToSchema)]
 pub struct MonthUsage {
     pub month: String,
     pub spent_usd: f64,
@@ -322,7 +323,7 @@ pub struct ProposalRow {
     pub applied_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct Target {
     #[serde(rename = "type")]
     pub kind: String,
@@ -330,7 +331,8 @@ pub struct Target {
 }
 
 /// `AiProposal` in docs/API.md.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
+#[schema(as = AiProposal)]
 pub struct ProposalView {
     pub id: String,
     pub kind: String,
@@ -526,7 +528,8 @@ pub async fn audit(
     Ok(())
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
+#[schema(as = AiAuditEntry)]
 pub struct AuditEntry {
     pub id: i64,
     pub at: Ts,
@@ -561,7 +564,7 @@ pub async fn list_audit(pool: &PgPool, limit: i64) -> Result<Vec<AuditEntry>, sq
 
 // ------------------------------------------------------------ MCP clients
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct McpClient {
     pub id: String,
     pub name: String,

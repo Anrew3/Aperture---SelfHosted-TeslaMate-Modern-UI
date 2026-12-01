@@ -26,7 +26,7 @@ pub const MAX_TRIP_PATH_POINTS: usize = 3000;
 /// How far around a drive [`trip_detail`] looks for the rest of its trip.
 const DETAIL_WINDOW_DAYS: i64 = 31;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct TripSummary {
     pub id: i64,
     pub car_id: i64,
@@ -52,22 +52,24 @@ pub struct TripSummary {
     pub charge_ids: Vec<i64>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum TripLeg {
     Drive { drive: DriveSummary },
     Charge { charge: ChargeSummary },
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct TripDetail {
     #[serde(flatten)]
     pub summary: TripSummary,
     pub legs: Vec<TripLeg>,
+    /// Path points (see `PathPoint` in docs/API.md)
+    #[schema(value_type = Vec<Vec<Option<f64>>>)]
     pub path: Vec<PathPoint>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct TripList {
     pub items: Vec<TripSummary>,
 }

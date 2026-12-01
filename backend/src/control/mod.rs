@@ -51,6 +51,8 @@ pub enum RuntimeBlock {
     UltraSecure,
     /// The Vehicle Controls switch is off.
     SwitchedOff,
+    /// View-only mode is on (from Settings, or forced by `APERTURE_VIEW_ONLY`).
+    ViewOnly,
 }
 
 impl RuntimeBlock {
@@ -59,6 +61,7 @@ impl RuntimeBlock {
         match self {
             RuntimeBlock::UltraSecure => "Ultra Secure Mode",
             RuntimeBlock::SwitchedOff => "turned off in Settings",
+            RuntimeBlock::ViewOnly => "View-only mode",
         }
     }
 
@@ -67,6 +70,7 @@ impl RuntimeBlock {
         match self {
             RuntimeBlock::UltraSecure => "Vehicle controls are blocked by Ultra Secure Mode; nothing was sent to the car",
             RuntimeBlock::SwitchedOff => "Vehicle controls are turned off in Settings → Privacy & Security; nothing was sent to the car",
+            RuntimeBlock::ViewOnly => "Aperture is in View-only mode; nothing was sent to the car",
         }
     }
 }
@@ -81,6 +85,7 @@ pub fn set_runtime_block(b: Option<RuntimeBlock>) {
         None => 0,
         Some(RuntimeBlock::UltraSecure) => 1,
         Some(RuntimeBlock::SwitchedOff) => 2,
+        Some(RuntimeBlock::ViewOnly) => 3,
     };
     RUNTIME_BLOCK.store(v, std::sync::atomic::Ordering::SeqCst);
 }
@@ -88,13 +93,17 @@ pub fn set_runtime_block(b: Option<RuntimeBlock>) {
 /// The active run-time block, if any. `APERTURE_ULTRA_SECURE=on` always blocks, whatever
 /// was set from Settings.
 pub fn runtime_block() -> Option<RuntimeBlock> {
-    gate(crate::egress::ultra_secure_locked(), RUNTIME_BLOCK.load(std::sync::atomic::Ordering::SeqCst))
+    match gate(crate::egress::ultra_secure_locked(), RUNTIME_BLOCK.load(std::sync::atomic::Ordering::SeqCst)) {
+        None if crate::ultra_secure::view_only_env_locked() => Some(RuntimeBlock::ViewOnly),
+        other => other,
+    }
 }
 
 fn gate(env_locked: bool, stored: u8) -> Option<RuntimeBlock> {
     match (env_locked, stored) {
         (true, _) | (_, 1) => Some(RuntimeBlock::UltraSecure),
         (_, 2) => Some(RuntimeBlock::SwitchedOff),
+        (_, 3) => Some(RuntimeBlock::ViewOnly),
         _ => None,
     }
 }

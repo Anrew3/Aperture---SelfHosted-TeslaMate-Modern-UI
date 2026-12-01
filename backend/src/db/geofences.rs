@@ -19,14 +19,14 @@ use crate::{
     time::Ts,
 };
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct GeofenceStats {
     pub charges: i64,
     pub drives_start: i64,
     pub drives_end: i64,
 }
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct Geofence {
     pub id: i64,
     pub name: String,
@@ -43,17 +43,34 @@ pub struct Geofence {
     pub tariff: Option<GeofenceTariff>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, utoipa::ToSchema, garde::Validate)]
+#[serde(deny_unknown_fields)]
 pub struct GeofenceInput {
+    #[garde(length(chars, min = 1, max = 255), custom(crate::api::rules::text))]
+    #[schema(min_length = 1, max_length = 255)]
     pub name: String,
+    #[garde(range(min = -90.0, max = 90.0))]
+    #[schema(minimum = -90.0, maximum = 90.0)]
     pub latitude: f64,
+    #[garde(range(min = -180.0, max = 180.0))]
+    #[schema(minimum = -180.0, maximum = 180.0)]
     pub longitude: f64,
+    #[garde(range(min = 1.0, max = 32767.0))]
+    #[schema(minimum = 1.0, maximum = 32767.0)]
     pub radius: f64,
+    #[garde(length(max = 10))]
+    #[schema(pattern = "^(per_kwh|per_minute)$")]
     pub billing_type: String,
+    #[garde(range(min = 0.0, max = 99999.9999), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0, maximum = 99999.9999)]
     pub cost_per_unit: Option<f64>,
+    #[garde(range(min = 0.0, max = 999999999999.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0)]
     pub session_fee: Option<f64>,
     /// Only used by the impact preview.
     #[serde(default)]
+    #[garde(range(min = 1))]
+    #[schema(minimum = 1)]
     pub id: Option<i64>,
 }
 
@@ -309,13 +326,13 @@ pub async fn input_for_update(tx: &mut Transaction<'_, Postgres>, id: i64) -> Re
 
 // -------------------------------------------------------------------- impact
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct Overlap {
     pub id: i64,
     pub name: String,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct GeofenceImpact {
     pub charges_matched: i64,
     pub drives_start_matched: i64,
@@ -367,7 +384,7 @@ pub async fn impact(pool: &PgPool, i: &GeofenceInput) -> Result<GeofenceImpact, 
 
 // ------------------------------------------------------------- recalculation
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct RecalcSample {
     pub charge_id: i64,
     pub start_date: Ts,
@@ -377,7 +394,7 @@ pub struct RecalcSample {
     pub segments: Option<Vec<CostSegment>>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct RecalcResult {
     pub dry_run: bool,
     /// `flat` (TeslaMate's formula) or `schedule` (the enabled time-of-use schedule).

@@ -46,7 +46,7 @@ pub fn sum_in(steps: &[Step], start: DateTime<Utc>, end: DateTime<Utc>) -> (f64,
 }
 
 /// `FsdSegment` in docs/API.md.
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Segment {
     pub start_ms: i64,
     pub end_ms: i64,

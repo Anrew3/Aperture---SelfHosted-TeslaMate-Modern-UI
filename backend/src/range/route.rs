@@ -141,7 +141,7 @@ pub struct DcSession {
     pub power_kw: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
 pub struct PastCharger {
     pub name: String,
     pub geofence_id: Option<i64>,

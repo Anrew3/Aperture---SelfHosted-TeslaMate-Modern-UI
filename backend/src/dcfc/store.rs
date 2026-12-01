@@ -241,8 +241,9 @@ pub async fn store_detail(pool: &PgPool, d: &StationDetail) -> Result<(), sqlx::
 
 // -------------------------------------------------------------- suggestions
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
+#[schema(as = PriceSuggestionStatus)]
 pub enum Status {
     Pending,
     Accepted,
@@ -276,7 +277,7 @@ impl Status {
 }
 
 /// `PriceSuggestion` in docs/API.md.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct PriceSuggestion {
     pub charge_id: i64,
     pub station_id: String,
@@ -300,7 +301,7 @@ pub struct PriceSuggestion {
 }
 
 /// The short form embedded in `ChargeSummary.price_suggestion`.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SuggestionBrief {
     pub cost: f64,
     pub rate: f64,

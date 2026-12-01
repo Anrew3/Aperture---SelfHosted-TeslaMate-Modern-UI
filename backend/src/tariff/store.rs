@@ -106,7 +106,7 @@ impl Tariffs {
 // ------------------------------------------------------------------ model
 
 /// TeslaMate's flat geofence tariff, recorded while a schedule is enabled.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct FlatTariff {
     pub billing_type: String,
     pub cost_per_unit: Option<f64>,
@@ -120,7 +120,7 @@ impl FlatTariff {
 }
 
 /// `GeofenceTariff` in docs/API.md.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct GeofenceTariff {
     pub geofence_id: i64,
     pub enabled: bool,

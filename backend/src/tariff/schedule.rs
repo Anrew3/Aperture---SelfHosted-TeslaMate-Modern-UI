@@ -36,13 +36,29 @@ pub enum Rate {
     PerMinute(f64),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(as = Rate)]
 struct RateRepr {
+    /// `free` | `per_kwh` | `per_minute`
     #[serde(rename = "type")]
+    #[schema(pattern = "^(free|per_kwh|per_minute)$")]
     kind: String,
+    /// Price in the app currency (required for `per_kwh` / `per_minute`), 0..=100000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0.0, maximum = 100000.0)]
     price: Option<f64>,
+}
+
+impl utoipa::PartialSchema for Rate {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        <RateRepr as utoipa::PartialSchema>::schema()
+    }
+}
+impl utoipa::ToSchema for Rate {
+    fn name() -> std::borrow::Cow<'static, str> {
+        <RateRepr as utoipa::ToSchema>::name()
+    }
 }
 
 impl TryFrom<RateRepr> for Rate {
@@ -106,11 +122,27 @@ pub struct WeekTime {
     pub minutes: u16,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(as = WeekTime)]
 struct WeekTimeRepr {
+    /// `mon` … `sun`
+    #[schema(pattern = "^(?i)(mon|tue|wed|thu|fri|sat|sun)$")]
     day: String,
+    /// `HH:MM`, 00:00..23:59
+    #[schema(pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")]
     time: String,
+}
+
+impl utoipa::PartialSchema for WeekTime {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        <WeekTimeRepr as utoipa::PartialSchema>::schema()
+    }
+}
+impl utoipa::ToSchema for WeekTime {
+    fn name() -> std::borrow::Cow<'static, str> {
+        <WeekTimeRepr as utoipa::ToSchema>::name()
+    }
 }
 
 const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -171,23 +203,32 @@ pub fn minute_of_week(local: NaiveDateTime) -> u32 {
 // --------------------------------------------------------------- RateRule
 
 /// One time-of-use window with its rate.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct RateRule {
     /// Shown in breakdowns ("Free weekend"), 1..60 chars.
+    #[garde(length(chars, min = 1, max = 60), custom(crate::api::rules::text))]
+    #[schema(min_length = 1, max_length = 60)]
     pub name: String,
     /// Half-open `[start, end)` on the weekly clock. `end` at or before `start`
     /// wraps (Fri 21:00 → Sun 21:00 = 48 h; Sun 23:00 → Mon 07:00 crosses the
     /// week). `end == start` covers the whole week. "Every night 23:00–07:00"
     /// is seven rules (Mon 23:00 → Tue 07:00, …, Sun 23:00 → Mon 07:00).
+    #[garde(skip)]
     pub start: WeekTime,
+    #[garde(skip)]
     pub end: WeekTime,
     /// Local months 1..12 (of the instant being priced); `None` = all year.
     #[serde(default)]
+    #[garde(length(min = 1, max = 12), inner(inner(range(min = 1, max = 12))))]
+    #[schema(min_items = 1, max_items = 12)]
     pub months: Option<Vec<u8>>,
+    #[garde(skip)]
     pub rate: Rate,
     /// The highest-priority matching rule wins; ties go to the earlier rule.
     #[serde(default)]
+    #[garde(range(min = -1000, max = 1000))]
+    #[schema(minimum = -1000, maximum = 1000)]
     pub priority: i32,
 }
 
@@ -218,17 +259,24 @@ impl RateRule {
 // ----------------------------------------------------------- RateSchedule
 
 /// A geofence's time-of-use tariff.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct RateSchedule {
     /// IANA zone the rules are written in, e.g. `America/Los_Angeles`.
+    #[garde(length(min = 1, max = 64), custom(crate::api::rules::text))]
+    #[schema(min_length = 1, max_length = 64)]
     pub timezone: String,
     /// Rate when no rule matches.
+    #[garde(skip)]
     pub default: Rate,
     #[serde(default)]
+    #[garde(length(max = 64), dive)]
+    #[schema(max_items = 64)]
     pub rules: Vec<RateRule>,
     /// Fixed fee added once per session.
     #[serde(default)]
+    #[garde(range(min = 0.0, max = 999999.99), custom(crate::api::rules::finite))]
+    #[schema(minimum = 0.0, maximum = 1000000.0)]
     pub session_fee: Option<f64>,
 }
 

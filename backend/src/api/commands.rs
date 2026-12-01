@@ -9,10 +9,11 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-use serde_json::Value;
-
-use super::{ApiJson, ApiQuery, cars::check_car};
+use super::{
+    ApiJson, ApiQuery,
+    cars::check_car,
+    command_doc::{CarCommandRequest, LogQuery},
+};
 use crate::{
     auth::AuthUser,
     control::{CarCommand, CarControl, CommandError, CommandLogEntry, CommandName, CommandResult, ConfirmedBy, UpstreamError},
@@ -24,14 +25,6 @@ use crate::{
 fn control(st: &AppState) -> Result<&Arc<CarControl>, AppError> {
     // Unreachable in practice: the routes are only registered when this is Some.
     st.control.as_ref().ok_or_else(|| AppError::not_found("no such endpoint"))
-}
-
-#[derive(Deserialize)]
-pub struct CommandBody {
-    #[serde(default)]
-    confirm: Value,
-    #[serde(default)]
-    params: Option<Value>,
 }
 
 fn map_error(e: CommandError) -> Response {
@@ -70,7 +63,7 @@ pub async fn execute(
     Extension(user): Extension<AuthUser>,
     headers: HeaderMap,
     Path((id, command)): Path<(String, String)>,
-    ApiJson(body): ApiJson<CommandBody>,
+    ApiJson(body): ApiJson<CarCommandRequest>,
 ) -> Result<Json<CommandResult>, Response> {
     // Defence in depth: the global CSRF guard already enforces this.
     if !security::csrf_ok(&axum::http::Method::POST, &headers) {
@@ -79,13 +72,13 @@ pub async fn execute(
     let cc = control(&st).map_err(IntoResponse::into_response)?;
     // Ultra Secure Mode / Vehicle Controls switch: refuse before anything else is looked at.
     crate::control::check_runtime().map_err(|b| map_error(CommandError::Blocked(b)))?;
-    let car_id: i64 = id.parse().map_err(|_| AppError::bad_request("id must be an integer").into_response())?;
+    let car_id: i64 = id.parse().map_err(|_| AppError::invalid_request("id must be an integer").into_response())?;
     let name = CommandName::parse(&command)
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "unknown_command", format!("unknown command {command:?}")).into_response())?;
     if !cc.allows(name) {
         return Err(map_error(CommandError::NotAllowed(name)));
     }
-    if body.confirm != Value::Bool(true) {
+    if body.confirm != Some(true) {
         return Err(AppError::new(
             StatusCode::BAD_REQUEST,
             "confirmation_required",
@@ -93,24 +86,13 @@ pub async fn execute(
         )
         .into_response());
     }
-    let cmd = CarCommand::from_params(name, body.params.as_ref()).map_err(|m| AppError::bad_request(m).into_response())?;
+    let cmd = CarCommand::from_params(name, body.params_value().as_ref()).map_err(|m| AppError::bad_request(m).into_response())?;
     check_car(&st, car_id).await.map_err(IntoResponse::into_response)?;
     let by = ConfirmedBy { user: user.0, via: "ui" };
     cc.execute(car_id, cmd, by).await.map(Json).map_err(map_error)
 }
 
-#[derive(Deserialize, Default)]
-pub struct LogQuery {
-    limit: Option<i64>,
-    car_id: Option<i64>,
-}
-
 pub async fn log(State(st): State<AppState>, ApiQuery(q): ApiQuery<LogQuery>) -> Result<Json<Vec<CommandLogEntry>>, AppError> {
     let cc = control(&st)?;
-    let limit = match q.limit {
-        None => 50,
-        Some(l) if (1..=500).contains(&l) => l,
-        Some(_) => return Err(AppError::bad_request("limit must be 1..500")),
-    };
-    Ok(Json(cc.history(q.car_id, limit).await?))
+    Ok(Json(cc.history(q.car_id, q.limit.unwrap_or(50)).await?))
 }

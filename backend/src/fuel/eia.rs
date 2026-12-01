@@ -15,7 +15,7 @@ pub const DEFAULT_BASE_URL: &str = "https://api.eia.gov/v2";
 pub const PAGE: usize = 5000;
 
 /// EIA `duoarea` facet values offered in Settings.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, Default, utoipa::ToSchema)]
 pub enum EiaArea {
     #[default]
     #[serde(rename = "NUS")]
@@ -34,7 +34,7 @@ pub enum EiaArea {
     California,
 }
 
-#[derive(Serialize, Clone, Copy, Debug)]
+#[derive(Serialize, Clone, Copy, Debug, utoipa::ToSchema)]
 pub struct AreaInfo {
     pub id: EiaArea,
     pub label: &'static str,

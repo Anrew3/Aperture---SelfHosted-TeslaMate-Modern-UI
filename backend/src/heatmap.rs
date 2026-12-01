@@ -72,7 +72,7 @@ struct Acc {
     samples: u64,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct HeatCell {
     pub h3: String,
     pub kwh: f64,
@@ -82,7 +82,7 @@ pub struct HeatCell {
     pub samples: u64,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct Heatmap {
     pub resolution: u8,
     pub metric: String,

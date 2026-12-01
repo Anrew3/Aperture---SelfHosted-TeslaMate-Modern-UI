@@ -11,7 +11,7 @@ use crate::{geo::downsample, time::Ts};
 
 pub const MAX_SAMPLES: usize = 2000;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct ChargeSummary {
     pub id: i64,
     pub car_id: i64,
@@ -43,10 +43,12 @@ pub struct ChargeSummary {
 /// `[unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]`
 pub type ChargePoint = (i64, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct ChargeDetail {
     #[serde(flatten)]
     pub summary: ChargeSummary,
+    /// `[unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]`
+    #[schema(value_type = Vec<Vec<Option<f64>>>)]
     pub samples: Vec<ChargePoint>,
     /// Per-segment cost when the session's geofence has an enabled schedule.
     pub cost_breakdown: Option<crate::tariff::SessionCost>,
@@ -311,7 +313,7 @@ pub fn capacity_estimate(rows: &[(f64, f64)]) -> Option<f64> {
 
 // --------------------------------------------------------------------- stats
 
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, utoipa::ToSchema)]
 pub struct ChargeTotals {
     pub sessions: u64,
     pub energy_added_kwh: f64,
@@ -325,7 +327,7 @@ pub struct ChargeTotals {
     pub free_kwh: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct ChargeBucket {
     pub start: Ts,
     pub sessions: u64,
@@ -335,7 +337,7 @@ pub struct ChargeBucket {
     pub dc_kwh: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct ByLocation {
     pub geofence_id: Option<i64>,
     pub name: String,
@@ -345,13 +347,13 @@ pub struct ByLocation {
     pub cost_per_kwh: Option<f64>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct SocCount {
     pub soc: f64,
     pub count: u64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct ChargeStats {
     pub totals: ChargeTotals,
     pub buckets: Vec<ChargeBucket>,

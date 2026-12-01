@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
 
 use self::planner::{ChargeWindow, PlanInput, RateSpan};
 use crate::{
@@ -36,7 +36,7 @@ pub const AUTOMATION_COMMANDS: [&str; 3] = ["charge_start", "charge_stop", "set_
 
 // ------------------------------------------------------------ settings
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SmartChargeSettings {
     pub car_id: i64,
     pub enabled: bool,
@@ -47,15 +47,21 @@ pub struct SmartChargeSettings {
     pub automation_enabled_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
 pub struct SmartChargePatch {
+    #[garde(skip)]
     pub enabled: Option<bool>,
+    #[garde(range(min = 1.0, max = 250.0), custom(crate::api::rules::finite))]
+    #[schema(minimum = 1.0, maximum = 250.0)]
     pub default_power_kw: Option<f64>,
+    #[garde(skip)]
     pub automation: Option<bool>,
+    #[garde(skip)]
     pub paused: Option<bool>,
     #[serde(default)]
-    pub confirm: Option<Value>,
+    #[garde(skip)]
+    pub confirm: Option<bool>,
 }
 
 impl SmartChargeSettings {
@@ -103,7 +109,7 @@ impl SmartChargeSettings {
         }
         if p.automation == Some(true) && !self.automation {
             automation_ok?;
-            if p.confirm != Some(Value::Bool(true)) {
+            if p.confirm != Some(true) {
                 return Err(AppError::new(
                     axum::http::StatusCode::BAD_REQUEST,
                     "confirmation_required",
@@ -137,20 +143,20 @@ impl SmartChargeSettings {
 
 // ------------------------------------------------------------ API types
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct GeofenceRef {
     pub id: i64,
     pub name: String,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CapacitySource {
     Profile,
     Estimate,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerSource {
     Live,
@@ -158,7 +164,7 @@ pub enum PowerSource {
     Default,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SmartChargePlan {
     pub computed_at: Ts,
     pub departure: Ts,
@@ -192,8 +198,9 @@ impl SmartChargePlan {
     }
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = SmartChargeStatus)]
 pub enum Status {
     Off,
     PlannerOff,
@@ -203,7 +210,7 @@ pub enum Status {
     Planned,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct LastCommand {
     pub command: &'static str,
     pub at: Ts,
@@ -211,7 +218,7 @@ pub struct LastCommand {
     pub detail: Option<String>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct Automation {
     pub available: bool,
     pub active: bool,
@@ -229,7 +236,7 @@ impl Automation {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
 pub struct SmartCharge {
     pub car_id: i64,
     pub settings: SmartChargeSettings,
@@ -547,14 +554,14 @@ mod tests {
         assert_eq!(s.default_power_kw, 11.0);
         assert!(s.apply(SmartChargePatch { default_power_kw: Some(0.5), ..Default::default() }, off(), None, now).is_err());
         // Car control off: automation can never be turned on.
-        let e = s.apply(SmartChargePatch { automation: Some(true), confirm: Some(Value::Bool(true)), ..Default::default() }, off(), None, now).unwrap_err();
+        let e = s.apply(SmartChargePatch { automation: Some(true), confirm: Some(true), ..Default::default() }, off(), None, now).unwrap_err();
         assert_eq!(e.code, "car_control_disabled");
         assert!(!s.automation);
         s.apply(SmartChargePatch { automation: Some(false), ..Default::default() }, off(), None, now).unwrap();
         // Car control on: needs an explicit confirmation.
         let e = s.apply(SmartChargePatch { automation: Some(true), ..Default::default() }, Ok(()), None, now).unwrap_err();
         assert_eq!(e.code, "confirmation_required");
-        s.apply(SmartChargePatch { automation: Some(true), confirm: Some(Value::Bool(true)), ..Default::default() }, Ok(()), Some("demo@example.com".into()), now).unwrap();
+        s.apply(SmartChargePatch { automation: Some(true), confirm: Some(true), ..Default::default() }, Ok(()), Some("demo@example.com".into()), now).unwrap();
         assert!(s.automation && !s.paused);
         assert_eq!(s.automation_enabled_by.as_deref(), Some("demo@example.com"));
         s.apply(SmartChargePatch { paused: Some(true), ..Default::default() }, Ok(()), None, now).unwrap();

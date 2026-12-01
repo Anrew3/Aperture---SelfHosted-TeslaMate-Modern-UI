@@ -16,8 +16,9 @@ pub const DEFAULT_CALL_CAP: u32 = 200;
 pub const CALL_CAP_RANGE: std::ops::RangeInclusive<u32> = 10..=5000;
 
 /// `FleetProviderId` in docs/API.md.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = TeslaProviderId)]
 pub enum ProviderId {
     #[default]
     None,
@@ -122,7 +123,7 @@ impl ProviderId {
 }
 
 /// `FleetProviderInfo` in docs/API.md.
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, utoipa::ToSchema)]
 pub struct ProviderInfo {
     pub id: ProviderId,
     pub label: &'static str,
@@ -182,17 +183,31 @@ impl Default for FleetSettings {
 }
 
 /// PUT body. Tokens are handled by the API layer (write-only).
-#[derive(Deserialize, Debug, Default)]
+#[derive(Deserialize, Debug, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = TeslaFleetSettingsInput)]
 pub struct FleetSettingsPatch {
+    #[garde(skip)]
     pub provider: Option<ProviderId>,
+    #[garde(length(max = 200), custom(crate::api::rules::opt_text))]
+    #[schema(max_length = 200)]
     pub client_id: Option<String>,
+    #[garde(skip)]
     pub import_charging: Option<bool>,
+    #[garde(skip)]
     pub overwrite_manual: Option<bool>,
+    #[garde(skip)]
     pub fsd_enabled: Option<bool>,
+    #[garde(range(min = 10, max = 5000))]
+    #[schema(minimum = 10, maximum = 5000)]
     pub daily_call_cap: Option<u32>,
+    #[garde(length(max = 10))]
+    #[schema(max_length = 10, format = Date)]
     pub backfill_from: Option<String>,
+    #[garde(length(min = 1, max = 8192), custom(crate::api::rules::opt_text))]
+    #[schema(min_length = 1, max_length = 8192, write_only)]
     pub token: Option<String>,
+    #[garde(skip)]
     pub clear_token: Option<bool>,
 }
 

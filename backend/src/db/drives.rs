@@ -11,7 +11,7 @@ use crate::{geo::downsample, time::Ts};
 
 pub const MAX_PATH_POINTS: usize = 2000;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, utoipa::ToSchema)]
 pub struct DriveSummary {
     pub id: i64,
     pub car_id: i64,
@@ -39,10 +39,12 @@ pub struct DriveSummary {
 /// `[lat, lon, unix_ms, speed_kmh, power_kw, elevation_m, battery_level]`
 pub type PathPoint = (f64, f64, i64, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct DriveDetail {
     #[serde(flatten)]
     pub summary: DriveSummary,
+    /// Path points (see `PathPoint` in docs/API.md)
+    #[schema(value_type = Vec<Vec<Option<f64>>>)]
     pub path: Vec<PathPoint>,
 }
 
@@ -254,7 +256,7 @@ impl Bucket {
     }
 }
 
-#[derive(Serialize, Debug, Default)]
+#[derive(Serialize, Debug, Default, utoipa::ToSchema)]
 pub struct DriveTotals {
     pub drives: u64,
     pub distance_km: f64,
@@ -265,7 +267,7 @@ pub struct DriveTotals {
     pub avg_speed_kmh: Option<f64>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct DriveBucket {
     pub start: Ts,
     pub drives: u64,
@@ -275,21 +277,21 @@ pub struct DriveBucket {
     pub efficiency_wh_km: Option<f64>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct EffByTemp {
     pub temp_c: f64,
     pub efficiency_wh_km: f64,
     pub distance_km: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct EffBySpeed {
     pub speed_kmh: f64,
     pub efficiency_wh_km: f64,
     pub distance_km: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct DriveStats {
     pub totals: DriveTotals,
     pub buckets: Vec<DriveBucket>,

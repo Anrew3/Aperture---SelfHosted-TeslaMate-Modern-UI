@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::settings::KvStore;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// "Recommended — confirm price": the user accepts or rejects.
@@ -37,14 +37,21 @@ impl Default for DcfcSettings {
     }
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, utoipa::ToSchema, garde::Validate)]
 #[serde(deny_unknown_fields)]
+#[schema(as = DcfcSettingsInput)]
 pub struct DcfcSettingsPatch {
+    #[garde(skip)]
     pub enabled: Option<bool>,
+    #[garde(skip)]
     pub mode: Option<Mode>,
+    #[garde(skip)]
     pub use_member_rate: Option<bool>,
     /// Write-only. Saved to `secrets.age`, never returned.
+    #[garde(length(min = 1, max = 256), custom(crate::api::rules::opt_text))]
+    #[schema(min_length = 1, max_length = 256, write_only)]
     pub api_key: Option<String>,
+    #[garde(skip)]
     pub clear_key: Option<bool>,
 }
 

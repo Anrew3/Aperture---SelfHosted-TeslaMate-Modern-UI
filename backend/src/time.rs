@@ -28,6 +28,24 @@ impl Serialize for Ts {
     }
 }
 
+/// OpenAPI: an ISO-8601 UTC timestamp string (component `Iso`).
+impl utoipa::PartialSchema for Ts {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::DateTime)))
+            .description(Some("ISO-8601 UTC timestamp, e.g. 2026-11-30T14:00:00Z"))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for Ts {
+    fn name() -> std::borrow::Cow<'static, str> {
+        "Iso".into()
+    }
+}
+
 pub fn opt(n: Option<NaiveDateTime>) -> Option<Ts> {
     n.map(Ts::from_naive)
 }

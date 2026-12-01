@@ -38,9 +38,10 @@ pub const PASSWORD_USER: &str = "admin";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthUser(pub Option<String>);
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, utoipa::ToSchema)]
 pub struct Me {
     pub user: Option<String>,
+    #[schema(value_type = crate::config::AuthMode)]
     pub auth_mode: &'static str,
     /// Where to send the browser to end the SSO session (e.g. Cloudflare's
     /// `/cdn-cgi/access/logout`); `null` when there is none.
@@ -226,17 +227,39 @@ pub fn verify_password(phc: &str, password: &str) -> bool {
 
 // ----------------------------------------------------------------- handlers
 
+/// Who is signed in (no auth: answers 401 with `auth_mode` when nobody is).
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/me",
+    tag = "auth",
+    responses((status = 200, description = "The current user", body = Me), (status = 401, description = "Not signed in", body = crate::error::ErrorBody))
+)]
 pub async fn me(State(st): State<AppState>, req: Request) -> ApiResult<Json<Me>> {
     let user = identify(&st, req.headers(), peer_ip(req.extensions())).await?;
     Ok(Json(Me { user: user.0, auth_mode: st.cfg.auth.as_str(), logout_url: st.cfg.logout_url.clone() }))
 }
 
-#[derive(Deserialize)]
+/// `POST /api/v1/auth/login` body.
+#[derive(Deserialize, utoipa::ToSchema, garde::Validate)]
+#[serde(deny_unknown_fields)]
 pub struct LoginBody {
+    #[garde(length(min = 1, max = 1024))]
+    #[schema(min_length = 1, max_length = 1024, write_only, format = Password)]
     pub password: String,
 }
 
-pub async fn login(State(st): State<AppState>, Json(body): Json<LoginBody>) -> ApiResult<Response> {
+/// Sign in (password mode only); sets the session cookie.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login",
+    tag = "auth",
+    request_body = LoginBody,
+    responses(
+        (status = 200, description = "Signed in", body = Me),
+        (status = 401, description = "Wrong password", body = crate::error::ErrorBody),
+    )
+)]
+pub async fn login(State(st): State<AppState>, crate::api::ApiJson(body): crate::api::ApiJson<LoginBody>) -> ApiResult<Response> {
     if st.cfg.auth != AuthMode::Password {
         return Err(AppError::bad_request("login is only available in password mode"));
     }
@@ -259,6 +282,8 @@ pub async fn login(State(st): State<AppState>, Json(body): Json<LoginBody>) -> A
     Ok(resp)
 }
 
+/// Sign out (clears the session cookie in password mode).
+#[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204, description = "Signed out")))]
 pub async fn logout(State(st): State<AppState>) -> Response {
     let mut resp = StatusCode::NO_CONTENT.into_response();
     if st.cfg.auth == AuthMode::Password {
