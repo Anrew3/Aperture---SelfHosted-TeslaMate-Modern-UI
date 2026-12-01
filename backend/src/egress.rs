@@ -885,7 +885,7 @@ pub struct EgressStatus {
     pub fingerprint: &'static str,
 }
 
-/// Active purposes. Add new purposes here when their feature is enabled/configured.
+/// Active purposes: each one is listed only while its feature is enabled/configured.
 pub fn status(st: &AppState) -> EgressStatus {
     let mut external: Vec<String> = Vec::new();
     if crate::dcfc::resolve_key(&st.cfg, &st.secrets).is_some() {
@@ -895,6 +895,15 @@ pub fn status(st: &AppState) -> EgressStatus {
         external.push(cf.cfg.team_domain.clone());
     }
     let mut internal: Vec<&'static str> = Vec::new();
+    // Notifications: active while a target URL is configured (the test button sends even
+    // when the background task is switched off).
+    if crate::notify::resolve_url(&st.cfg, &st.secrets).is_some() {
+        internal.push(Purpose::Notifications.as_str());
+    }
+    // TeslaMateApi: only with car control compiled in and enabled.
+    if crate::control::status(&st.cfg).status == "enabled" {
+        internal.push(Purpose::TeslaMateApi.as_str());
+    }
     let ai = selected_ai_provider();
     match ai.map(Purpose::AiProvider) {
         Some(p) if p.is_external() => external.extend(p.fixed_host().map(String::from)),

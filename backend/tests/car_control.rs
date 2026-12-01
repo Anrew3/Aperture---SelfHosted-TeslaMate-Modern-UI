@@ -89,6 +89,7 @@ async fn assert_disabled_status(app: &Router, reason: &str) {
     let (_, h, _) = call(app, Method::GET, "/api/v1/health", None, false).await;
     assert_eq!(h["car_control"], "disabled", "{h}");
     assert_eq!(h["car_control_reason"], reason, "{h}");
+    assert!(!h["egress"]["internal"].as_array().unwrap().iter().any(|p| p == "teslamate_api"), "{h}");
     let (s, st, _) = call(app, Method::GET, "/api/v1/settings", None, false).await;
     assert_eq!(s, StatusCode::OK, "{st}");
     assert_eq!(st["car_control"], "disabled");
@@ -229,6 +230,7 @@ mod enabled {
         let (_, h, _) = call(&app, Method::GET, "/api/v1/health", None, false).await;
         assert_eq!(h["car_control"], "enabled");
         assert_eq!(h["car_control_reason"], Value::Null);
+        assert!(h["egress"]["internal"].as_array().unwrap().iter().any(|p| p == "teslamate_api"), "{h}");
         let (_, st, _) = call(&app, Method::GET, "/api/v1/settings", None, false).await;
         assert_eq!(st["car_commands"].as_array().unwrap().len(), 15);
 

@@ -26,7 +26,8 @@ interface Health {
 }
 // docs/NETWORK.md. external: public hosts Aperture may contact right now (e.g. "dcfctracker.com");
 // internal_allowed: internal clients are limited to private Docker-network addresses (always true);
-// internal: active internal purposes ("notifications" | "teslamate_api" | "ai_local"); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
+// internal: active internal purposes: "notifications" (a notification URL is configured), "teslamate_api" (car control
+//   compiled in and on), "ai_local" (Ion enabled with the local provider); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
 // ai_provider: the AI provider selected in settings; ai_host: its host ("local" for the internal provider).
 // fingerprint: sha256 build fingerprint of the egress policy; compare with the release notes.
 interface EgressStatus {

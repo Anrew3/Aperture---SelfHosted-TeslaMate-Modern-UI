@@ -61,7 +61,6 @@ async fn main() -> anyhow::Result<()> {
     // Only the AI provider selected for Ion (if it is enabled) may be contacted.
     aperture::ai::sync_egress(&aperture::ai::settings::AiSettings::load(&state.kv).await);
     aperture::egress::log_startup(&state);
-    aperture::notify::log_egress_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
