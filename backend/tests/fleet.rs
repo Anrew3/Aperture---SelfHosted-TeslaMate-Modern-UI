@@ -611,7 +611,16 @@ async fn ultra_secure_blocks_everything() {
     let a = build_router(state(&pool, dir.path(), &base, &[]).await);
     call(&a, Method::PUT, "/api/v1/integrations/tesla", Some(json!({"provider": "teslemetry", "token": TLM_TOKEN}))).await;
 
+    // Restores internet access even if an assertion below panics, so a failure here can't
+    // cascade into the other tests of this binary (they run after it under LOCK).
+    struct InternetOff;
+    impl Drop for InternetOff {
+        fn drop(&mut self) {
+            aperture::egress::set_internet_access(true);
+        }
+    }
     aperture::egress::set_internet_access(false);
+    let _restore = InternetOff;
     let (s, v, _) = call(&a, Method::POST, "/api/v1/integrations/tesla/test", None).await;
     let (_, settings, _) = call(&a, Method::GET, "/api/v1/integrations/tesla", None).await;
     let (_, status, _) = call(&a, Method::GET, "/api/v1/integrations/tesla/status", None).await;

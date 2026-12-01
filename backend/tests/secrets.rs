@@ -37,6 +37,10 @@ fn fakes() -> [&'static str; 10] {
     [ANTHROPIC, OPENAI, DCFC, EIA, "very-secret-topic", NOTIFY_TOKEN, TESLEMETRY, SESSION, MQTT_PASS, DB_PASS]
 }
 
+/// Serialises the tests of this binary: they change process-wide egress state (the selected AI
+/// provider through `PUT /api/v1/ai/settings`, the Fleet provider) that the others read.
+static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 static LOGS: OnceLock<Arc<StdMutex<Vec<u8>>>> = OnceLock::new();
 
 #[derive(Clone)]
@@ -103,6 +107,7 @@ fn base_env(state: &Path) -> HashMap<String, String> {
 
 #[tokio::test]
 async fn full_cycle_never_leaks_and_stores_encrypted() {
+    let _g = LOCK.lock().await;
     logs();
     let state = tempfile::tempdir().unwrap();
     let files = tempfile::tempdir().unwrap();
@@ -172,6 +177,7 @@ async fn full_cycle_never_leaks_and_stores_encrypted() {
 
 #[tokio::test]
 async fn without_master_key_settings_refuse_and_env_works() {
+    let _g = LOCK.lock().await;
     logs();
     let state = tempfile::tempdir().unwrap();
     common::write_legacy(state.path(), &format!("APERTURE_DCFC_API_KEY={DCFC}\n"));
@@ -204,6 +210,7 @@ async fn without_master_key_settings_refuse_and_env_works() {
 
 #[tokio::test]
 async fn wrong_master_key_does_not_load_or_overwrite() {
+    let _g = LOCK.lock().await;
     logs();
     let state = tempfile::tempdir().unwrap();
     let mut env = base_env(state.path());

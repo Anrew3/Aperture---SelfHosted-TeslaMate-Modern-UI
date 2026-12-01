@@ -1241,13 +1241,14 @@ async fn history_encrypted_at_rest_or_memory_only_migration_and_rekey() {
     assert_eq!(ev.last().unwrap().0, "done", "{ev:?}");
     let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations").fetch_all(&pool).await.unwrap();
     assert_eq!(titles.len(), 1);
-    assert!(titles[0].starts_with("v1:") && !titles[0].contains("garage"));
+    assert!(titles[0].starts_with("v1:") && !titles[0].contains("about my garage"));
     let rows: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT content::text, display::text FROM aperture.ai_messages").fetch_all(&pool).await.unwrap();
     assert!(rows.len() >= 2);
     for (c, d) in &rows {
-        assert!(c.starts_with("\"v1:") && !c.contains("garage") && !c.contains("42"), "{c}");
-        assert!(d.as_deref().is_none_or(|d| d.starts_with("\"v1:") && !d.contains("garage")));
+        // Phrases with spaces: base64 never contains a space, so a match can't be a coincidence.
+        assert!(c.starts_with("\"v1:") && !c.contains("about my garage") && !c.contains("answer is 42"), "{c}");
+        assert!(d.as_deref().is_none_or(|d| d.starts_with("\"v1:") && !d.contains("about my garage")));
     }
     let (_, list, _) = call(&a.router, Method::GET, "/api/v1/ai/conversations", None).await;
     assert_eq!(list[0]["title"], "secret question about my garage");
