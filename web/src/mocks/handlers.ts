@@ -16,6 +16,7 @@ import { insightHandlers, insightSettings, notifyState } from './insights'
 import { vehicleHandlers, vehicleSettings } from './vehicle'
 import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
+import { MOCK_TMAPI_HOST, mirrorHandlers, mockSource } from './mirror'
 import {
   car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
   haversineKm, liveStateAt, mockPhase, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -490,7 +491,11 @@ export const handlers = [
   http.get(`${API}/health`, async () => {
     await latency()
     const cc = mockCarControl()
-    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', teslamate_schema: 'ok', version: '0.1.0-mock', egress: egressStatus(cc.car_control === 'enabled'), car_control: cc.car_control, car_control_reason: cc.car_control_reason })
+    const source = mockSource()
+    const egress = egressStatus(cc.car_control === 'enabled')
+    // Mirror mode: the TeslaMateApi host is external (while internet access is on) and there is no MQTT.
+    if (source === 'teslamateapi' && egress.internet_access) egress.external.push(MOCK_TMAPI_HOST)
+    return HttpResponse.json({ status: 'ok', db: true, mqtt: source === 'teslamate', teslamate_schema_version: '20260101000000', teslamate_schema: 'ok', version: '0.1.0-mock', source, egress, car_control: cc.car_control, car_control_reason: cc.car_control_reason })
   }),
   http.get(`${API}/auth/me`, () => HttpResponse.json(mockMe())),
   http.post(`${API}/auth/login`, async ({ request }) => {
@@ -1013,5 +1018,6 @@ export const handlers = [
   ...vehicleHandlers,
   ...rangeHandlers,
   ...fleetHandlers,
+  ...mirrorHandlers,
   ...aiHandlers,
 ]

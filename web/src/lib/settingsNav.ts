@@ -14,11 +14,12 @@ export type SectionId =
   | 'privacy'
   | 'remote'
   | 'tesla'
+  | 'source'
   | 'about'
 
 /** Icon keys, mapped to Iconoir components in the UI (components/settings/ios.tsx). */
 export type IconName =
-  | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info'
+  | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info' | 'database'
 
 export interface SettingDef {
   /** unique within the section; rendered as data-setting="<section>.<id>" */
@@ -204,6 +205,20 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    id: 'source',
+    title: 'Data source',
+    icon: 'database',
+    summary: 'TeslaMate or a TeslaMateApi mirror',
+    keywords: ['teslamate', 'teslamateapi', 'myteslamate', 'mirror', 'database', 'import', 'sync'],
+    rows: [
+      { id: 'mode', label: 'Source', keywords: ['teslamate', 'teslamateapi', 'mirror', 'direct'] },
+      { id: 'host', label: 'TeslaMateApi host', keywords: ['url', 'endpoint', 'auth', 'basic', 'bearer', 'token', 'password'] },
+      { id: 'status', label: 'Last sync', keywords: ['reachable', 'error', 'connection', 'status'] },
+      { id: 'backfill', label: 'History import', keywords: ['backfill', 'progress', 'drives', 'charges'] },
+      { id: 'sync', label: 'Sync now', keywords: ['refresh', 'import'] },
+    ],
+  },
+  {
     id: 'tesla',
     title: 'Tesla Connection',
     icon: 'plug',
@@ -245,7 +260,7 @@ export const ROOT_GROUPS: SectionId[][] = [
   ['account'],
   ['general', 'vehicle', 'charging', 'places'],
   ['ion', 'notifications'],
-  ['privacy', 'remote', 'tesla'],
+  ['privacy', 'remote', 'source', 'tesla'],
   ['about'],
 ]
 

@@ -28,6 +28,7 @@ web UI over the internal network, and only after you sign in. Why each piece is 
 | `compose.pangolin.yml` | overlay: Pangolin's `newt` connector |
 | `compose.cloudflare.yml` | overlay: `cloudflared` (Cloudflare Tunnel + Access) |
 | `teslamate.override.yml` | goes into your TeslaMate folder: puts `database` and `mosquitto` on `aperture_internal` |
+| `compose.mirror.yml` | opt-in data source: no TeslaMate of your own. Adds `aperture-db` (Aperture's own Postgres, internal only) and reads a TeslaMateApi such as MyTeslaMate. Guide: [docs/MIRROR.md](../../docs/MIRROR.md) |
 | `.env.example` | every variable, placeholders only. Copy to `.env` (gitignored) |
 | [`../../egress-proxy/allowlist.example.toml`](../../egress-proxy/allowlist.example.toml) | the proxy allowlist. Copy to `./allowlist.toml` and trim it |
 
@@ -95,6 +96,7 @@ inside Aperture as well.
 | `your-team.cloudflareaccess.com` (replace the `*.` wildcard with your team) | `compose.cloudflare.yml` only |
 | `vpic.nhtsa.dot.gov`, `api.nhtsa.gov`, `api.eia.gov`, `www.ecb.europa.eu` | that opt-in data source is on in Settings |
 | one Fleet provider's hosts | that Tesla Fleet connection is selected |
+| your exact `your-instance.api.myteslamate.com` (no wildcard) | `compose.mirror.yml` with MyTeslaMate |
 
 The proxy is a second, independent filter: a host must also be on Aperture's own allowlist in
 `backend/src/egress.rs`, so this file can only narrow what Aperture may contact, never widen it. The proxy reads the
@@ -128,7 +130,8 @@ cosign verify ghcr.io/apertureev/aperture:<VERSION> \
 
 `aperture-car-control` is the same app with car-command code compiled in (still off until
 `APERTURE_CAR_CONTROL=on`). Use it only if you want car control: set `APERTURE_IMAGE` in `.env`. The connector
-images (tailscale, newt, cloudflared) can be pinned through `TAILSCALE_IMAGE`, `NEWT_IMAGE` and `CLOUDFLARED_IMAGE`.
+images (tailscale, newt, cloudflared) can be pinned through `TAILSCALE_IMAGE`, `NEWT_IMAGE` and `CLOUDFLARED_IMAGE`,
+and the mirror's Postgres (`compose.mirror.yml`) through `APERTURE_DB_IMAGE`.
 
 ## Hardening in the files
 
