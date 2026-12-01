@@ -863,6 +863,16 @@ struct Spec {
     allow_loopback: bool,
     proxy: Option<Url>,
     lookup: Arc<dyn Lookup>,
+    /// Long-lived stream (SSE): no total timeout, only an idle (read) timeout.
+    stream: bool,
+}
+
+/// Idle timeout for long-lived streams: a stream with no bytes for this long is closed.
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Purposes allowed to hold a long-lived stream (only Teslemetry's telemetry SSE today).
+fn stream_capable(purpose: Purpose) -> bool {
+    matches!(purpose, Purpose::TeslaFleet(FleetProvider::Teslemetry))
 }
 
 fn build(spec: Spec) -> Result<EgressClient, EgressError> {
@@ -889,10 +899,13 @@ fn build(spec: Spec) -> Result<EgressClient, EgressError> {
         .redirect(redirect::Policy::none())
         .no_proxy()
         .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(spec.purpose.read_timeout())
-        .timeout(spec.purpose.total_timeout())
         .user_agent(USER_AGENT)
         .dns_resolver(Arc::new(resolver));
+    b = if spec.stream {
+        b.read_timeout(STREAM_IDLE_TIMEOUT)
+    } else {
+        b.read_timeout(spec.purpose.read_timeout()).timeout(spec.purpose.total_timeout())
+    };
     if external {
         b = b.https_only(!spec.allow_loopback);
     }
@@ -913,6 +926,7 @@ fn spec(purpose: Purpose, hosts: Vec<String>) -> Result<Spec, EgressError> {
         allow_loopback: loopback_escape(),
         proxy: s.proxy.clone(),
         lookup: Arc::new(SystemLookup),
+        stream: false,
     })
 }
 
@@ -927,6 +941,25 @@ pub fn external(purpose: Purpose) -> Result<EgressClient, EgressError> {
         return Err(EgressError::Config(format!("{purpose} has no fixed host; use egress::cloudflare_jwks")));
     };
     build(spec(purpose, vec![host.to_string()])?)
+}
+
+/// Like [`external`], but for a long-lived stream (SSE): no total timeout, closed after
+/// [`STREAM_IDLE_TIMEOUT`] without data. Same host, selection and Ultra Secure checks.
+/// Only stream-capable purposes (Teslemetry telemetry) may use it.
+pub fn external_stream(purpose: Purpose) -> Result<EgressClient, EgressError> {
+    if !stream_capable(purpose) {
+        return Err(EgressError::Config(format!("{purpose} may not hold a long-lived stream")));
+    }
+    if !purpose.is_external() {
+        return Err(EgressError::Config(format!("{purpose} is an internal purpose; use egress::internal")));
+    }
+    check_ai_selected(purpose)?;
+    let Some(host) = purpose.fixed_host() else {
+        return Err(EgressError::Config(format!("{purpose} has no fixed host")));
+    };
+    let mut sp = spec(purpose, vec![host.to_string()])?;
+    sp.stream = true;
+    build(sp)
 }
 
 /// Checks a Cloudflare Access team domain (`<team>.cloudflareaccess.com`).
@@ -1231,6 +1264,7 @@ mod tests {
             allow_loopback: loopback,
             proxy: None,
             lookup,
+            stream: false,
         })
         .unwrap()
     }
@@ -1348,6 +1382,21 @@ mod tests {
         assert_eq!(cloudflare_jwks("Your-Team.cloudflareaccess.com").unwrap().hosts(), ["your-team.cloudflareaccess.com"]);
         for bad in ["evil.example.com", "cloudflareaccess.com", ".cloudflareaccess.com", "x.cloudflareaccess.com.evil.example", "a/b.cloudflareaccess.com"] {
             assert!(cloudflare_jwks(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_teslemetry_may_stream() {
+        assert!(stream_capable(Purpose::TeslaFleet(FleetProvider::Teslemetry)));
+        for p in [
+            Purpose::TeslaFleet(FleetProvider::MyTeslaMate),
+            Purpose::TeslaFleet(FleetProvider::TeslaNa),
+            Purpose::DcfcTracker,
+            Purpose::AiProvider(AiProvider::Anthropic),
+            Purpose::Notifications,
+        ] {
+            assert!(!stream_capable(p), "{}", p.as_str());
+            assert!(external_stream(p).is_err());
         }
     }
 
