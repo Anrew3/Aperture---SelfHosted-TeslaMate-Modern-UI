@@ -3,7 +3,9 @@
 FROM node:22-bookworm-slim AS web
 WORKDIR /src/web
 RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
+# pnpm-workspace.yaml carries the supply-chain policy (minimumReleaseAge, audit exceptions):
+# the image build must see the same rules as CI.
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
