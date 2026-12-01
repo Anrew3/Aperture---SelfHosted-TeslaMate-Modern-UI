@@ -82,6 +82,18 @@ jobs:
       - run: pnpm build
       - run: pnpm build:demo
       # Every route, tab and demo control at 1440/390 px in the runner's preinstalled Google Chrome
-      # (headless, DevTools protocol, no extra downloads); fails on console errors or error states.
+      # (headless, DevTools protocol, no extra downloads); fails on console errors or error states,
+      # and checks the basemap loads the way the real app loads it (Range requests, tiles drawn).
+      # The demo basemap (same extract as the Pages deploy), cached on the script that makes it.
+      - name: Cache the demo basemap
+        id: basemap
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/.basemap/basemap.pmtiles
+          key: demo-basemap-${{ hashFiles('web/scripts/fetch-basemap.sh') }}
+      - name: Extract the demo basemap
+        if: steps.basemap.outputs.cache-hit != 'true'
+        run: scripts/fetch-basemap.sh .basemap/basemap.pmtiles
+      - run: mkdir -p dist/tiles && cp .basemap/basemap.pmtiles dist/tiles/basemap.pmtiles
       - name: Smoke-test the demo
-        run: pnpm smoke:demo
+        run: SMOKE_REQUIRE_BASEMAP=1 pnpm smoke:demo

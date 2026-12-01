@@ -76,6 +76,31 @@ function dropMockWorker(): Plugin {
   }
 }
 
+/** Static paths the demo's MSW service worker must never see: they go to the network exactly as in the real app. */
+const MSW_BYPASS_PREFIXES = ['tiles/', 'fonts/']
+
+/**
+ * Patch MSW's service worker so requests under `<base>tiles/` (the pmtiles basemap, fetched with
+ * HTTP Range) and `<base>fonts/` (map glyphs) are not intercepted at all: the worker returns before
+ * `respondWith`, so the browser fetches them itself, exactly as in the real app (no worker). Through
+ * the worker, every Range request was a message round trip to the page and a passthrough fetch from
+ * the worker, which the real app never does and which some browsers handle poorly for Range requests.
+ */
+function bypassStatic(worker: string, base: string = DEMO_BASE): string {
+  const anchor = "addEventListener('fetch', function (event) {"
+  if (!worker.includes(anchor)) throw new Error('demo build: mockServiceWorker.js fetch listener not found; update bypassStatic()')
+  const prefixes = JSON.stringify(MSW_BYPASS_PREFIXES.map((p) => `${base}${p}`))
+  return worker.replace(
+    anchor,
+    `${anchor}
+  // Aperture demo: static map assets (basemap tiles, glyphs) bypass the mock worker entirely.
+  if (${prefixes}.some((p) => new URL(event.request.url).pathname.startsWith(p))) {
+    return
+  }
+`,
+  )
+}
+
 /**
  * Demo build only: ship the MSW worker, a 404.html SPA fallback (GitHub Pages serves it for
  * deep links such as /aperture/drives/112), .nojekyll, a manifest scoped to the base, and the
@@ -93,7 +118,7 @@ function demoPages(): Plugin {
       mkdirSync(dist('demo'), { recursive: true })
       copyFileSync(fileURLToPath(new URL('../brand/favicon.svg', import.meta.url)), dist('demo/favicon.svg'))
       const require = createRequire(import.meta.url)
-      copyFileSync(require.resolve('msw/mockServiceWorker.js'), dist('mockServiceWorker.js'))
+      writeFileSync(dist('mockServiceWorker.js'), bypassStatic(readFileSync(require.resolve('msw/mockServiceWorker.js'), 'utf8')))
       copyFileSync(dist('index.html'), dist('404.html'))
       writeFileSync(dist('.nojekyll'), '')
       const manifest = JSON.parse(readFileSync(dist('manifest.webmanifest'), 'utf8'))

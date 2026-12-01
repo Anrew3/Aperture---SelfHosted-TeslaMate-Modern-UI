@@ -16,9 +16,18 @@ const TYPES = {
 }
 
 function send(req, res, file, status = 200) {
-  const size = fs.statSync(file).size
+  const { size, mtimeMs } = fs.statSync(file)
   res.setHeader('Content-Type', TYPES[path.extname(file)] ?? 'application/octet-stream')
   res.setHeader('Accept-Ranges', 'bytes')
+  // The caching headers GitHub Pages sends, so the browser's HTTP cache behaves as it does there.
+  res.setHeader('Cache-Control', 'max-age=600')
+  const etag = `"${Math.floor(mtimeMs / 1000).toString(16)}-${size.toString(16)}"`
+  res.setHeader('ETag', etag)
+  res.setHeader('Last-Modified', new Date(mtimeMs).toUTCString())
+  if (status === 200 && req.headers['if-none-match'] === etag) {
+    res.writeHead(304)
+    return res.end()
+  }
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
   if (!m || status !== 200) {
     res.writeHead(status, { 'Content-Length': size })

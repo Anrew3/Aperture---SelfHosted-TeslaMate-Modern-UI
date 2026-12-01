@@ -15,18 +15,6 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
-env:
-  # go-pmtiles CLI, pinned and checksum-verified (sha256 of the release asset).
-  PMTILES_VERSION: '1.31.2'
-  PMTILES_SHA256: 3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f
-  # A dated Protomaps planet build that is kept in the archive (see build-metadata.protomaps.dev/builds.json).
-  PROTOMAPS_BUILD: '20260811'
-  # The demo dataset is in Austin, TX: the metro area in street detail (z11-14), plus central Texas
-  # (San Antonio, Houston, Dallas-Fort Worth corridors and their Superchargers) as an overview (z0-10).
-  # The two zoom ranges are disjoint, so `pmtiles merge` joins them into one ~31 MB basemap.
-  BASEMAP_METRO_BBOX: '-98.05,30.05,-97.40,30.65'
-  BASEMAP_REGION_BBOX: '-99.2,29.0,-94.9,33.1'
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -47,25 +35,13 @@ jobs:
       - run: pnpm typecheck && pnpm lint && pnpm test
       - name: Build the demo (base /aperture/, MSW worker, 404.html fallback)
         run: pnpm build:demo
-      - name: Install the pmtiles CLI
-        working-directory: ${{ runner.temp }}
-        run: |
-          f="go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"
-          curl -fsSLo "$f" "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/$f"
-          echo "${PMTILES_SHA256}  $f" | sha256sum -c -
-          tar -xzf "$f" pmtiles
-          ./pmtiles version
+      # The pinned pmtiles CLI and planet build, and the two extract bboxes, live in the script.
       - name: Extract the Austin + central Texas basemap
-        run: |
-          mkdir -p dist/tiles
-          pm="${{ runner.temp }}/pmtiles"
-          src="https://build.protomaps.com/${PROTOMAPS_BUILD}.pmtiles"
-          "$pm" extract "$src" "${{ runner.temp }}/region.pmtiles" --bbox="${BASEMAP_REGION_BBOX}" --maxzoom=10
-          "$pm" extract "$src" "${{ runner.temp }}/metro.pmtiles" --bbox="${BASEMAP_METRO_BBOX}" --minzoom=11 --maxzoom=14
-          "$pm" merge "${{ runner.temp }}/region.pmtiles" "${{ runner.temp }}/metro.pmtiles" dist/tiles/basemap.pmtiles
-          ls -lh dist/tiles/basemap.pmtiles
-          size=$(stat -c %s dist/tiles/basemap.pmtiles)
-          test "$size" -lt 62914560 || { echo "basemap is over 60 MB"; exit 1; }
+        run: scripts/fetch-basemap.sh dist/tiles/basemap.pmtiles
+      # The exact artifact that goes live: every route, tab and demo control, and the basemap flow
+      # (map config -> pmtiles Range requests outside the mock worker -> tiles rendered).
+      - name: Smoke-test the demo with its basemap
+        run: SMOKE_REQUIRE_BASEMAP=1 pnpm smoke:demo
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

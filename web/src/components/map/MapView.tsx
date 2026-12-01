@@ -36,9 +36,12 @@ export interface MapViewProps {
   showNoTilesHint?: boolean
 }
 
-/** Default center: overridden by data bounds as soon as available. */
-// The Pages demo's dataset (and its basemap extract) is in Austin, TX.
-const DEFAULT_CENTER: [number, number] = import.meta.env.VITE_DEMO === '1' ? [-97.74, 30.27] : [-122.42, 37.77]
+/**
+ * No hardcoded home region. A map without `initialCenter` starts on the whole world and, once the
+ * basemap's header is read, frames the basemap's own bounds; `fitTo` (the data's bounds from the API)
+ * then takes over as soon as the page has it.
+ */
+const WORLD: { center: [number, number]; zoom: number } = { center: [0, 20], zoom: 1 }
 
 export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
   { className, layers, initialCenter, initialZoom = 11, pitch = 0, interactive = true, controls = true, fitTo, fitPadding = 48, getTooltip, onClick, onLoad, children, showNoTilesHint = true },
@@ -56,9 +59,11 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
   const pmtilesUrl = cfg.data?.pmtiles_url ?? null
   const onClickRef = useRef(onClick)
   const onLoadRef = useRef(onLoad)
+  const fitToRef = useRef(fitTo)
   useEffect(() => {
     onClickRef.current = onClick
     onLoadRef.current = onLoad
+    fitToRef.current = fitTo
   })
 
   // Create map once config is known.
@@ -68,8 +73,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     const map = new maplibregl.Map({
       container: el.current,
       style: buildMapStyle({ pmtilesUrl, dark, attribution: cfg.data?.attribution }),
-      center: initialCenter ?? DEFAULT_CENTER,
-      zoom: initialZoom,
+      center: initialCenter ?? WORLD.center,
+      zoom: initialCenter ? initialZoom : WORLD.zoom,
       pitch,
       interactive,
       attributionControl: pmtilesUrl ? { compact: true } : false,
@@ -80,14 +85,19 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     map.addControl(overlay as unknown as maplibregl.IControl)
     map.on('click', (e) => onClickRef.current?.(e))
     map.on('load', () => {
+      // Until the page's data bounds arrive, frame the basemap's coverage (its pmtiles header bounds).
+      const bounds = (map.getSource('protomaps') as maplibregl.VectorTileSource | undefined)?.bounds
+      if (!initialCenter && !fitToRef.current && bounds) map.fitBounds(bounds as maplibregl.LngLatBoundsLike, { animate: false, padding: 0 })
       setLoaded(true)
       onLoadRef.current?.(map)
     })
     mapRef.current = map
     overlayRef.current = overlay
+    const unregister = import.meta.env.VITE_DEMO === '1' ? registerTestMap(map) : undefined
     const ro = new ResizeObserver(() => map.resize())
     ro.observe(el.current)
     return () => {
+      unregister?.()
       ro.disconnect()
       overlay.finalize()
       map.remove()
@@ -180,6 +190,49 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
     </div>
   )
 })
+
+/** What the demo smoke test reads from `window.__apertureMapReady()` for every mounted map. */
+export interface MapReadyState {
+  loaded: boolean
+  tilesLoaded: boolean
+  /** The camera is still flying (e.g. fitting to the data's bounds). */
+  moving: boolean
+  /** The basemap source (Protomaps) is in the style and has loaded its tiles. */
+  basemap: boolean
+  /** Basemap features drawn in view: roads (lines) and labels (symbols). */
+  roads: number
+  labels: number
+  center: [number, number]
+  zoom: number
+}
+
+const testMaps = new Set<maplibregl.Map>()
+
+function readyState(m: maplibregl.Map): MapReadyState {
+  const basemap = !!m.getSource('protomaps') && m.isSourceLoaded('protomaps')
+  const ids = (pred: (l: maplibregl.LayerSpecification) => boolean) =>
+    (m.getStyle()?.layers ?? []).filter((l) => 'source' in l && l.source === 'protomaps' && pred(l)).map((l) => l.id)
+  const drawn = (layers: string[]) => (basemap && layers.length ? m.queryRenderedFeatures({ layers }).length : 0)
+  const c = m.getCenter()
+  return {
+    loaded: m.loaded(),
+    tilesLoaded: m.areTilesLoaded(),
+    moving: m.isMoving(),
+    basemap,
+    roads: drawn(ids((l) => l.type === 'line' && l.id.startsWith('roads'))),
+    labels: drawn(ids((l) => l.type === 'symbol')),
+    center: [c.lng, c.lat],
+    zoom: m.getZoom(),
+  }
+}
+
+/** Demo builds only: a tiny hook for scripts/smoke-demo.mjs to check that the basemap really loaded. */
+function registerTestMap(map: maplibregl.Map): () => void {
+  testMaps.add(map)
+  const w = window as unknown as { __apertureMapReady?: () => MapReadyState[] }
+  w.__apertureMapReady ??= () => [...testMaps].map(readyState)
+  return () => testMaps.delete(map)
+}
 
 function MapBtn({ children, label, onClick }: { children: ReactNode; label: string; onClick: () => void }) {
   return (

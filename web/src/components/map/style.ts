@@ -140,7 +140,15 @@ function scaleWidth(w: unknown, k: number): unknown {
 
 function soften(l: LayerSpecification, dark: boolean): LayerSpecification | null {
   if (DROP.has(l.id)) return null
-  if (l.type === 'symbol' && l.layout && 'icon-image' in l.layout) return null
+  if (l.type === 'symbol' && l.layout && 'icon-image' in l.layout) {
+    // We ship no sprite. Labels that pair an icon with text (city and town names) keep the text,
+    // centred on the point; icon-only layers go.
+    if (!('text-field' in l.layout)) return null
+    const layout = Object.fromEntries(
+      Object.entries(l.layout).filter(([k]) => !k.startsWith('icon-') && !['text-variable-anchor', 'text-radial-offset', 'text-justify'].includes(k)),
+    )
+    l = { ...l, layout: { ...layout, 'text-anchor': 'center' } } as LayerSpecification
+  }
   if (l.type === 'line') {
     const layout = { ...(l.layout ?? {}), 'line-join': 'round', 'line-cap': 'round' } as typeof l.layout
     const paint = { ...(l.paint ?? {}) } as Record<string, unknown>
