@@ -29,15 +29,18 @@ pub enum NotifyEvent {
     UnpluggedBelow,
     SentryTriggered,
     UpdateAvailable,
+    /// Smart-charging automation gave up (car-control builds only).
+    SmartChargeFailed,
 }
 
 impl NotifyEvent {
-    pub const ALL: [NotifyEvent; 5] = [
+    pub const ALL: [NotifyEvent; 6] = [
         NotifyEvent::ChargeComplete,
         NotifyEvent::PluggedNotCharging,
         NotifyEvent::UnpluggedBelow,
         NotifyEvent::SentryTriggered,
         NotifyEvent::UpdateAvailable,
+        NotifyEvent::SmartChargeFailed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -47,6 +50,7 @@ impl NotifyEvent {
             NotifyEvent::UnpluggedBelow => "unplugged_below",
             NotifyEvent::SentryTriggered => "sentry_triggered",
             NotifyEvent::UpdateAvailable => "update_available",
+            NotifyEvent::SmartChargeFailed => "smart_charge_failed",
         }
     }
 }

@@ -16,13 +16,14 @@ import { cn } from '@/lib/utils'
 import { CountdownRing } from './CountdownRing'
 import { useCommandFlow } from '@/components/control/CommandSheet'
 import { departureCommandParams, departureNeedsSync } from '@/lib/carControl'
+import { SmartChargeBanner, SmartChargingSection } from './SmartCharging'
 
 type Tab = 'now' | 'plan'
 
 export function TimeToGoCard({ state, car, units }: { state: LiveState | undefined; car: Car | undefined; units: Units }) {
   const [tab, setTab] = useState<Tab>('now')
   return (
-    <Card className="h-full overflow-hidden">
+    <Card className="h-full min-w-0 overflow-hidden">
       <CardHeader
         eyebrow="Time to go"
         title={tab === 'now' ? 'Right now' : 'Departure'}
@@ -39,7 +40,10 @@ export function TimeToGoCard({ state, car, units }: { state: LiveState | undefin
           />
         }
       />
-      <CardBody>{tab === 'now' ? <LiveTimeToGo state={state} units={units} /> : <DeparturePlanner state={state} car={car} units={units} />}</CardBody>
+      <CardBody className="space-y-4">
+        <SmartChargeBanner carId={car?.id} />
+        {tab === 'now' ? <LiveTimeToGo state={state} units={units} /> : <DeparturePlanner state={state} car={car} units={units} />}
+      </CardBody>
     </Card>
   )
 }
@@ -293,6 +297,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
         </div>
         {save.isError ? <div className="text-xs text-danger sm:col-span-2">{(save.error as Error).message}</div> : null}
       </div>
+      <SmartChargingSection carId={car?.id} carName={car?.name ?? undefined} />
       {departure.sheet}
     </div>
   )

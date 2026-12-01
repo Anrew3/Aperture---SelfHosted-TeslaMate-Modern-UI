@@ -11,6 +11,7 @@ import { hoursByRate, validateSchedule } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import { mockCarControl } from './control'
+import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCharge'
 import { insightHandlers, insightSettings } from './insights'
 import { vehicleHandlers } from './vehicle'
 import {
@@ -529,6 +530,42 @@ export const handlers = [
     departurePlans.set(car.id, plan)
     await latency()
     return HttpResponse.json(plan)
+  }),
+
+  // ---- Smart charging (fake "Home" schedule; see mocks/smartCharge.ts)
+  http.get(`${API}/cars/:id/smart-charge`, async ({ params }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    if (!departurePlans.has(car.id)) departurePlans.set(car.id, defaultPlan())
+    const cc = mockCarControl()
+    return HttpResponse.json(mockSmartCharge(car.id, departurePlans.get(car.id)!, { enabled: cc.car_control === 'enabled', commands: cc.car_commands }))
+  }),
+  http.put(`${API}/cars/:id/smart-charge`, async ({ params, request }) => {
+    const bad = csrf(request) ?? carGuard(params.id)
+    if (bad) return bad
+    const b = await json<Record<string, unknown>>(request)
+    if (!b) return err(400, 'bad_request', 'invalid body')
+    const cc = mockCarControl()
+    const s = { ...(smartSettings.get(car.id) ?? defaultSmartSettings(car.id)) }
+    if (typeof b.default_power_kw === 'number') {
+      if (b.default_power_kw < 1 || b.default_power_kw > 250) return err(400, 'bad_request', 'default_power_kw must be 1..250')
+      s.default_power_kw = b.default_power_kw
+    }
+    if (b.automation === true && !s.automation) {
+      if (cc.car_control !== 'enabled') return err(409, 'car_control_disabled', 'car control is not enabled, so charging can only be advised')
+      if (b.confirm !== true) return err(400, 'confirmation_required', 'turning on automatic charging needs an explicit "confirm": true')
+      Object.assign(s, { automation: true, paused: false, automation_enabled_by: 'demo@example.com', automation_enabled_at: new Date().toISOString() })
+    } else if (b.automation === false) Object.assign(s, { automation: false, automation_enabled_by: null, automation_enabled_at: null })
+    if (typeof b.enabled === 'boolean') {
+      s.enabled = b.enabled
+      if (!b.enabled) s.automation = false
+    }
+    if (typeof b.paused === 'boolean') s.paused = b.paused
+    smartSettings.set(car.id, s)
+    if (!departurePlans.has(car.id)) departurePlans.set(car.id, defaultPlan())
+    await latency()
+    return HttpResponse.json(mockSmartCharge(car.id, departurePlans.get(car.id)!, { enabled: cc.car_control === 'enabled', commands: cc.car_commands }))
   }),
 
   // ---- Car control: same rules as the backend (404 when disabled, X-Aperture, allowlist, confirm, 3 s/car).

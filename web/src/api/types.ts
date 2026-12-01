@@ -75,6 +75,82 @@ export interface DeparturePlan {
 }
 export type DeparturePlanInput = Omit<DeparturePlan, 'car_id'>
 
+// ---- Smart charge scheduling (docs/API.md "Smart charge scheduling")
+export interface SmartChargeSettings {
+  car_id: number
+  enabled: boolean
+  default_power_kw: number
+  automation: boolean
+  paused: boolean
+  automation_enabled_by: string | null
+  automation_enabled_at: ISO | null
+}
+export interface SmartChargePatch {
+  enabled?: boolean
+  default_power_kw?: number
+  automation?: boolean
+  paused?: boolean
+  confirm?: true
+}
+export type RateKind = 'free' | 'cheap' | 'regular'
+export interface RateSpan {
+  start: ISO
+  end: ISO
+  price_per_kwh: number
+  kind: RateKind
+}
+export interface ChargeWindow extends RateSpan {
+  energy_kwh: number
+  cost: number
+  soc_from: number
+  soc_to: number
+}
+export interface SmartChargePlan {
+  computed_at: ISO
+  departure: ISO
+  timezone: string
+  geofence: { id: number; name: string }
+  current_soc: number
+  target_soc: number
+  capacity_kwh: number
+  capacity_source: 'profile' | 'estimate'
+  power_kw: number
+  power_source: 'live' | 'last_session' | 'default'
+  energy_needed_kwh: number
+  charge_hours: number
+  windows: ChargeWindow[]
+  rates: RateSpan[]
+  cost: number
+  session_fee: number | null
+  charge_now_cost: number
+  savings: number
+  start_at: ISO | null
+  ready_at: ISO | null
+  meets_target: boolean
+  soc_at_departure: number
+  earliest_ready_at: ISO
+  advice: string
+}
+export type SmartChargeStatus = 'off' | 'planner_off' | 'not_at_scheduled_geofence' | 'no_data' | 'ready' | 'planned'
+export type AutomationState = 'inactive' | 'paused' | 'waiting' | 'charging' | 'done' | 'blocked' | 'backoff' | 'failed'
+export interface SmartChargeAutomation {
+  available: boolean
+  active: boolean
+  state: AutomationState
+  message: string | null
+  last_command: { command: 'charge_start' | 'charge_stop' | 'set_charge_limit' | 'wake_up'; at: ISO; ok: boolean; detail: string | null } | null
+  failures: number
+  retry_at: ISO | null
+}
+export interface SmartCharge {
+  car_id: number
+  settings: SmartChargeSettings
+  status: SmartChargeStatus
+  reason: string | null
+  plan: SmartChargePlan | null
+  automation: SmartChargeAutomation
+}
+
 // ---- Car control (optional TeslaMateApi; off by default)
 export type CarControlStatus = 'enabled' | 'disabled'
 export type CarControlReason = 'disabled by environment' | 'not compiled in'
@@ -817,7 +893,7 @@ export interface Recap {
 }
 
 // ---------------------------------------------------------------- Notifications (opt-in egress)
-export type NotifyEvent = 'charge_complete' | 'plugged_not_charging' | 'unplugged_below' | 'sentry_triggered' | 'update_available'
+export type NotifyEvent = 'charge_complete' | 'plugged_not_charging' | 'unplugged_below' | 'sentry_triggered' | 'update_available' | 'smart_charge_failed'
 export type NotifyProvider = 'ntfy' | 'webhook'
 export interface NotificationSettings {
   enabled: boolean
@@ -947,7 +1023,7 @@ export interface AiConversationDetail {
   messages: AiMessage[]
 }
 
-export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'geofence_schedule' | 'dcfc_accept' | 'departure_plan' | 'car_command'
+export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'geofence_schedule' | 'dcfc_accept' | 'departure_plan' | 'smart_charge_plan' | 'car_command'
 export type AiProposalStatus = 'pending' | 'applied' | 'dismissed' | 'undone' | 'expired'
 export interface AiProposal {
   id: string

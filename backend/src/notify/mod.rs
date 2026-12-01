@@ -39,11 +39,24 @@ pub struct EventToggles {
     pub unplugged_below: bool,
     pub sentry_triggered: bool,
     pub update_available: bool,
+    #[serde(default = "yes")]
+    pub smart_charge_failed: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for EventToggles {
     fn default() -> Self {
-        Self { charge_complete: true, plugged_not_charging: true, unplugged_below: true, sentry_triggered: true, update_available: true }
+        Self {
+            charge_complete: true,
+            plugged_not_charging: true,
+            unplugged_below: true,
+            sentry_triggered: true,
+            update_available: true,
+            smart_charge_failed: true,
+        }
     }
 }
 
@@ -55,6 +68,7 @@ impl EventToggles {
             NotifyEvent::UnpluggedBelow => self.unplugged_below,
             NotifyEvent::SentryTriggered => self.sentry_triggered,
             NotifyEvent::UpdateAvailable => self.update_available,
+            NotifyEvent::SmartChargeFailed => self.smart_charge_failed,
         }
     }
 }
@@ -67,6 +81,7 @@ pub struct EventTogglesPatch {
     pub unplugged_below: Option<bool>,
     pub sentry_triggered: Option<bool>,
     pub update_available: Option<bool>,
+    pub smart_charge_failed: Option<bool>,
 }
 
 /// Stored in `aperture.settings` (never the URL or token).
@@ -156,6 +171,7 @@ impl NotifySettings {
             t.unplugged_below = e.unplugged_below.unwrap_or(t.unplugged_below);
             t.sentry_triggered = e.sentry_triggered.unwrap_or(t.sentry_triggered);
             t.update_available = e.update_available.unwrap_or(t.update_available);
+            t.smart_charge_failed = e.smart_charge_failed.unwrap_or(t.smart_charge_failed);
         }
     }
 }
@@ -220,6 +236,11 @@ impl Notifier {
         let r = self.sender.send(provider, &url, token.as_ref(), n).await;
         self.record(&r);
         r.map_err(DeliverError::Send)
+    }
+
+    /// Sends one event now (when notifications are enabled and the event is on).
+    pub async fn send_event(&self, st: &AppState, n: Notification) {
+        self.dispatch(st, vec![n]).await;
     }
 
     async fn dispatch(&self, st: &AppState, list: Vec<Notification>) {

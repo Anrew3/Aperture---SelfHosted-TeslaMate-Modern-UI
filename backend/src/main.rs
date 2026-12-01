@@ -79,6 +79,9 @@ async fn main() -> anyhow::Result<()> {
     let notify_task = tokio::spawn(aperture::notify::run_background(state.clone()));
     // Time-of-use schedules: prices new sessions in geofences with an enabled schedule (DB only, no network).
     let tariff_task = tokio::spawn(aperture::tariff::store::run_background(state.clone()));
+    // Smart-charging automation: only exists with car control compiled in and enabled.
+    #[cfg(feature = "car-control")]
+    let smart_task = aperture::smart_charge::scheduler::spawn(state.clone());
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
     tracing::info!("listening on http://{bind}");
@@ -91,6 +94,10 @@ async fn main() -> anyhow::Result<()> {
     fuel_task.abort();
     notify_task.abort();
     tariff_task.abort();
+    #[cfg(feature = "car-control")]
+    if let Some(t) = smart_task {
+        t.abort();
+    }
     if let Some(t) = mqtt_task {
         t.abort();
     }

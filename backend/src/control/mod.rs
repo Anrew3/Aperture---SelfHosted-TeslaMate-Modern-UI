@@ -24,7 +24,7 @@ mod store;
 #[cfg(feature = "car-control")]
 pub use self::{
     client::{TeslaMateApi, UpstreamError, UpstreamReply},
-    command::{CarCommand, CommandName, TeslaMateApiConfig},
+    command::{CHARGE_LIMIT, CarCommand, CommandName, TeslaMateApiConfig},
     service::{CarControl, CommandError, CommandResult, ConfirmedBy},
     store::{CommandLogEntry, CommandLogStore},
 };

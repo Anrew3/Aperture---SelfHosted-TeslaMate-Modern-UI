@@ -52,7 +52,7 @@ const within = (iso: string, w: { from: number; to: number }) => {
 export const insightSettings: InsightSettings = { ...DEFAULT_INSIGHT_SETTINGS }
 applyFuelSwitches(insightSettings)
 
-const ALL_EVENTS: NotifyEvent[] = ['charge_complete', 'plugged_not_charging', 'unplugged_below', 'sentry_triggered', 'update_available']
+const ALL_EVENTS: NotifyEvent[] = ['charge_complete', 'plugged_not_charging', 'unplugged_below', 'sentry_triggered', 'update_available', 'smart_charge_failed']
 export const notifyState: NotificationSettings = {
   enabled: false,
   provider: 'ntfy',

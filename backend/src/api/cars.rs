@@ -1,11 +1,13 @@
-use axum::{Json, extract::State};
+use axum::{Extension, Json, extract::State};
 
 use super::{ApiJson, Id};
 use crate::{
     db::{self, cars},
     error::{ApiResult, AppError},
     mqtt::LiveState,
+    auth::AuthUser,
     settings::{DeparturePlan, DeparturePlanInput},
+    smart_charge::{self, SmartCharge, SmartChargePatch, SmartChargeSettings},
     state::AppState,
 };
 
@@ -59,4 +61,22 @@ pub async fn put_departure(
     let value = serde_json::to_value(&plan).map_err(|e| AppError::internal(e.to_string()))?;
     st.kv.put(&DeparturePlan::key(id), value).await;
     Ok(Json(plan))
+}
+
+pub async fn get_smart_charge(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<SmartCharge>> {
+    check_car(&st, id).await?;
+    Ok(Json(smart_charge::view(&st, id, chrono::Utc::now()).await))
+}
+
+pub async fn put_smart_charge(
+    State(st): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Id(id): Id,
+    ApiJson(patch): ApiJson<SmartChargePatch>,
+) -> ApiResult<Json<SmartCharge>> {
+    check_car(&st, id).await?;
+    let mut s = SmartChargeSettings::load(&st.kv, id).await;
+    s.apply(patch, smart_charge::automation_available(&st), user.0, chrono::Utc::now())?;
+    s.save(&st.kv).await;
+    Ok(Json(smart_charge::view(&st, id, chrono::Utc::now()).await))
 }
