@@ -5,7 +5,8 @@ because you use **MyTeslaMate**'s hosted TeslaMate, Aperture can read a **TeslaM
 copy of the data. Every screen works from that copy: heat maps, Insights, stats.
 
 - Aperture never signs in to your MyTeslaMate account. It only talks to your own TeslaMateApi endpoint.
-- The copy lives in `aperture-db`, a Postgres that only Aperture can reach (no published port).
+- The copy lives in `aperture-db`, Aperture's own Postgres (part of `compose.yml`), which only Aperture can reach (no
+  published port). Back up its volume (`docker compose exec aperture-db pg_dump -U aperture -Fc aperture > aperture.dump`).
 - It's off by default. You turn it on with `APERTURE_SOURCE=teslamateapi` and the `compose.mirror.yml` overlay.
 
 Contract details (sync schedule, safety checks, egress rules): [API.md → Data source: TeslaMateApi
@@ -52,7 +53,6 @@ In `.env`:
 
 ```sh
 APERTURE_VERSION=<VERSION>
-APERTURE_DB_PASS=unused                      # compose.yml requires it; the mirror overlay ignores it
 APERTURE_TMAPI_URL=https://your-instance.api.myteslamate.com
 APERTURE_TMAPI_AUTH=basic
 # APERTURE_TMAPI_USER=                       # only if your login is not "your-instance"
@@ -76,6 +76,11 @@ docker compose -f compose.yml -f compose.mirror.yml -f compose.tailscale.yml up 
 ```
 
 You don't need `teslamate.override.yml` or the DB role from `deploy/sql/`: there is no TeslaMate database here.
+
+Upgrading a mirror set up with an earlier version: get the new compose files and `docker compose up -d`. The
+database (`aperture-db`, its volume and `secrets/aperture_db_password`) is the same; it now comes from `compose.yml`
+and is passed as `APERTURE_DB_*` (the old `DATABASE_*` names still work, with a warning in the log). You can drop
+`APERTURE_DB_PASS=unused` from `.env`.
 Open **Settings → Data source** to see the host, the connection, the last sync and the import progress. While
 the first import runs, a thin "Importing your history…" ribbon shows at the top.
 

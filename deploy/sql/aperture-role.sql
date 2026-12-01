@@ -19,5 +19,8 @@ GRANT USAGE ON SEQUENCE public.geofences_id_seq TO aperture;
 GRANT UPDATE (cost, geofence_id) ON public.charging_processes TO aperture;
 GRANT UPDATE (start_geofence_id, end_geofence_id) ON public.drives TO aperture;
 
--- Aperture's own settings live in a separate schema it owns.
-CREATE SCHEMA IF NOT EXISTS aperture AUTHORIZATION aperture;
+-- Aperture keeps its own data in its own database (aperture-db, APERTURE_DB_*), not here.
+-- Only for the legacy layout (no APERTURE_DB_*, deprecated): uncomment to let it keep a schema here.
+-- An existing install's schema is copied to aperture-db automatically, then removed with
+-- `aperture drop-legacy-schema --yes` (docs/API.md "Aperture's database").
+-- CREATE SCHEMA IF NOT EXISTS aperture AUTHORIZATION aperture;
