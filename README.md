@@ -31,6 +31,10 @@ No ports are published on the host. Aperture listens on `127.0.0.1` inside the T
 network namespace, so the tailnet is the only way in. With `APERTURE_AUTH=tailscale`, the user comes from
 the `Tailscale-User-Login` header that `tailscale serve` adds. You can restrict access with `APERTURE_ALLOWED_USERS`.
 
+Prefer a browser-only setup with single sign-on? Aperture also runs behind **Pangolin** (`APERTURE_AUTH=pangolin`)
+or **Cloudflare Tunnel + Access** (`APERTURE_AUTH=cloudflare_access`). You sign in once at the proxy and land on the
+dashboard. See [`docs/ACCESS.md`](docs/ACCESS.md) and `deploy/pangolin/` or `deploy/cloudflare/`.
+
 ### Offline maps (optional)
 The app never contacts the internet. For a street basemap, download a regional extract with the
 [Protomaps CLI](https://docs.protomaps.com/pmtiles/cli), for example

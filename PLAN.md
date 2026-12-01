@@ -45,6 +45,10 @@ Auth modes (`APERTURE_AUTH`):
   only when the socket is loopback-bound. An optional `APERTURE_ALLOWED_USERS` allowlist is supported.
 - `password`: argon2id hash in `APERTURE_PASSWORD_HASH`, HMAC-signed HttpOnly SameSite=Strict cookie.
 - `none`: development only. Refuses to start unless bound to loopback.
+- `cloudflare_access`: Cloudflare Tunnel + Access. The Access JWT is verified on every request (RS256, JWKS cached
+  with refetch on unknown `kid`). The JWKS fetch is the only outbound call.
+- `pangolin` / `proxy_header`: identity headers from an SSO proxy (Pangolin's `Remote-Email`/`Remote-User`), trusted
+  only from `APERTURE_TRUSTED_PROXIES` peers and/or with a shared-secret header. See `docs/ACCESS.md`.
 
 ### 2.4 Fully offline at runtime
 - No CDN fonts, scripts or tiles. Everything is bundled into the binary (`rust-embed`).
