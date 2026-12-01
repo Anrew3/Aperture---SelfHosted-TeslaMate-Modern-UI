@@ -22,7 +22,7 @@ export function ParkingSection() {
       <CardHeader
         eyebrow="Parking"
         title="Hide places from the heat map"
-        subtitle="Stays inside these geofences are left out of the parking heat map and top spots. Find my car and the stay list still show them."
+        subtitle="Stays inside these geofences are left out of the parking heat map and top spots. The stay list still shows them."
         action={update.isPending ? <Badge>Saving…</Badge> : update.isSuccess ? <Badge tone="ok">Saved</Badge> : null}
       />
       <CardBody className="divide-y divide-line pt-1">

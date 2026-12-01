@@ -3,7 +3,7 @@ import type { Savings } from '@/api/types'
 import { DEFAULT_INSIGHT_SETTINGS } from './insights'
 import {
   L_PER_US_GAL, VEHICLE_CLASSES, autoClass, co2KgPerL, comparedWith, computeFuelSavings, consumptionLabel, l100ToMpg, mpgToL100, perGalToPerL,
-  petrolVolume, pricePerLitre, pricePerUnit, resolveVehicle, savingsCaption,
+  gasVolume, pricePerLitre, pricePerUnit, resolveVehicle, savingsCaption,
 } from './fuel'
 
 describe('fuel units', () => {
@@ -14,7 +14,7 @@ describe('fuel units', () => {
     expect(pricePerUnit(1, 'mi')).toBeCloseTo(L_PER_US_GAL, 9)
     expect(pricePerUnit(1.8, 'km')).toBe(1.8)
     expect(pricePerLitre(pricePerUnit(0.8, 'mi'), 'mi')).toBeCloseTo(0.8, 12)
-    expect(petrolVolume(L_PER_US_GAL * 4, 'mi')).toBeCloseTo(4, 12)
+    expect(gasVolume(L_PER_US_GAL * 4, 'mi')).toBeCloseTo(4, 12)
     expect(co2KgPerL('km')).toBe(2.31)
     expect(co2KgPerL('mi') * L_PER_US_GAL).toBeCloseTo(8.887, 9)
   })

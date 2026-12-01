@@ -109,11 +109,11 @@ describe('Savings tiles', () => {
     const html = renderToStaticMarkup(
       createElement(QueryClientProvider, { client: qc }, createElement(SavingsTiles, { s, units: { ...DEFAULT_UNITS, length: 'mi' } })),
     )
-    expect(html).toContain('Saved vs petrol')
+    expect(html).toContain('Saved vs. gas')
     expect(html).toContain('Incomplete')
     expect(html).toContain('12 kWh charged without a price')
     expect(html).toContain('>gal<')
-    expect(html).toContain('Avg petrol price (EIA)')
+    expect(html).toContain('Avg gas price (EIA)')
     expect(html).toContain('/gal')
     expect(html).toContain('Midsize SUV (V6)')
     const complete = renderToStaticMarkup(

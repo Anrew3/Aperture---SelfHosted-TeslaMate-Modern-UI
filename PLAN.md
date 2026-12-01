@@ -226,7 +226,7 @@ serialisable types), so the axum handlers and the AI agent / MCP read tools shar
 | **Energy breakdown** | Charged (wall) → charging losses (used − added), driving, idle asleep/awake, other |
 | **Trips** | Consecutive drives with gaps < `trip_gap_hours` (default 4 h), qualifying with a DC charge or > `trip_min_km` (default 150 km); combined route (positions by `drive_id`, streamed and strided), distance, energy, cost, stops |
 | **Recap** | Month report (printable) and year "Wrapped": totals, top places, longest trip/drive, most efficient drive, CO₂ and savings |
-| **CO₂ & savings** | Static settings only: grid g CO₂/kWh, petrol L/100 km and price per litre; petrol 2.31 kg CO₂/L |
+| **CO₂ & savings** | Static settings only: grid g CO₂/kWh, gas L/100 km and price per litre; gas 2.31 kg CO₂/L |
 | **Notifications** | Opt-in, to one ntfy topic URL or webhook **on the private Docker network** (see below) |
 
 **Notifications (opt-in, private network only).** A per-car state machine fed by the MQTT live state fires `charge_complete`,

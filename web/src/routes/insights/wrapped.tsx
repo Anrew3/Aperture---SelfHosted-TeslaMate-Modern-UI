@@ -13,7 +13,7 @@ import { EChart, axis, avgMarkLine, barSeries, baseOption, tooltipCard, useChart
 import { summarize } from '@/components/charts/options'
 import { bucketAxisLabels, bucketTitle, deltaVsAvg, tooltipBase } from '@/components/charts/theme'
 import { co2Label, tripTitle } from '@/lib/insights'
-import { consumptionLabel, fuelUnit, petrolVolume } from '@/lib/fuel'
+import { consumptionLabel, fuelUnit, gasVolume } from '@/lib/fuel'
 import { duration, money, num, placeName, shortDate } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, type Units } from '@/lib/units'
 
@@ -100,9 +100,9 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Section
-          eyebrow={r.savings.ev_cost_complete ? 'Saved vs petrol' : 'Saved vs petrol · incomplete'}
+          eyebrow={r.savings.ev_cost_complete ? 'Saved vs. gas' : 'Saved vs. gas · incomplete'}
           tone="tile"
-          caption={`A ${r.savings.fuel.vehicle.label.toLowerCase()} at ${consumptionLabel(r.savings.fuel.vehicle, units.length)} would have needed ${num(petrolVolume(r.savings.petrol_litres, units.length))} ${fuelUnit(units.length)} costing ${money(r.savings.petrol_cost, units.currency, { digits: 0 })}.`}
+          caption={`A ${r.savings.fuel.vehicle.label.toLowerCase()} at ${consumptionLabel(r.savings.fuel.vehicle, units.length)} would have needed ${num(gasVolume(r.savings.petrol_litres, units.length))} ${fuelUnit(units.length)} costing ${money(r.savings.petrol_cost, units.currency, { digits: 0 })}.`}
         >
           <Big value={r.savings.saved} format={(v) => money(v, units.currency, { digits: 0 })} accent />
         </Section>

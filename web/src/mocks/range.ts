@@ -2,7 +2,7 @@
 // Computed from the fake drive history with the TypeScript mirror of the backend model.
 import { delay, http, HttpResponse } from 'msw'
 import { API_BASE } from '@/api/client'
-import type { FindMyCar, ParkingSettings, ParkingStay, PlaceHit, RangePrediction } from '@/api/types'
+import type { ParkingSettings, ParkingStay, PlaceHit, RangePrediction } from '@/api/types'
 import {
   DEFAULT_CAPACITY_KWH, DEFAULT_DETOUR, LONG_TRIP_KM, chargersNear, defaultSpeedKmh, energyBand, haversineKm, learnModel, legEnergy, massKg, matchRoute,
   baseWhKm, climateKw, socBand, verdict, type DcSession, type Endpoints, type LatLon,
@@ -236,35 +236,6 @@ function visible(u: URLSearchParams, now: number): { stays: [ParkingStay, number
   return { stays, hidden }
 }
 
-export function findMyCar(now = Date.now()): FindMyCar {
-  const live = liveStateAt(now)
-  const driving = live.state === 'driving'
-  const last = drives
-    .map((d) => d.summary)
-    .filter((d) => d.end_date && Date.parse(d.end_date) <= now)
-    .at(-1)
-  const since = driving ? null : (last?.end_date ?? live.since)
-  const near = last?.end.latitude != null && live.latitude != null && haversineKm(last.end.latitude, last.end.longitude!, live.latitude, live.longitude!) <= 0.3
-  const place =
-    live.latitude != null
-      ? near && last
-        ? { ...last.end, latitude: live.latitude, longitude: live.longitude }
-        : { address: null, geofence_id: geofences.find((g) => g.name === live.geofence)?.id ?? null, geofence_name: live.geofence, latitude: live.latitude, longitude: live.longitude }
-      : null
-  return {
-    car_id: car.id,
-    parked: !driving,
-    state: live.state,
-    latitude: live.latitude,
-    longitude: live.longitude,
-    place,
-    since,
-    hours: since ? r2((now - Date.parse(since)) / 3_600_000) : null,
-    battery_level: live.battery_level,
-    source: 'live',
-  }
-}
-
 export const makeRangeHandlers = (API = API_BASE) => [
   http.get(`${API}/cars/:id/places/search`, async ({ params, request }) => {
     const g = carGuard(params.id)
@@ -308,12 +279,6 @@ export const makeRangeHandlers = (API = API_BASE) => [
     const u = new URL(request.url).searchParams
     const limit = Math.min(50, Math.max(1, Number(u.get('limit') ?? 10) || 10))
     return HttpResponse.json({ items: parkingSpots(visible(u, Date.now()).stays, limit) })
-  }),
-  http.get(`${API}/cars/:id/parking/now`, async ({ params }) => {
-    const g = carGuard(params.id)
-    if (g) return g
-    await latency()
-    return HttpResponse.json(findMyCar())
   }),
   http.get(`${API}/parking/settings`, async () => {
     await latency()

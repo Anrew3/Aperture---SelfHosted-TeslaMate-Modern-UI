@@ -86,9 +86,9 @@ function Report({ r, units, carName, month }: { r: Recap; units: Units; carName:
         <Stat label="Charged" value={fmt.kwh(r.added_kwh, 0)} sub={`${r.charging_sessions} sessions · AC ${num(r.ac_kwh)} / DC ${num(r.dc_kwh)} kWh`} />
         <Stat label="Charging cost" value={money(r.cost, units.currency)} sub={r.cost_per_100km != null ? `${money(r.cost_per_100km * (units.length === 'mi' ? 1.609344 : 1), units.currency)} per 100 ${dl}` : undefined} />
         <Stat
-          label={r.savings.ev_cost_complete ? 'Saved vs petrol' : 'Saved vs petrol (incomplete)'}
+          label={r.savings.ev_cost_complete ? 'Saved vs. gas' : 'Saved vs. gas (incomplete)'}
           value={money(r.savings.saved, units.currency)}
-          sub={`petrol ≈ ${money(r.savings.petrol_cost, units.currency)} · ${r.savings.fuel.vehicle.label}`}
+          sub={`gas ≈ ${money(r.savings.petrol_cost, units.currency)} · ${r.savings.fuel.vehicle.label}`}
         />
         <Stat label="CO₂ avoided" value={co2 ? `${num(co2.value, co2.unit === 't' ? 2 : 0)} ${co2.unit}` : '—'} sub={`grid ${num(r.savings.ev_co2_kg)} kg`} />
       </section>

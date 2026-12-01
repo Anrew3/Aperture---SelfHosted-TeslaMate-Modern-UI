@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { H3HexagonLayer } from '@deck.gl/geo-layers'
 import { LineLayer, ScatterplotLayer } from '@deck.gl/layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { Box, Check, Hexagon, ListFilter, Loader2, Navigation, X } from 'lucide-react'
+import { Box, Check, ChevronDown, Hexagon, ListFilter, Loader2, Navigation, X } from 'lucide-react'
 import { useDrivesInfinite, useHeatmap, useMapConfig, useSettings } from '@/api/queries'
 import type { HeatCell, HeatMetric, RangePrediction } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -136,14 +136,7 @@ function HeatMapPage() {
       <PageHeader
         title="Energy Map"
         subtitle="Where your car spends its energy."
-        actions={
-          <>
-            <MapTabs value="energy" />
-            <Button variant={rangeOpen ? 'secondary' : 'default'} onClick={() => setRangeOpen((o) => !o)} aria-pressed={rangeOpen}>
-              <Navigation /> Can I make it?
-            </Button>
-          </>
-        }
+        actions={<MapTabs value="energy" />}
       />
       <div className="relative h-[68vh] min-h-[460px] overflow-hidden rounded-xl bg-elev" data-reveal>
         <MapView
@@ -159,7 +152,12 @@ function HeatMapPage() {
           }}
         >
           {/* Controls panel */}
-          <div className="absolute left-3 right-14 top-3 z-10 max-w-md space-y-3 rounded-[20px] bg-popover p-4 shadow-pop md:right-auto md:w-[380px]">
+          <div
+            className={cn(
+              'absolute left-3 right-14 top-3 max-h-[calc(100%-1.5rem)] max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-[20px] bg-popover p-4 shadow-pop md:right-auto md:w-[380px]',
+              rangeOpen ? 'z-20' : 'z-10',
+            )}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Hexagon className="size-4 text-muted" /> Filters
@@ -196,10 +194,29 @@ function HeatMapPage() {
                 <Box /> 3D
               </Button>
             </div>
+
+            {/* "Can I make it?": an extra, collapsed at the bottom of the controls */}
+            <div className="border-t border-line pt-1" data-testid="range-panel">
+              <button
+                type="button"
+                onClick={() => setRangeOpen((o) => !o)}
+                aria-expanded={rangeOpen}
+                className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-muted transition-colors hover:bg-sunken hover:text-fg"
+              >
+                <Navigation className={cn('size-4', rangeOpen && 'text-accent')} />
+                <span className={cn('flex-1', rangeOpen && 'font-medium text-fg')}>Can I make it?</span>
+                <ChevronDown className={cn('size-4 transition-transform duration-200', rangeOpen && 'rotate-180')} />
+              </button>
+              {rangeOpen ? (
+                <div className="pb-1 pt-2">
+                  <RangePlanner dest={rangeDest} onDest={setRangeDest} pickOnMap onResult={setRangeResult} />
+                </div>
+              ) : null}
+            </div>
           </div>
 
           {/* Legend */}
-          <div className="absolute bottom-4 left-4 z-10 w-60 rounded-[20px] bg-popover p-4 text-xs shadow-pop">
+          <div className={cn('absolute bottom-4 left-4 z-10 w-60 rounded-[20px] bg-popover p-4 text-xs shadow-pop', rangeOpen && 'hidden')}>
             <div className="mb-1.5 flex justify-between text-muted">
               <span>{metric === 'energy' ? 'Energy used' : 'Consumption'}</span>
               <span>{hm ? `${hm.drives} drives · ${hm.cells.length} cells` : ''}</span>
@@ -211,19 +228,6 @@ function HeatMapPage() {
             </div>
             {noTiles ? <div className="mt-1.5 text-[10px] text-subtle">No basemap configured</div> : null}
           </div>
-
-          {rangeOpen ? (
-            <div className="absolute inset-x-3 bottom-3 z-20 max-h-[70%] overflow-y-auto rounded-[20px] bg-popover p-5 shadow-pop md:inset-x-auto md:bottom-auto md:right-16 md:top-3 md:max-h-[calc(100%-1.5rem)] md:w-[400px]" data-testid="range-panel">
-              <div className="mb-4 flex items-center gap-2">
-                <Navigation className="size-4 text-accent" />
-                <div className="flex-1 text-[17px] font-semibold">Can I make it?</div>
-                <button type="button" onClick={() => setRangeOpen(false)} className="grid size-7 place-items-center rounded-full bg-sunken text-muted hover:text-fg" aria-label="Close">
-                  <X className="size-4" />
-                </button>
-              </div>
-              <RangePlanner dest={rangeDest} onDest={setRangeDest} pickOnMap onResult={setRangeResult} />
-            </div>
-          ) : null}
 
           {q.isError ? (
             <div className="absolute inset-x-3 top-1/3 z-10 mx-auto max-w-sm rounded-[20px] bg-popover shadow-pop">

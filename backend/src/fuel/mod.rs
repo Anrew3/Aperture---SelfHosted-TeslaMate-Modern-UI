@@ -1,4 +1,4 @@
-//! "Cost savings vs. petrol": the comparison vehicle, the petrol price of each
+//! "Cost savings vs. gas": the comparison vehicle, the gas price of each
 //! week, and currency conversion.
 //!
 //! * [`classes`]: curated larger-engine comparison classes, auto-selected from `cars.model`.
@@ -115,7 +115,7 @@ pub enum FxMode {
     Ecb(String, Vec<(NaiveDate, f64)>),
 }
 
-/// The petrol price for one day.
+/// The gas price for one day.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DayPrice {
     /// App currency per litre.
@@ -126,7 +126,7 @@ pub struct DayPrice {
     pub fx_date: Option<NaiveDate>,
 }
 
-/// Petrol price lookup per day: the EIA week of that day (converted with that day's ECB
+/// Gas price lookup per day: the EIA week of that day (converted with that day's ECB
 /// rate when needed), else the manual price. Pure; loaded by [`context`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PriceBook {
@@ -174,7 +174,7 @@ impl FuelContext {
         Self {
             vehicle: resolve_vehicle(s, None),
             book: PriceBook::manual(s.petrol_price_per_l),
-            co2_kg_per_l: units::PETROL_KG_CO2_PER_L,
+            co2_kg_per_l: units::GASOLINE_KG_CO2_PER_L,
             area: None,
         }
     }

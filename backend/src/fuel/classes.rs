@@ -1,7 +1,7 @@
-//! Comparison vehicle classes for "Cost savings vs. petrol".
+//! Comparison vehicle classes for "Cost savings vs. gas".
 //!
 //! A Tesla's performance roughly matches the larger-engine (V6/V8) version of
-//! its petrol counterpart, so each class uses the combined EPA rating of three
+//! its gas counterpart, so each class uses the combined EPA rating of three
 //! larger-engine comparison models from fueleconomy.gov (checked 2026-11-30 on
 //! `https://www.fueleconomy.gov/feg/bymodel/<year>_<Make>_<Model>.shtml`; the
 //! fueleconomy.gov vehicle id is given for each). The class MPG is the median of

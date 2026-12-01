@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { BatteryCharging, Car as CarIcon, ChevronRight, MapPin, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
+import { BatteryCharging, Car as CarIcon, ChevronRight, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
 import { useCarControl, useCarSummary, useSavings } from '@/api/queries'
 import { SavingsTiles } from '@/components/insights/SavingsTiles'
 import { comparedWith } from '@/lib/fuel'
@@ -105,27 +105,12 @@ function Dashboard() {
         )}
       </section>
 
-      {/* Can I make it? + Find my car */}
-      <section className="grid grid-cols-1 gap-5 md:grid-cols-[1.4fr_1fr] [&>*]:min-w-0" data-reveal>
-        <RangeLauncher />
-        <Link to="/parking" className="group flex items-center gap-4 rounded-xl bg-elev px-5 py-4 transition-colors duration-[250ms] hover:bg-elev-hover" data-testid="find-my-car-link">
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-fg">
-            <MapPin className="size-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[17px] font-semibold">Find my car</span>
-            <span className="block truncate text-sm text-muted">{s?.state === 'driving' ? 'Driving now' : s?.geofence ? `Parked at ${s.geofence}` : 'Where it’s parked, and parking history'}</span>
-          </span>
-          <ChevronRight className="size-4 text-subtle" />
-        </Link>
-      </section>
-
       {/* Map + Time to go */}
-      <section className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+      <section className="grid items-stretch gap-5 lg:grid-cols-[1.4fr_1fr] [&>*]:min-w-0">
         <div className="min-h-72" data-reveal>
           {s ? <MiniMap s={s} /> : <Skeleton className="h-full min-h-72 rounded-xl" />}
         </div>
-        <div data-reveal>
+        <div className="flex" data-reveal>
           <TimeToGoCard state={s} car={car} units={units} />
         </div>
       </section>
@@ -151,9 +136,9 @@ function Dashboard() {
         </div>
       </section>
 
-      {/* Savings vs petrol, last 30 days */}
+      {/* Savings vs. gas, last 30 days */}
       <section>
-        <SectionTitle eyebrow="Last 30 days · vs. petrol" title="What you saved." />
+        <SectionTitle eyebrow="Last 30 days · vs. gas" title="What you saved." />
         <SavingsTiles s={savings.data} loading={savings.isLoading} units={units} />
         {savings.data ? (
           <p className="mt-4 text-[13px] text-subtle" data-reveal>
@@ -184,6 +169,11 @@ function Dashboard() {
           ))}
         </section>
       ) : null}
+
+      {/* Extras: kept quiet, at the very bottom */}
+      <section data-reveal>
+        <RangeLauncher />
+      </section>
     </Reveal>
   )
 }
