@@ -34,6 +34,8 @@ pub enum Kind {
     GeofenceSchedule,
     DcfcAccept,
     DeparturePlan,
+    /// Smart charging on/off (+ departure time/target). Apply-only: no undo; never turns automation on.
+    SmartChargePlan,
     /// A car command (car-control builds with car control enabled only).
     CarCommand,
 }
@@ -48,6 +50,7 @@ impl Kind {
             Kind::GeofenceSchedule => "geofence_schedule",
             Kind::DcfcAccept => "dcfc_accept",
             Kind::DeparturePlan => "departure_plan",
+            Kind::SmartChargePlan => "smart_charge_plan",
             Kind::CarCommand => "car_command",
         }
     }
@@ -60,6 +63,7 @@ impl Kind {
             "geofence_schedule" => Kind::GeofenceSchedule,
             "dcfc_accept" => Kind::DcfcAccept,
             "departure_plan" => Kind::DeparturePlan,
+            "smart_charge_plan" => Kind::SmartChargePlan,
             "car_command" => Kind::CarCommand,
             _ => return None,
         })
@@ -204,6 +208,32 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
         return Ok(store::get_proposal(pool, id).await?.ok_or_else(not_found)?.view());
     }
     let before = p.before.clone().unwrap_or(Value::Null);
+    if kind == Kind::SmartChargePlan {
+        use crate::smart_charge::SmartChargeSettings;
+        let car = pl["car_id"].as_i64().ok_or_else(bad_payload)?;
+        let enabled = pl["enabled"].as_bool().ok_or_else(bad_payload)?;
+        let dep: DeparturePlan = serde_json::from_value(pl["departure"].clone()).map_err(|_| bad_payload())?;
+        let mut s = SmartChargeSettings::load(&st.kv, car).await;
+        let cur_d = DeparturePlan::load(&st.kv, car).await;
+        if crate::ai::tools::smart_fields(&s, &cur_d) != before {
+            return Err(stale("smart charging or the departure plan changed since the proposal"));
+        }
+        s.enabled = enabled;
+        if !enabled {
+            s.automation = false;
+        }
+        let sv = serde_json::to_value(&s).map_err(|_| bad_payload())?;
+        let dv = serde_json::to_value(&dep).map_err(|_| bad_payload())?;
+        st.kv.put_in(&mut tx, &SmartChargeSettings::key(car), &sv).await?;
+        st.kv.put_in(&mut tx, &DeparturePlan::key(car), &dv).await?;
+        store::set_proposal_status(&mut tx, id, "applied", None, true).await?;
+        store::audit(&mut tx, actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&p.payload)).await?;
+        tx.commit().await?;
+        st.kv.set_cached(&SmartChargeSettings::key(car), sv).await;
+        st.kv.set_cached(&DeparturePlan::key(car), dv).await;
+        tracing::info!(proposal = id, kind = %p.kind, "AI proposal applied");
+        return Ok(store::get_proposal(pool, id).await?.ok_or_else(not_found)?.view());
+    }
     let mut cache_after_commit: Option<(String, Value)> = None;
     let mut wake_tariffs = false;
     let undo: Value = match kind {
@@ -289,7 +319,7 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
             }
             json!({"charge_id": charge_id})
         }
-        Kind::CarCommand => unreachable!("handled above"),
+        Kind::CarCommand | Kind::SmartChargePlan => unreachable!("handled above"),
         Kind::DeparturePlan => {
             let car = pl["car_id"].as_i64().ok_or_else(bad_payload)?;
             let plan: DeparturePlan = serde_json::from_value(pl["plan"].clone()).map_err(|_| bad_payload())?;
@@ -332,6 +362,7 @@ pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propos
     match kind {
         Kind::CarCommand => return Err(conflict("not_undoable", "car commands cannot be undone")),
         Kind::GeofenceSchedule => return Err(conflict("not_undoable", "schedule proposals are apply-only")),
+        Kind::SmartChargePlan => return Err(conflict("not_undoable", "smart charging proposals are apply-only")),
         Kind::ChargeCost => {
             let charge_id = u["charge_id"].as_i64().ok_or_else(bad_payload)?;
             let restore = u["restore"].as_f64();

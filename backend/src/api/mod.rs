@@ -118,6 +118,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/cars/{id}/state", get(cars::state))
         .route("/api/v1/cars/{id}/summary", get(cars::summary))
         .route("/api/v1/cars/{id}/departure", get(cars::get_departure).put(cars::put_departure))
+        .route("/api/v1/cars/{id}/smart-charge", get(cars::get_smart_charge).put(cars::put_smart_charge))
         .route("/api/v1/cars/{id}/drives", get(drives::list))
         .route("/api/v1/cars/{id}/drives/stats", get(drives::stats))
         .route("/api/v1/drives/{id}", get(drives::detail))

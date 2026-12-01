@@ -6,7 +6,13 @@ export const NOTIFY_EVENTS: { key: NotifyEvent; label: string; hint: string }[] 
   { key: 'unplugged_below', label: 'Left unplugged', hint: 'Parked and unplugged under this level for 30 min' },
   { key: 'sentry_triggered', label: 'Sentry triggered', hint: 'Sentry Mode alert shown on the display (best effort)' },
   { key: 'update_available', label: 'Software update available', hint: 'Once per new version' },
+  { key: 'smart_charge_failed', label: 'Smart charging stopped', hint: 'Automatic charging gave up after repeated failures' },
 ]
+
+/** Events shown in Settings: smart-charging automation exists only with car control. */
+export function visibleNotifyEvents(carControl: boolean) {
+  return NOTIFY_EVENTS.filter((e) => carControl || e.key !== 'smart_charge_failed')
+}
 
 /**
  * Client-side check matching the backend: http(s) only, ≤ 512 chars, no user-info, whitespace, quotes,

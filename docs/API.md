@@ -73,6 +73,61 @@ interface DeparturePlan {
 // Readiness is computed client-side from LiveState + Car.battery_capacity_kwh:
 // kwh_needed = max(0, target - battery_level)/100 × capacity; eta = now + kwh_needed / charger_power (or time_to_full_charge when target == limit)
 
+// ---- Smart charge scheduling ("Time to go" → Departure → Smart charging). Prices per kWh in AppSettings.currency.
+// Stored in aperture.settings under key `smart_charge:{car_id}`.
+interface SmartChargeSettings {
+  car_id: number;
+  enabled: boolean            /* "Smart charging" toggle; default false */;
+  default_power_kw: number    /* 1..250, default 7.4: used when there is no live power and no past session at the geofence */;
+  automation: boolean         /* "Automatically start/stop charging for this plan"; can only be true with car control enabled */;
+  paused: boolean             /* "Pause automation" kill switch; default false */;
+  automation_enabled_by: string | null; automation_enabled_at: ISO | null; // who confirmed automation, when
+}
+// PUT body (all optional): { enabled, default_power_kw, automation, paused, confirm: true }
+//   automation: true needs `confirm: true` (400 confirmation_required), car control enabled (409 car_control_disabled) and
+//   charge_start + charge_stop + set_charge_limit allowlisted (409 commands_not_allowed). automation: false is always accepted.
+type RateKind = "free" | "cheap" | "regular"; // free: price 0; regular: the highest price in the horizon; cheap: anything between
+interface RateSpan { start: ISO; end: ISO; price_per_kwh: number; kind: RateKind }
+interface ChargeWindow extends RateSpan { energy_kwh: number /* into the battery */; cost: number; soc_from: number; soc_to: number }
+interface SmartChargePlan {
+  computed_at: ISO; departure: ISO; timezone: string /* the departure plan's IANA zone, for labels */;
+  geofence: { id: number; name: string } /* the schedule in use: the geofence the car is in */;
+  current_soc: number; target_soc: number /* DeparturePlan.target_soc ?? charge_limit_soc ?? 80 */;
+  capacity_kwh: number; capacity_source: "profile" | "estimate";
+  power_kw: number; power_source: "live" | "last_session" | "default";
+  energy_needed_kwh: number /* into the battery */; charge_hours: number /* incl. taper */;
+  windows: ChargeWindow[]     /* chronological, adjacent pieces merged; empty when already at target */;
+  rates: RateSpan[]           /* the schedule from now to departure (timeline background) */;
+  cost: number                /* the session as it will be billed (price_session): energy × rate + per-minute time + session fee */;
+  session_fee: number | null  /* the schedule's per-session fee, included in cost and charge_now_cost */;
+  charge_now_cost: number     /* charging continuously from now, same energy */; savings: number /* max(0, charge_now_cost − cost) */;
+  start_at: ISO | null        /* first window start */; ready_at: ISO | null /* target reached; null when it won't be */;
+  meets_target: boolean; soc_at_departure: number;
+  earliest_ready_at: ISO      /* if charging started now and never paused */;
+  advice: string              /* "Start charging at 21:00 Friday" (departure time zone) */;
+}
+type SmartChargeStatus =
+  | "off"                       /* smart charging is off */
+  | "planner_off"               /* the departure planner is off */
+  | "not_at_scheduled_geofence" /* the car is not inside a geofence with a rate schedule: no plan */
+  | "no_data"                   /* SoC, position or battery capacity unknown */
+  | "ready"                     /* already at or above the target */
+  | "planned";
+type AutomationState = "inactive" | "paused" | "waiting" | "charging" | "done" | "blocked" | "backoff" | "failed";
+interface SmartChargeAutomation {
+  available: boolean /* car control compiled in AND enabled AND the 3 commands allowlisted; false → the UI shows nothing */;
+  active: boolean    /* available && settings.automation && !settings.paused */;
+  state: AutomationState; message: string | null /* e.g. "Not plugged in", "Retrying at 21:04" */;
+  last_command: { command: "charge_start" | "charge_stop" | "set_charge_limit" | "wake_up"; at: ISO; ok: boolean; detail: string | null } | null;
+  failures: number /* consecutive */; retry_at: ISO | null;
+}
+interface SmartCharge {
+  car_id: number; settings: SmartChargeSettings;
+  status: SmartChargeStatus; reason: string | null /* human sentence for every status except "planned" */;
+  plan: SmartChargePlan | null /* null unless status is "planned" or "ready" */;
+  automation: SmartChargeAutomation;
+}
+
 // Live state — every field nullable; populated from MQTT topics teslamate/cars/{id}/{field}
 interface LiveState {
   car_id: number; updated_at: ISO | null;
@@ -526,7 +581,8 @@ interface RecallList {
 }
 
 // ---- Notifications (opt-in egress, PLAN.md §5c)
-type NotifyEvent = "charge_complete" | "plugged_not_charging" | "unplugged_below" | "sentry_triggered" | "update_available";
+type NotifyEvent = "charge_complete" | "plugged_not_charging" | "unplugged_below" | "sentry_triggered" | "update_available"
+  | "smart_charge_failed" /* smart-charging automation gave up (car control builds only; the UI hides it otherwise) */;
 interface NotificationSettings {
   enabled: boolean; provider: "ntfy" | "webhook";
   events: Record<NotifyEvent, boolean>;   // default all true
@@ -585,6 +641,7 @@ interface AiMessage {
 interface AiConversationDetail { conversation: AiConversation; messages: AiMessage[] }
 
 type AiProposalKind = "charge_cost" | "geofence_create" | "geofence_update" | "geofence_delete" | "geofence_schedule" /* apply-only */ | "dcfc_accept" | "departure_plan"
+  | "smart_charge_plan" /* apply-only: not undoable; never turns automation on */
   | "car_command" /* car-control builds with car control on only; not undoable */;
 type AiProposalStatus = "pending" | "applied" | "dismissed" | "undone" | "expired";
 interface AiProposal {
@@ -655,6 +712,8 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/summary` | `CarSummary` | |
 | GET | `/api/v1/cars/:id/departure` | `DeparturePlan` | defaults `{enabled:false,time:"08:00",days:[1,2,3,4,5],timezone:"UTC",target_soc:null}` |
 | PUT | `/api/v1/cars/:id/departure` | `DeparturePlan` | body `DeparturePlan` minus `car_id`; validate time/days/soc 1..100 |
+| GET | `/api/v1/cars/:id/smart-charge` | `SmartCharge` | plan computed on request from live state, departure plan and the geofence's rate schedule |
+| PUT | `/api/v1/cars/:id/smart-charge` | `SmartCharge` | body see `SmartChargeSettings`; 400 `bad_request` / `confirmation_required`, 409 `car_control_disabled` / `commands_not_allowed` |
 | GET | `/api/v1/stream` | SSE | `event: state`, `data: LiveEvent`; 15 s keep-alive comments; `Cache-Control: no-cache`, `X-Accel-Buffering: no`, never compressed |
 | GET | `/api/v1/cars/:id/drives` | `Page<DriveSummary>` | `from,to,limit,cursor,geofence_id` newest first |
 | GET | `/api/v1/cars/:id/drives/stats` | `DriveStats` | `from,to,bucket` (default `month`) |
@@ -809,20 +868,21 @@ interface CommandLogEntry {
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
     `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
-    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, and the insights `get_battery_health`,
+    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`, and the insights `get_battery_health`,
     `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `get_cost_savings` (period `YYYY` | `YYYY-MM` |
     `last_30_days` | `all`), `list_trips`, `get_recap`, and the vehicle tools
     `get_vehicle_profile` and `get_charging_advice` (decoded model info only, never the VIN). Proposal-only (they write
     nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `propose_geofence_schedule` (set, enable
     or disable a geofence's time-of-use schedule; apply-only, not undoable), `accept_dcfc_suggestion`,
-    `propose_departure_plan`, and `propose_car_command`, which exists **only** in `car-control` builds with
+    `propose_departure_plan`, `propose_smart_charge_plan` (apply-only), and `propose_car_command`, which exists **only** in `car-control` builds with
     `APERTURE_CAR_CONTROL=on` (otherwise it is not in the tool list at all).
   - A proposal is stored in `aperture.ai_proposals`; only `POST /ai/proposals/:id/apply` (user session + `X-Aperture`)
     executes it, through the same service functions as the normal endpoints, in one transaction with an
     `aperture.ai_audit` row, after checking the target still matches `before` (else 409 `proposal_stale`). Car commands
     run through `CarControl::execute` (allowlist, rate limit, command log with `via: "agent"`). Pending proposals expire
     after 7 days. Undo: charge cost, geofence create/update/delete (undoing a delete re-creates the geofence with a new id),
-    DCFC accept, departure plan.
+    DCFC accept, departure plan. `smart_charge_plan` is apply-only (no undo): it sets `SmartChargeSettings.enabled` and,
+    when given, the departure plan's `time` / `target_soc`; it never turns automation on.
   - Storage: `aperture.ai_conversations`, `ai_messages` (canonical content), `ai_proposals`, `ai_audit`, `ai_usage`, `mcp_clients`.
 
 ## MCP server
@@ -898,6 +958,40 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
     `unplugged_below` (parked, unplugged, SoC < `unplugged_below_pct`, for 30 min), `sentry_triggered` (`sentry_mode`
     on and `center_display_state` turns 7; a heuristic, TeslaMate has no explicit alarm topic), `update_available`
     (`update_available` turns true; once per `update_version`).
+
+## Smart charge scheduling
+
+Computed in Rust (`backend/src/smart_charge/`) from the live state, the departure plan, the battery capacity
+(`vehicle::profile` nominal capacity when the VIN matches the spec table, `capacity_source: "profile"`; else the
+`Car.battery_capacity_kwh` estimate, `"estimate"`) and the rate schedule of the geofence the
+car is in (`backend/src/tariff/`, `aperture.geofence_tariffs`). No egress.
+- **Geofence:** the TeslaMate geofence containing the car's position (smallest radius wins), else the live `geofence`
+  name. No schedule there → `not_at_scheduled_geofence` and no plan.
+- **Power:** live `charger_power` while charging (> 0.5 kW), else the last finished AC session at that geofence
+  (`energy_added / duration`, sessions ≥ 15 min), else `default_power_kw`.
+- **Taper:** full power up to 90 % SoC, then falling linearly to 40 % of it at 100 %.
+- **Cost:** grid kWh = battery kWh / 0.9 (charging losses). Window costs are energy × the span's effective per-kWh
+  price (per-minute rates converted at the planned power, `Rate::per_kwh_at`); the plan's `cost` / `charge_now_cost`
+  price the whole session with `tariff::price_session` (session fee once, per-minute time plugged in).
+- **Plan:** the charging time needed (with taper) is selected with `RateSchedule::cheapest_windows` between now and
+  departure (free first, ties → earliest; it may return several separate windows and excludes the session fee), then
+  walked in time order with the taper model. `rates` is `RateSchedule::segments` for the same range. When the time left is too short, every span is used:
+  `meets_target: false`, `soc_at_departure` and `earliest_ready_at` (charging continuously from now) tell the user.
+- **Re-plan:** on every request and, with automation, on every live-state change and every minute.
+
+**Automation** (car-control builds with `APERTURE_CAR_CONTROL=on` only; otherwise the scheduler is not compiled in or not
+started, `automation.available` is false and the UI shows nothing of it). A Rust task per process:
+- Acts only while `automation && !paused`, the car is plugged in, inside the plan's geofence, and the plan is computed.
+  Inside a window it sends `set_charge_limit` (to the target, 50..100, only when the limit differs) and `charge_start`;
+  outside a window while charging it sends `charge_stop`. It never acts when the state already matches.
+- Every command goes through `CarControl::execute` (allowlist, 3 s rate limit, `aperture.command_log` with
+  `via: "smart_charge"` and the user who confirmed automation). A sleeping car gets `wake_up` first (if allowlisted).
+- After a command it waits up to 3 min for the live state to follow. A refusal, an error or no effect counts as a failure:
+  retry after 1, 2, 4, 8 min; after 5 consecutive failures the state is `failed`, one `smart_charge_failed`
+  notification is sent, and nothing more is sent until the situation changes (unplug/plug, geofence, departure or
+  settings edited, resume).
+- Unplugging, leaving the geofence, editing the departure plan, or pausing resets the state machine; pausing sends
+  nothing (the car keeps doing what it does). Without car control the plan is advisory only.
 
 ## Car control (TeslaMateApi, optional)
 

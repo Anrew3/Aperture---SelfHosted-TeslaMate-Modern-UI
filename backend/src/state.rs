@@ -38,6 +38,9 @@ pub struct AppState {
     /// this is the only TeslaMateApi client in the process.
     #[cfg(feature = "car-control")]
     pub control: Option<Arc<crate::control::CarControl>>,
+    /// Smart-charging automation state. `Some` only together with `control`.
+    #[cfg(feature = "car-control")]
+    pub smart_charge: Option<Arc<crate::smart_charge::scheduler::SmartChargeRuntime>>,
     /// Notifications (POSTs only to the configured URL, only when enabled).
     pub notify: Arc<Notifier>,
     /// Ion (AI assistant) + MCP. Talks only to the selected AI provider, through the egress guard.
@@ -67,9 +70,13 @@ impl AppState {
         let ai_commands = control.as_ref().map(|c| c.commands().iter().map(|n| n.as_str().to_string()).collect());
         #[cfg(not(feature = "car-control"))]
         let ai_commands: Option<Vec<String>> = None;
+        #[cfg(feature = "car-control")]
+        let smart_charge = control.as_ref().map(|_| Arc::new(crate::smart_charge::scheduler::SmartChargeRuntime::new()));
         Self {
             #[cfg(feature = "car-control")]
             control,
+            #[cfg(feature = "car-control")]
+            smart_charge,
             cf,
             cfg: Arc::new(cfg),
             db,

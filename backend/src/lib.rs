@@ -30,6 +30,7 @@ pub mod proxy_auth;
 pub mod secrets_file;
 pub mod security;
 pub mod settings;
+pub mod smart_charge;
 pub mod state;
 pub mod static_files;
 pub mod tariff;

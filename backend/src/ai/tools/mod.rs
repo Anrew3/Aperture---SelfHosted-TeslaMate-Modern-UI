@@ -50,8 +50,10 @@ mod propose;
 mod read;
 mod schedules;
 mod vehicle;
+mod smart;
 
 pub use propose::{geofence_fields, plan_fields};
+pub use smart::fields as smart_fields;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -211,6 +213,9 @@ impl Registry {
         for t in propose::all() {
             r.register(t);
         }
+        for t in smart::all() {
+            r.register(t);
+        }
         #[cfg(feature = "car-control")]
         if let Some(t) = commands::ProposeCarCommand::new(&opts.car_commands) {
             r.register(Arc::new(t));
@@ -347,6 +352,7 @@ mod tests {
             "get_battery_health", "get_vampire_drain", "get_energy_breakdown", "get_savings", "get_cost_savings", "list_trips", "get_recap",
             "get_geofence_schedules", "propose_geofence_schedule",
             "get_vehicle_profile", "get_charging_advice",
+            "get_smart_charge_plan", "propose_smart_charge_plan",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }

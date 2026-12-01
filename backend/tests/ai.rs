@@ -319,7 +319,7 @@ async fn reset(pool: &PgPool) {
         "DELETE FROM aperture.ai_usage",
         "DELETE FROM aperture.mcp_clients",
         "DELETE FROM aperture.cost_sources",
-        "DELETE FROM aperture.settings WHERE key = 'ai' OR key LIKE 'departure:%'",
+        "DELETE FROM aperture.settings WHERE key = 'ai' OR key LIKE 'departure:%' OR key LIKE 'smart_charge:%'",
     ] {
         let _ = sqlx::query(q).execute(pool).await;
     }
@@ -921,6 +921,58 @@ async fn proposals_never_write_until_apply_and_undo() {
     call(&a.router, Method::POST, &format!("/api/v1/ai/proposals/{pid}/undo"), None).await;
     let (_, d2, _) = call(&a.router, Method::GET, "/api/v1/cars/1/departure", None).await;
     assert_eq!(d2["enabled"], false);
+
+    // smart charging: apply-only, never turns automation on, stale-checked
+    let (_, sc0, _) = call(&a.router, Method::GET, "/api/v1/cars/1/smart-charge", None).await;
+    assert_eq!(sc0["settings"]["enabled"], false, "{sc0}");
+    assert_eq!(sc0["automation"]["available"], false);
+    let out = a
+        .st
+        .ai
+        .registry
+        .call(&c, "propose_smart_charge_plan", json!({"car_id": 1, "enabled": true, "departure_time": "06:45", "target_soc": 70, "reason": "cheaper at night"}))
+        .await
+        .unwrap();
+    let sp = out.proposal.unwrap();
+    assert_eq!(sp.kind, "smart_charge_plan");
+    let sid = sp.id;
+    let (_, sc1, _) = call(&a.router, Method::GET, "/api/v1/cars/1/smart-charge", None).await;
+    assert_eq!(sc1["settings"]["enabled"], false, "a proposal changes nothing");
+    let (s, v, _) = call(&a.router, Method::POST, &format!("/api/v1/ai/proposals/{sid}/apply"), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["undoable"], false);
+    let (_, sc2, _) = call(&a.router, Method::GET, "/api/v1/cars/1/smart-charge", None).await;
+    assert_eq!((sc2["settings"]["enabled"].as_bool(), sc2["settings"]["automation"].as_bool()), (Some(true), Some(false)), "{sc2}");
+    let (_, d3, _) = call(&a.router, Method::GET, "/api/v1/cars/1/departure", None).await;
+    assert_eq!((d3["time"].as_str(), d3["target_soc"].as_i64()), (Some("06:45"), Some(70)));
+    let (s, v, _) = call(&a.router, Method::POST, &format!("/api/v1/ai/proposals/{sid}/undo"), None).await;
+    assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("not_undoable")));
+    let out = a
+        .st
+        .ai
+        .registry
+        .call(&c, "propose_smart_charge_plan", json!({"car_id": 1, "enabled": false, "departure_time": null, "target_soc": null, "reason": "x"}))
+        .await
+        .unwrap();
+    let sid2 = out.proposal.unwrap().id;
+    call(&a.router, Method::PUT, "/api/v1/cars/1/smart-charge", Some(json!({"default_power_kw": 11}))).await;
+    call(&a.router, Method::PUT, "/api/v1/cars/1/departure", Some(json!({"enabled": true, "time": "05:00", "days": [], "timezone": "UTC", "target_soc": 70}))).await;
+    let (s, v, _) = call(&a.router, Method::POST, &format!("/api/v1/ai/proposals/{sid2}/apply"), None).await;
+    assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("proposal_stale")), "{v}");
+    // The planner reads enabled schedules from aperture.geofence_tariffs (via the tariff API).
+    let sched = json!({"timezone": "UTC", "default": {"type": "per_kwh", "price": 0.40},
+        "rules": [{"name": "Night", "start": {"day": "mon", "time": "00:00"}, "end": {"day": "mon", "time": "05:00"}, "rate": {"type": "free"}}]});
+    assert!(aperture::smart_charge::rates::for_geofence(&a.st, 2).await.is_none());
+    let (s, v, _) = call(&a.router, Method::PUT, "/api/v1/geofences/2/tariff", Some(json!({"enabled": true, "schedule": sched}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let got = aperture::smart_charge::rates::for_geofence(&a.st, 2).await.expect("enabled schedule");
+    assert_eq!(got.rules.len(), 1);
+    call(&a.router, Method::PUT, "/api/v1/geofences/2/tariff", Some(json!({"enabled": false, "schedule": sched}))).await;
+    assert!(aperture::smart_charge::rates::for_geofence(&a.st, 2).await.is_none(), "disabled schedules are not used");
+    call(&a.router, Method::DELETE, "/api/v1/geofences/2/tariff", None).await;
+
+    let read = a.st.ai.registry.call(&c, "get_smart_charge_plan", json!({"car_id": 1})).await.unwrap().value;
+    assert!(read.get("status").is_some() && read["settings"].get("automation_enabled_by").is_none(), "{read}");
 
     // audit trail and list filter
     let (_, audit, _) = call(&a.router, Method::GET, "/api/v1/ai/audit", None).await;

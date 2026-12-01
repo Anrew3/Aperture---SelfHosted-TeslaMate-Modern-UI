@@ -55,6 +55,7 @@ fn ntfy_tags(e: NotifyEvent) -> &'static str {
         NotifyEvent::UnpluggedBelow => "battery",
         NotifyEvent::SentryTriggered => "rotating_light",
         NotifyEvent::UpdateAvailable => "arrow_up",
+        NotifyEvent::SmartChargeFailed => "warning,zap",
     }
 }
 

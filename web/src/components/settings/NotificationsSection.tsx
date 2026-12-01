@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { KeyRound, Link2, Send } from 'lucide-react'
-import { useNotifications, useTestNotifications, useUpdateNotifications } from '@/api/queries'
+import { useCarControl, useNotifications, useTestNotifications, useUpdateNotifications } from '@/api/queries'
 import type { NotifyProvider } from '@/api/types'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { ApiError } from '@/api/client'
-import { EGRESS_POLICY_NOTE, NOTIFY_EVENTS, notifyStatusLine, notifyUrlError, targetLabel, urlPlaceholder } from '@/lib/notify'
+import { EGRESS_POLICY_NOTE, visibleNotifyEvents, notifyStatusLine, notifyUrlError, targetLabel, urlPlaceholder } from '@/lib/notify'
 import { maskedKey } from '@/lib/dcfc'
 
 function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
@@ -115,6 +115,7 @@ export function NotificationsSection() {
   const q = useNotifications()
   const update = useUpdateNotifications()
   const test = useTestNotifications()
+  const carControl = useCarControl().enabled
   const [pct, setPct] = useState<string | null>(null)
   const s = q.data
   const urlReadOnly = s?.target.source === 'env' || (s ? !s.target.writable : false)
@@ -210,7 +211,7 @@ export function NotificationsSection() {
                 onClear={() => update.mutate({ clear_token: true })}
               />
             </Row>
-            {NOTIFY_EVENTS.map((e) => (
+            {visibleNotifyEvents(carControl).map((e) => (
               <Row key={e.key} label={e.label} hint={e.hint}>
                 <div className="flex items-center gap-3">
                   {e.key === 'unplugged_below' ? (

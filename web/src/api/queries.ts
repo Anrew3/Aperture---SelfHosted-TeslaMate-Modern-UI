@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
-  AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, HeatMetric, InsightSettings,
+  AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
   NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
@@ -16,6 +16,7 @@ export const qk = {
   state: (id: number) => ['car', id, 'state'] as const,
   summary: (id: number) => ['car', id, 'summary'] as const,
   departure: (id: number) => ['car', id, 'departure'] as const,
+  smartCharge: (id: number) => ['car', id, 'smart-charge'] as const,
   drives: (id: number, q: object) => ['car', id, 'drives', q] as const,
   driveStats: (id: number, q: object) => ['car', id, 'drive-stats', q] as const,
   drive: (id: number) => ['drive', id] as const,
@@ -180,7 +181,23 @@ export function useUpdateDeparture(id: number | undefined) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (plan: DeparturePlanInput) => api.updateDeparture(id!, plan),
-    onSuccess: (data) => qc.setQueryData(qk.departure(id ?? 0), data),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.departure(id ?? 0), data)
+      // The smart-charging plan depends on the departure plan.
+      void qc.invalidateQueries({ queryKey: qk.smartCharge(id ?? 0) })
+    },
+  })
+}
+
+/** Smart-charging plan (re-planned by the server on every request; refreshed every minute). */
+export const useSmartCharge = (id: number | undefined) =>
+  useQuery({ queryKey: qk.smartCharge(id ?? 0), queryFn: () => api.smartCharge(id!), enabled: id != null, refetchInterval: 60_000 })
+
+export function useUpdateSmartCharge(id: number | undefined) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (patch: SmartChargePatch) => api.updateSmartCharge(id!, patch),
+    onSuccess: (data) => qc.setQueryData(qk.smartCharge(id ?? 0), data),
   })
 }
 

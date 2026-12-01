@@ -2,7 +2,7 @@ import { isSsoMode, session } from '@/lib/session'
 import { withBase } from '@/lib/base'
 import type {
   ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
-  DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
+  DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
@@ -141,6 +141,9 @@ export const api = {
   departure: (id: number) => request<DeparturePlan>(`/cars/${id}/departure`),
   updateDeparture: (id: number, plan: DeparturePlanInput) =>
     request<DeparturePlan>(`/cars/${id}/departure`, { method: 'PUT', body: plan }),
+  smartCharge: (id: number) => request<SmartCharge>(`/cars/${id}/smart-charge`),
+  updateSmartCharge: (id: number, patch: SmartChargePatch) =>
+    request<SmartCharge>(`/cars/${id}/smart-charge`, { method: 'PUT', body: patch }),
   drives: (id: number, q: RangeQuery & { limit?: number; cursor?: string | null; geofence_id?: number | null }, signal?: AbortSignal) =>
     request<Page<DriveSummary>>(`/cars/${id}/drives`, { query: { ...q }, signal }),
   driveStats: (id: number, q: RangeQuery & { bucket?: Bucket }) =>
