@@ -1,0 +1,15 @@
+[package]
+name = "demo-gen-fetch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "One-off fetcher that caches public, keyless source data (OSRM routes, OpenTopoData elevation, Open-Meteo weather) for the Aperture demo dataset."
+
+# Standalone: not part of the backend build.
+[workspace]
+
+[dependencies]
+anyhow = "1.0.105"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "blocking", "json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"

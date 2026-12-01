@@ -1,0 +1,46 @@
+{
+  "notes": "Each entry is fetched once per direction (both=true adds the reverse). Trips are chains of legs; the simulator reverses the chain for the way home.",
+  "routes": [
+    { "from": "home", "to": "work_starbucks", "purpose": "commute" },
+    { "from": "home", "to": "ut_manor_garage", "purpose": "school" },
+    { "from": "home", "to": "gym_24hr_hancock", "purpose": "gym" },
+    { "from": "home", "to": "chipotle_mueller", "purpose": "food" },
+    { "from": "home", "to": "chipotle_drag", "purpose": "food" },
+    { "from": "home", "to": "chipotle_north_lamar", "purpose": "food" },
+    { "from": "home", "to": "target_north_central", "purpose": "grocery" },
+    { "from": "home", "to": "target_west_campus", "purpose": "grocery" },
+    { "from": "home", "to": "costco_research", "purpose": "wholesale" },
+    { "from": "home", "to": "cinema_alamo_south_lamar", "purpose": "movies" },
+    { "from": "home", "to": "sc_austin_41st", "purpose": "pre-trip supercharge" },
+
+    { "from": "ut_manor_garage", "to": "work_starbucks", "purpose": "school to work" },
+    { "from": "ut_manor_garage", "to": "gym_24hr_hancock", "purpose": "gym" },
+    { "from": "ut_manor_garage", "to": "chipotle_drag", "purpose": "food" },
+    { "from": "ut_manor_garage", "to": "chipotle_mueller", "purpose": "food" },
+    { "from": "ut_manor_garage", "to": "target_west_campus", "purpose": "grocery" },
+    { "from": "ut_manor_garage", "to": "target_north_central", "purpose": "grocery" },
+    { "from": "work_starbucks", "to": "gym_24hr_hancock", "purpose": "gym" },
+    { "from": "work_starbucks", "to": "chipotle_north_lamar", "purpose": "food" },
+    { "from": "work_starbucks", "to": "chipotle_mueller", "purpose": "food" },
+    { "from": "work_starbucks", "to": "target_north_central", "purpose": "grocery" },
+    { "from": "gym_24hr_hancock", "to": "chipotle_mueller", "purpose": "food" },
+    { "from": "gym_24hr_hancock", "to": "target_north_central", "purpose": "grocery" },
+
+    { "from": "home", "to": "dest_lake_travis", "purpose": "trip: Lake Travis" },
+
+    { "from": "home", "to": "sc_waco", "purpose": "trip: Dallas leg 1" },
+    { "from": "sc_waco", "to": "sc_dallas_riverfront", "purpose": "trip: Dallas leg 2" },
+    { "from": "sc_dallas_riverfront", "to": "dest_dallas_klyde_warren", "purpose": "trip: Dallas local" },
+    { "from": "dest_dallas_klyde_warren", "to": "qdoba_dallas_midway", "purpose": "trip: Dallas food" },
+    { "from": "qdoba_dallas_midway", "to": "sc_dallas_riverfront", "purpose": "trip: Dallas local" },
+
+    { "from": "home", "to": "sc_columbus", "purpose": "trip: Houston leg 1" },
+    { "from": "sc_columbus", "to": "dest_houston_hermann_park", "purpose": "trip: Houston leg 2" },
+    { "from": "dest_houston_hermann_park", "to": "sc_houston_kipling", "purpose": "trip: Houston local" },
+
+    { "from": "home", "to": "qdoba_texas_state", "purpose": "trip: San Antonio leg 1" },
+    { "from": "qdoba_texas_state", "to": "sc_new_braunfels", "purpose": "trip: San Antonio leg 2" },
+    { "from": "sc_new_braunfels", "to": "dest_san_antonio_pearl", "purpose": "trip: San Antonio leg 3" },
+    { "from": "dest_san_antonio_pearl", "to": "sc_san_antonio_broadway", "purpose": "trip: San Antonio local" }
+  ]
+}
