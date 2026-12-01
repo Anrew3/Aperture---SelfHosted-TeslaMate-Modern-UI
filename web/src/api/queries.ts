@@ -1,4 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type { AppSettings, Bucket, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
 
@@ -22,7 +23,17 @@ export const qk = {
 }
 
 export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.health, refetchInterval: 60_000 })
-export const useMe = () => useQuery({ queryKey: qk.me, queryFn: api.me, retry: false, staleTime: 5 * 60_000 })
+export const useMe = () =>
+  useQuery({
+    queryKey: qk.me,
+    queryFn: async () => {
+      const me = await api.me()
+      session.setAuthMode(me.auth_mode)
+      return me
+    },
+    retry: false,
+    staleTime: 5 * 60_000,
+  })
 export const useSettings = () => useQuery({ queryKey: qk.settings, queryFn: api.settings, staleTime: 5 * 60_000 })
 export const useMapConfig = () => useQuery({ queryKey: qk.mapConfig, queryFn: api.mapConfig, staleTime: Infinity })
 export const useCars = () => useQuery({ queryKey: qk.cars, queryFn: api.cars, staleTime: 5 * 60_000 })

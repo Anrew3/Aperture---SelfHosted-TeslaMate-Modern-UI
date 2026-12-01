@@ -2,21 +2,22 @@ import { delay, http, HttpResponse, sse } from 'msw'
 import { latLngToCell } from 'h3-js'
 import type {
   AppSettings, Bucket, CarSummary, ChargeStats, ChargeSummary, DeparturePlan, DriveStats, DriveSummary, Geofence,
-  GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Me, Page, RecalcResult,
+  GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Page, RecalcResult,
 } from '@/api/types'
+import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import {
   car, charges, chargeDetail, computeCost, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
   haversineKm, liveStateAt, odometerKm, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
 
 const API = '/api/v1'
-const ME: Me = { user: 'demo@example.com', auth_mode: 'none' }
 
 // ---------------------------------------------------------------- helpers
 const latency = () => delay(150 + Math.random() * 250)
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
 
 function err(status: number, code: string, message: string) {
+  if (status === 401) return HttpResponse.json({ error: { code, message, auth_mode: mockAuthMode() } }, { status })
   return HttpResponse.json({ error: { code, message } }, { status })
 }
 function csrf(request: Request) {
@@ -363,19 +364,35 @@ async function json<T>(request: Request): Promise<T | null> {
 }
 
 export const handlers = [
+  // Auth gate (runs first; returning nothing falls through to the real handler).
+  http.all(`${API}/*`, ({ request }) => {
+    const path = new URL(request.url).pathname
+    if (path === `${API}/health` || path === `${API}/auth/login`) return
+    const exp = mockExpire()
+    if (exp === 'network') return HttpResponse.error()
+    if (exp === '401') return err(401, 'unauthorized', 'Session expired')
+    if (mockAuthMode() === 'password' && !passwordSession.signedIn() && path !== `${API}/auth/logout`) return err(401, 'unauthorized', 'Sign in required')
+  }),
   http.get(`${API}/health`, async () => {
     await latency()
     return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock' })
   }),
-  http.get(`${API}/auth/me`, () => HttpResponse.json(ME)),
+  http.get(`${API}/auth/me`, () => HttpResponse.json(mockMe())),
   http.post(`${API}/auth/login`, async ({ request }) => {
     const bad = csrf(request)
     if (bad) return bad
+    if (mockAuthMode() !== 'password') return err(400, 'bad_request', 'Password sign-in is not enabled')
     const b = await json<{ password?: string }>(request)
     if (!b?.password) return err(401, 'unauthorized', 'Wrong password')
-    return HttpResponse.json(ME)
+    passwordSession.set(true)
+    return HttpResponse.json(mockMe())
   }),
-  http.post(`${API}/auth/logout`, ({ request }) => csrf(request) ?? new HttpResponse(null, { status: 204 })),
+  http.post(`${API}/auth/logout`, ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    passwordSession.set(false)
+    return new HttpResponse(null, { status: 204 })
+  }),
 
   http.get(`${API}/settings`, async () => {
     await latency()

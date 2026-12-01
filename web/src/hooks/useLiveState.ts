@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { API_BASE } from '@/api/client'
+import { API_BASE, api } from '@/api/client'
+import { useSession } from '@/lib/session'
 import { qk, useCarState } from '@/api/queries'
 import type { LiveEvent, LiveState } from '@/api/types'
 
@@ -15,11 +16,15 @@ export function useLiveState(carId: number | undefined): { state: LiveState | un
   const qc = useQueryClient()
   const q = useCarState(carId)
   const [status, setStatus] = useState<StreamStatus>('connecting')
+  const { expired, authMode } = useSession()
 
   useEffect(() => {
-    if (carId == null) return
+    // Paused while the proxy session is expired (the banner asks for a reload).
+    if (carId == null || expired) return
     let es: EventSource | null = null
     let retry = 0
+    let errors = 0
+    let probing = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
 
@@ -28,6 +33,7 @@ export function useLiveState(carId: number | undefined): { state: LiveState | un
       es = new EventSource(`${API_BASE}/stream`, { withCredentials: true })
       es.onopen = () => {
         retry = 0
+        errors = 0
         setStatus('open')
       }
       const onState = (ev: MessageEvent<string>) => {
@@ -41,6 +47,19 @@ export function useLiveState(carId: number | undefined): { state: LiveState | un
       es.addEventListener('state', onState as EventListener)
       es.onerror = () => {
         if (!es) return
+        // Behind Cloudflare Access an expired session makes EventSource fail on a cross-origin
+        // redirect. After repeated errors, probe /auth/me: the client marks the session expired
+        // if that fails too (401 or TypeError).
+        errors++
+        if (errors >= 2 && authMode === 'cloudflare_access' && !probing) {
+          probing = true
+          api
+            .me()
+            .catch(() => undefined)
+            .finally(() => {
+              probing = false
+            })
+        }
         if (es.readyState === EventSource.CLOSED) {
           es.close()
           setStatus('reconnecting')
@@ -56,7 +75,7 @@ export function useLiveState(carId: number | undefined): { state: LiveState | un
       es?.close()
       setStatus('closed')
     }
-  }, [carId, qc])
+  }, [carId, qc, expired, authMode])
 
   return { state: q.data, status, isLoading: q.isLoading, error: q.error }
 }

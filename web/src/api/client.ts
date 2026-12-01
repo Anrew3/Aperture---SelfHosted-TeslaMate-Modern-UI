@@ -1,19 +1,25 @@
+import { isSsoMode, session } from '@/lib/session'
 import type {
-  AppSettings, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
+  ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
   DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings,
 } from './types'
 
 export const API_BASE = '/api/v1'
 
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError'
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
-  constructor(status: number, code: string, message: string) {
+  /** present on 401s */
+  readonly authMode: AuthMode | undefined
+  constructor(status: number, code: string, message: string, authMode?: AuthMode) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.authMode = authMode
   }
 }
 
@@ -41,11 +47,21 @@ export interface RequestOptions {
   signal?: AbortSignal
 }
 
-/** Listeners notified on any 401 so the app can route to the login page. */
-const unauthorizedListeners = new Set<() => void>()
-export function onUnauthorized(fn: () => void): () => void {
+/**
+ * Listeners notified on a 401 that needs Aperture's own login (password mode, or an older
+ * backend that doesn't report `auth_mode`). SSO-mode 401s mark the session expired instead.
+ */
+const unauthorizedListeners = new Set<(err: ApiError) => void>()
+export function onUnauthorized(fn: (err: ApiError) => void): () => void {
   unauthorizedListeners.add(fn)
   return () => unauthorizedListeners.delete(fn)
+}
+
+function handle401(err: ApiError) {
+  if (err.authMode) session.setAuthMode(err.authMode)
+  if (isSsoMode(err.authMode)) session.markExpired(err.authMode)
+  else if (err.authMode === undefined || err.authMode === 'password') unauthorizedListeners.forEach((fn) => fn(err))
+  // tailscale / none: a 401 means "not allowed"; surface it as a normal error.
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}, fetchImpl: typeof fetch = fetch): Promise<T> {
@@ -57,33 +73,42 @@ export async function request<T>(path: string, opts: RequestOptions = {}, fetchI
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(opts.body)
   }
+  const url = `${API_BASE}${path}${buildQuery(opts.query)}`
+  const init: RequestInit = { method, headers, body, credentials: 'same-origin', signal: opts.signal }
   let res: Response
   try {
-    res = await fetchImpl(`${API_BASE}${path}${buildQuery(opts.query)}`, {
-      method,
-      headers,
-      body,
-      credentials: 'same-origin',
-      signal: opts.signal,
-    })
+    res = await fetchImpl(url, init)
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') throw e
-    throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error')
+    if (isAbort(e)) throw e
+    // Behind Cloudflare Access an expired session answers XHRs with a cross-origin redirect to the
+    // team domain, which fetch reports as a TypeError. Retry once silently, then show the banner.
+    if (e instanceof TypeError && session.get().authMode === 'cloudflare_access') {
+      try {
+        res = await fetchImpl(url, init)
+      } catch (e2) {
+        if (isAbort(e2)) throw e2
+        session.markExpired('cloudflare_access')
+        throw new ApiError(0, 'session_expired', 'Your Cloudflare session expired', 'cloudflare_access')
+      }
+    } else throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error')
   }
   if (!res.ok) {
     let code = `http_${res.status}`
     let message = res.statusText || `Request failed (${res.status})`
+    let authMode: AuthMode | undefined
     try {
-      const j = (await res.json()) as { error?: { code?: string; message?: string } }
+      const j = (await res.json()) as ApiErrorBody
       if (j?.error) {
         code = j.error.code ?? code
         message = j.error.message ?? message
+        authMode = j.error.auth_mode
       }
     } catch {
       /* non-JSON error body */
     }
-    if (res.status === 401) unauthorizedListeners.forEach((fn) => fn())
-    throw new ApiError(res.status, code, message)
+    const err = new ApiError(res.status, code, message, authMode)
+    if (res.status === 401) handle401(err)
+    throw err
   }
   if (res.status === 204) return undefined as T
   const text = await res.text()

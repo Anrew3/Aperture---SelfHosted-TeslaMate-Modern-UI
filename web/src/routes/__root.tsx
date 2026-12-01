@@ -1,7 +1,8 @@
 import { createRootRouteWithContext, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import type { QueryClient } from '@tanstack/react-query'
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { onUnauthorized } from '@/api/client'
+import { api, onUnauthorized } from '@/api/client'
+import { session, useSession } from '@/lib/session'
 import { AppProvider } from '@/hooks/app'
 import { AppShell } from '@/components/layout/AppShell'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -30,7 +31,19 @@ function Root() {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const reduced = useReducedMotion()
+  const { expired } = useSession()
   useEffect(() => configureMotion(reduced), [reduced])
+  // Learn the auth mode early so 401s / network errors are interpreted correctly.
+  useEffect(() => {
+    api
+      .me()
+      .then((m) => session.setAuthMode(m.auth_mode))
+      .catch(() => undefined)
+  }, [])
+  // Pause polling and refetches while the proxy session is expired (until the user reloads).
+  useEffect(() => {
+    if (expired) onlineManager.setOnline(false)
+  }, [expired])
   useEffect(
     () =>
       onUnauthorized(() => {

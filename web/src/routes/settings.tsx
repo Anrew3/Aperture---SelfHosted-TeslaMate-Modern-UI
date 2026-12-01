@@ -16,6 +16,7 @@ import { Slider } from '@/components/ui/slider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { money } from '@/lib/format'
+import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 
 export const Route = createFileRoute('/settings')({ component: SettingsPage })
 
@@ -133,28 +134,38 @@ function SettingsPage() {
       </Card>
 
       <Card data-reveal>
-        <CardHeader title="Account" icon={<User />} />
-        <CardBody className="flex items-center justify-between gap-3">
+        <CardHeader eyebrow="Account" title="Signed in" />
+        <CardBody className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           {me.data ? (
-            <div>
-              <div className="text-sm font-medium">{me.data.user ?? 'Anonymous'}</div>
-              <div className="text-xs text-subtle">
-                Signed in via {me.data.auth_mode === 'tailscale' ? 'Tailscale identity' : me.data.auth_mode === 'password' ? 'password' : 'no authentication (development)'}
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="grid size-11 shrink-0 place-items-center rounded-full bg-inset text-[17px] font-semibold">
+                {(me.data.user ?? '?').trim().charAt(0).toUpperCase() || <User className="size-5" />}
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[17px] font-medium">
+                  {me.data.user ? (
+                    <>
+                      Signed in as <span className="font-semibold">{me.data.user}</span>
+                    </>
+                  ) : (
+                    'Not signed in'
+                  )}
+                </div>
+                <div className="text-sm text-muted">via {ssoProviderName(me.data.auth_mode)}</div>
+                {me.data.auth_mode === 'cloudflare_access' ? (
+                  <div className="mt-1 text-xs text-subtle">Signing out ends your Cloudflare Access session for all apps of your team.</div>
+                ) : null}
               </div>
             </div>
           ) : (
-            <Skeleton className="h-10 w-48" />
+            <Skeleton className="h-11 w-64" />
           )}
-          {me.data?.auth_mode === 'password' ? (
+          {canSignOut(me.data) && me.data ? (
             <Button
               variant="secondary"
-              size="sm"
               onClick={async () => {
-                try {
-                  await api.logout()
-                } finally {
-                  void navigate({ to: '/login' })
-                }
+                const r = await signOut(me.data, { logout: api.logout, assign: (u) => window.location.assign(u) })
+                if (r === 'login') void navigate({ to: '/login' })
               }}
             >
               <LogOut /> Sign out
