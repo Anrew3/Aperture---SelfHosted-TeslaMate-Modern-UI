@@ -1,0 +1,47 @@
+name: image-build
+# Builds every release image (without pushing) on PRs that can affect it, so a broken image
+# build is caught before a release tag — the v0.1.0 tag failed on a Dockerfile-only problem.
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - egress-proxy/**
+      - backend/**
+      - web/**
+      - .github/workflows/image-build.yml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: image (${{ matrix.image.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - { name: aperture,             context: ".",            file: "Dockerfile",              features: "" }
+          - { name: aperture-car-control, context: ".",            file: "Dockerfile",              features: "car-control" }
+          - { name: aperture-egress,      context: "egress-proxy", file: "egress-proxy/Dockerfile", features: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.file }}
+          platforms: linux/amd64
+          build-args: APERTURE_FEATURES=${{ matrix.image.features }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.image.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
