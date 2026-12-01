@@ -1,8 +1,7 @@
 import { useGeofences, useParkingSettings, useUpdateParkingSettings } from '@/api/queries'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SaveState, SettingsGroup } from './ios'
 import { ErrorState } from '@/components/ui/states'
 
 /** Settings → Parking: hide private places (home, work) from the parking heat map and top spots. */
@@ -18,32 +17,32 @@ export function ParkingSection() {
     update.mutate({ hidden_geofence_ids: [...next].sort((a, b) => a - b) })
   }
   return (
-    <Card data-reveal id="parking">
-      <CardHeader
-        eyebrow="Parking"
-        title="Hide places from the heat map"
-        subtitle="Stays inside these geofences are left out of the parking heat map and top spots. The stay list still shows them."
-        action={update.isPending ? <Badge>Saving…</Badge> : update.isSuccess ? <Badge tone="ok">Saved</Badge> : null}
-      />
-      <CardBody className="divide-y divide-line pt-1">
+    <SettingsGroup
+      id="parking"
+      data-setting="places.parking"
+      title="Hide places from the parking heat map"
+      action={<SaveState pending={update.isPending} success={update.isSuccess} />}
+      footer="Stays inside these geofences are left out of the parking heat map and top spots. The stay list still shows them."
+    >
         {s.isError || g.isError ? (
-          <ErrorState error={s.error ?? g.error} onRetry={() => void (s.refetch(), g.refetch())} />
+          <div className="p-4">
+            <ErrorState error={s.error ?? g.error} onRetry={() => void (s.refetch(), g.refetch())} />
+          </div>
         ) : !s.data || !g.data ? (
-          <div className="space-y-3 py-3">
+          <div className="space-y-3 px-4 py-3">
             <Skeleton className="h-6 w-2/3" />
             <Skeleton className="h-6 w-1/2" />
           </div>
         ) : g.data.length ? (
           g.data.map((f) => (
-            <label key={f.id} className="flex items-center justify-between gap-4 py-3">
-              <span className="min-w-0 truncate text-sm font-medium">{f.name}</span>
+            <label key={f.id} className="flex min-h-[48px] items-center justify-between gap-4 px-4 py-2.5">
+              <span className="min-w-0 truncate text-[15px] font-medium">{f.name}</span>
               <Switch checked={hidden.has(f.id)} onCheckedChange={(on) => toggle(f.id, on)} aria-label={`Hide ${f.name} from the parking heat map`} />
             </label>
           ))
         ) : (
-          <div className="py-3 text-sm text-muted">No geofences yet. Add Home or Work under Geofences to hide them here.</div>
+          <div className="px-4 py-3 text-sm text-muted">No geofences yet. Add Home or Work under Geofences to hide them here.</div>
         )}
-      </CardBody>
-    </Card>
+    </SettingsGroup>
   )
 }

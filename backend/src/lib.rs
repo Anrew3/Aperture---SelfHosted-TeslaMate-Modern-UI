@@ -39,6 +39,7 @@ pub mod static_files;
 pub mod tariff;
 pub mod tiles;
 pub mod time;
+pub mod ultra_secure;
 pub mod vehicle;
 
 pub use api::build_router;

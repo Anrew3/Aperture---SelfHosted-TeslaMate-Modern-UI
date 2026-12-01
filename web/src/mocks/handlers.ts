@@ -5,12 +5,12 @@ import { aiHandlers } from './ai'
 import { latLngToCell } from 'h3-js'
 import type {
   AppSettings, Bucket, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
-  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, TariffPreview,
+  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, SecurityPatch, TariffPreview,
 } from '@/api/types'
 import { hoursByRate, validateSchedule } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
-import { mockCarControl } from './control'
+import { mockCarControl, mockCarControlConfigured, mockControlsBlock, mockSecurity, mockUpdateSecurity } from './control'
 import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCharge'
 import { insightHandlers, insightSettings } from './insights'
 import { vehicleHandlers } from './vehicle'
@@ -467,6 +467,17 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 })
   }),
 
+  http.get(`${API}/security`, async () => {
+    await latency()
+    return HttpResponse.json(mockSecurity())
+  }),
+  http.put(`${API}/security`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const r = mockUpdateSecurity((await json<SecurityPatch>(request)) ?? {})
+    await latency()
+    return 'error' in r ? err(...r.error) : HttpResponse.json(r.ok)
+  }),
   http.get(`${API}/settings`, async () => {
     await latency()
     return HttpResponse.json({ ...settings, ...mockCarControl() })
@@ -572,8 +583,11 @@ export const handlers = [
 
   // ---- Car control: same rules as the backend (404 when disabled, X-Aperture, allowlist, confirm, 3 s/car).
   http.post(`${API}/cars/:id/commands/:command`, async ({ params, request }) => {
-    const cc = mockCarControl()
+    const cc = mockCarControlConfigured()
     if (cc.car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
+    const block = mockControlsBlock()
+    if (block)
+      return err(409, 'vehicle_controls_blocked', block === 'Ultra Secure Mode' ? 'Vehicle controls are blocked by Ultra Secure Mode; nothing was sent to the car' : 'Vehicle controls are turned off in Settings → Privacy & Security; nothing was sent to the car')
     const bad = csrf(request) ?? carGuard(params.id)
     if (bad) return bad
     const command = String(params.command) as CarCommandName
@@ -600,7 +614,7 @@ export const handlers = [
     return HttpResponse.json(result)
   }),
   http.get(`${API}/commands/log`, async () => {
-    if (mockCarControl().car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
+    if (mockCarControlConfigured().car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
     await latency()
     return HttpResponse.json(commandLog.slice(0, 50))
   }),

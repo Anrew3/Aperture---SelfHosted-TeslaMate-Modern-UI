@@ -27,6 +27,8 @@ export interface DemoState {
   control: boolean
   auth: AuthMode
   expired: boolean
+  /** as if APERTURE_ULTRA_SECURE=on: Ultra Secure Mode locked on */
+  ultraLocked: boolean
 }
 
 /** sessionStorage keys shared with the mocks, and the URL params that seed them. */
@@ -36,12 +38,14 @@ export const KEYS = {
   auth: 'aperture.mockAuth',
   expire: 'aperture.mockExpire',
   signedIn: 'aperture.mockSignedIn',
+  ultraLocked: 'aperture.mockUltraLocked',
 } as const
 const URL_PARAMS: Record<string, string> = {
   mockPhase: KEYS.phase,
   mockControl: KEYS.control,
   mockAuth: KEYS.auth,
   mockExpire: KEYS.expire,
+  mockUltraLocked: KEYS.ultraLocked,
   mockCommands: 'aperture.mockCommands',
   mockLogoutUrl: 'aperture.mockLogoutUrl',
   mockUltraSecure: 'aperture.mockUltraSecure',
@@ -80,6 +84,7 @@ export function readDemoState(s: Store | null = session()): DemoState {
     control: get(s, KEYS.control) !== 'off' && get(s, KEYS.control) !== 'notcompiled',
     auth: DEMO_AUTH_MODES.some((m) => m.value === auth) ? (auth as AuthMode) : 'none',
     expired: get(s, KEYS.expire) === '1',
+    ultraLocked: get(s, KEYS.ultraLocked) === '1',
   }
 }
 
@@ -88,6 +93,7 @@ export type DemoChange =
   | { type: 'control'; on: boolean }
   | { type: 'auth'; auth: AuthMode }
   | { type: 'expire' }
+  | { type: 'ultraLocked'; on: boolean }
 
 const SSO: AuthMode[] = ['cloudflare_access', 'pangolin', 'proxy_header']
 
@@ -99,6 +105,9 @@ export function applyDemoChange(change: DemoChange, s: Store | null = session())
       break
     case 'control':
       put(s, KEYS.control, change.on ? 'on' : 'off')
+      break
+    case 'ultraLocked':
+      put(s, KEYS.ultraLocked, change.on ? '1' : null)
       break
     case 'auth':
       put(s, KEYS.auth, change.auth)

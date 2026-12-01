@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use axum::{Json, extract::State};
+use axum::{Json, extract::State, http::StatusCode};
 use serde::Serialize;
 
 use super::ApiJson;
@@ -10,6 +10,7 @@ use crate::{
     settings::{AppSettings, AppSettingsPatch},
     state::AppState,
     tiles,
+    ultra_secure::{PatchError, SecurityPatch, SecurityState},
 };
 
 #[derive(Serialize)]
@@ -94,6 +95,75 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(patch): ApiJson<Ap
     AppSettings::validate_patch(&patch).map_err(AppError::bad_request)?;
     AppSettings::apply(&st.kv, patch).await;
     Ok(Json(settings(&st).await))
+}
+
+// ------------------------------------------------------------ Privacy & Security
+
+#[derive(Serialize)]
+pub struct SecurityEffective {
+    internet: bool,
+    vehicle_controls: bool,
+}
+
+/// `SecuritySettings` in docs/API.md.
+#[derive(Serialize)]
+pub struct SecurityView {
+    ultra_secure: bool,
+    internet_access: bool,
+    vehicle_controls: bool,
+    locked: bool,
+    effective: SecurityEffective,
+    car_control: &'static str,
+    car_control_reason: Option<&'static str>,
+}
+
+fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
+    let locked = crate::egress::ultra_secure_locked();
+    let configured = crate::control::configured_status(&st.cfg);
+    SecurityView {
+        ultra_secure: s.ultra_secure || locked,
+        internet_access: s.internet_access,
+        vehicle_controls: s.vehicle_controls,
+        locked,
+        effective: SecurityEffective {
+            internet: crate::egress::internet_access(),
+            vehicle_controls: crate::control::status(&st.cfg).status == "enabled",
+        },
+        car_control: configured.status,
+        car_control_reason: configured.reason,
+    }
+}
+
+pub async fn get_security(State(st): State<AppState>) -> Json<SecurityView> {
+    let s = SecurityState::load(&st.kv).await;
+    Json(security_view(&st, s))
+}
+
+pub async fn put_security(State(st): State<AppState>, ApiJson(p): ApiJson<SecurityPatch>) -> ApiResult<Json<SecurityView>> {
+    let cur = SecurityState::load(&st.kv).await;
+    let next = cur.patched(&p, crate::egress::ultra_secure_locked()).map_err(|e| match e {
+        PatchError::Locked => AppError::new(
+            StatusCode::CONFLICT,
+            "ultra_secure_locked",
+            "Ultra Secure Mode is locked by APERTURE_ULTRA_SECURE and can't be turned off from Settings",
+        ),
+        PatchError::ConfirmationRequired => AppError::new(
+            StatusCode::BAD_REQUEST,
+            "confirmation_required",
+            "turning Ultra Secure Mode off needs an explicit \"confirm\": true",
+        ),
+    })?;
+    next.save(&st.kv).await;
+    next.apply();
+    if next != cur {
+        tracing::warn!(
+            ultra_secure = next.ultra_secure,
+            internet_access = next.internet_access,
+            vehicle_controls = next.vehicle_controls,
+            "privacy & security settings changed"
+        );
+    }
+    Ok(Json(security_view(&st, next)))
 }
 
 #[derive(Serialize)]

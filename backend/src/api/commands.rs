@@ -56,6 +56,7 @@ fn map_error(e: CommandError) -> Response {
             "the command audit log could not be written, so nothing was sent",
         )
         .into_response(),
+        CommandError::Blocked(b) => AppError::new(StatusCode::CONFLICT, "vehicle_controls_blocked", b.message()).into_response(),
         CommandError::Upstream(u) => {
             let status = if u == UpstreamError::Timeout { StatusCode::GATEWAY_TIMEOUT } else { StatusCode::BAD_GATEWAY };
             AppError::new(status, u.code(), u.to_string()).into_response()
@@ -76,6 +77,8 @@ pub async fn execute(
         return Err(AppError::forbidden("csrf", "missing X-Aperture: 1 header").into_response());
     }
     let cc = control(&st).map_err(IntoResponse::into_response)?;
+    // Ultra Secure Mode / Vehicle Controls switch: refuse before anything else is looked at.
+    crate::control::check_runtime().map_err(|b| map_error(CommandError::Blocked(b)))?;
     let car_id: i64 = id.parse().map_err(|_| AppError::bad_request("id must be an integer").into_response())?;
     let name = CommandName::parse(&command)
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "unknown_command", format!("unknown command {command:?}")).into_response())?;

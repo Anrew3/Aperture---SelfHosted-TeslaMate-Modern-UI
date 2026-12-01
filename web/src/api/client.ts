@@ -1,6 +1,6 @@
 import { isSsoMode, session } from '@/lib/session'
 import { withBase } from '@/lib/base'
-import type {
+import type { SecuritySettings, SecurityPatch,
   ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
   DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
@@ -137,6 +137,8 @@ export const api = {
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   settings: () => request<Settings>('/settings'),
   updateSettings: (s: Partial<AppSettings>) => request<Settings>('/settings', { method: 'PUT', body: s }),
+  security: () => request<SecuritySettings>('/security'),
+  updateSecurity: (p: SecurityPatch) => request<SecuritySettings>('/security', { method: 'PUT', body: p }),
   mapConfig: () => request<MapConfig>('/map/config'),
   cars: () => request<Car[]>('/cars'),
   carState: (id: number) => request<LiveState>(`/cars/${id}/state`),

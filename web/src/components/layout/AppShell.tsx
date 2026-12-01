@@ -10,6 +10,7 @@ import { AskProvider } from '@/components/ai/ask-context'
 import { AskButton, AskSheet } from '@/components/ai/AskSheet'
 import { SessionBanner } from './SessionBanner'
 import { UserMenu } from './UserMenu'
+import { UltraSecureShield } from '@/components/settings/SettingsPages'
 
 const navGlass = 'bg-nav backdrop-blur-[20px] backdrop-saturate-[180%]'
 
@@ -50,6 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Search className="size-[18px]" />
             </button>
+            <UltraSecureShield />
             <ThemeToggle />
             <div className="ml-1">
               <UserMenu />

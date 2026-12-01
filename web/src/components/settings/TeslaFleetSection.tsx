@@ -1,13 +1,12 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Check, KeyRound, RefreshCw, ShieldOff, Shuffle } from 'lucide-react'
+import { ArrowRight, Check, KeyRound, RefreshCw, Shuffle } from 'lucide-react'
 import {
   useRematchTeslaFleet, useSyncTeslaFleet, useTeslaFleet, useTeslaFleetStatus, useTeslaSessions, useTestTeslaFleet, useUpdateTeslaFleet,
 } from '@/api/queries'
 import { ApiError } from '@/api/client'
 import type { FleetProviderInfo, TeslaChargingSession, TeslaFleetSettings, TeslaFleetSettingsInput } from '@/api/types'
 import { useApp } from '@/hooks/app'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,16 +20,13 @@ import {
   regionOf, sessionStatusLabel, sessionStatusTone, sessionsLine, statusLine, tokenLabel, tokenReadOnlyReason, type ProviderChoice, type TeslaRegion,
 } from '@/lib/fleet'
 import { cn } from '@/lib/utils'
+import { BlockedNotice, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
 
-function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
+function Row({ label, hint, children, sid }: { label: string; hint?: React.ReactNode; children: React.ReactNode; sid?: string }) {
   return (
-    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
-        {hint ? <div className="text-xs text-subtle">{hint}</div> : null}
-      </div>
-      <div className="min-w-0 sm:max-w-[60%] sm:shrink-0">{children}</div>
-    </div>
+    <SettingsRow sid={sid} label={label} hint={hint}>
+      {children}
+    </SettingsRow>
   )
 }
 
@@ -42,98 +38,114 @@ function ExtLink({ href, children }: { href: string; children: React.ReactNode }
   )
 }
 
-/** Settings → "Tesla connection": Aperture's own, optional connection for billed Supercharger sessions and FSD miles. */
-export function TeslaFleetSection() {
+/** Settings → Tesla Connection: Aperture's own, optional connection for billed Supercharger sessions and FSD miles. */
+export function TeslaFleetSection({ part = 'all' }: { part?: Part }) {
   const q = useTeslaFleet()
   const s = q.data
   const update = useUpdateTeslaFleet()
-  return (
-    <Card data-reveal data-tesla-fleet id="tesla">
-      <CardHeader
-        eyebrow="Integrations"
-        title="Tesla connection"
-        subtitle="Optional. Adds what TeslaMate can’t see: the amounts Tesla billed for Supercharging, and FSD miles."
-        action={update.isPending ? <Badge>Saving…</Badge> : update.isSuccess ? <Badge tone="ok">Saved</Badge> : null}
-      />
-      <CardBody className="space-y-6 pt-4">
-        {q.isError ? (
+  if (q.isError)
+    return (
+      <SettingsGroup>
+        <div className="p-4">
           <ErrorState error={q.error} onRetry={() => q.refetch()} />
-        ) : !s ? (
-          <div className="space-y-3">
-            <Skeleton className="h-24" />
-            <Skeleton className="h-40" />
-          </div>
-        ) : (
-          <Body s={s} update={update} />
-        )}
-      </CardBody>
-    </Card>
+        </div>
+      </SettingsGroup>
+    )
+  if (!s)
+    return (
+      <SettingsGroup>
+        <div className="space-y-3 p-4">
+          <Skeleton className="h-24" />
+          <Skeleton className="h-40" />
+        </div>
+      </SettingsGroup>
+    )
+  return (
+    <div data-tesla-fleet id="tesla" className="space-y-7">
+      <Body s={s} update={update} part={part} />
+    </div>
   )
 }
 
 type Update = ReturnType<typeof useUpdateTeslaFleet>
 
-function Body({ s, update }: { s: TeslaFleetSettings; update: Update }) {
+function Body({ s, update, part }: { s: TeslaFleetSettings; update: Update; part: Part }) {
   const status = useTeslaFleetStatus(s.provider !== 'none')
   const blocked = blockedReason(s, status.data)
   const current = s.providers.find((p) => p.id === s.provider)
   const choice = choiceOf(s.provider)
   const put = (b: TeslaFleetSettingsInput) => update.mutate(b)
+  const main = shows(part, false)
+  const adv = shows(part, true)
+  const on = s.provider !== 'none'
   return (
     <>
-      {blocked ? (
-        <div role="status" className="flex items-start gap-3 rounded-lg bg-warn/10 px-4 py-3 text-sm text-warn">
-          <ShieldOff className="mt-0.5 size-4 shrink-0" />
-          <div>
-            <div className="font-medium">The Tesla connection is blocked</div>
-            <div className="text-xs opacity-90">{blocked}</div>
+      {main ? (
+        <SettingsGroup
+          title="Connection for Aperture"
+          action={<SaveState pending={update.isPending} success={update.isSuccess} />}
+          footer="Optional. Adds what TeslaMate can’t see: the amounts Tesla billed for Supercharging, and FSD miles. TeslaMate keeps its own connection."
+        >
+          {blocked ? (
+            <BlockedNotice label="The Tesla connection is blocked">{blocked}</BlockedNotice>
+          ) : null}
+          <div className="px-4 py-3" data-setting="tesla.provider">
+            <ProviderList s={s} choice={choice} disabled={update.isPending} onChoose={(c) => c !== choice && put({ provider: providerFor(c, s.provider) })} />
+            {choice === 'tesla' ? (
+              <div className="mt-3 flex flex-wrap items-center gap-3 px-1">
+                <span className="text-sm text-muted">Region</span>
+                <Segmented<TeslaRegion>
+                  size="sm"
+                  ariaLabel="Tesla Fleet API region"
+                  value={regionOf(s.provider)}
+                  onChange={(r) => put({ provider: TESLA_REGIONS.find((x) => x.value === r)!.id })}
+                  options={TESLA_REGIONS.map((r) => ({ value: r.value, label: r.label }))}
+                />
+              </div>
+            ) : null}
           </div>
-        </div>
+        </SettingsGroup>
       ) : null}
-
-      <HowItFits provider={current} />
-
-      <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-[0.02em] text-muted">Connection for Aperture</div>
-        <ProviderList s={s} choice={choice} disabled={update.isPending} onChoose={(c) => c !== choice && put({ provider: providerFor(c, s.provider) })} />
-        {choice === 'tesla' ? (
-          <div className="mt-3 flex flex-wrap items-center gap-3 px-1">
-            <span className="text-sm text-muted">Region</span>
-            <Segmented<TeslaRegion>
-              size="sm"
-              ariaLabel="Tesla Fleet API region"
-              value={regionOf(s.provider)}
-              onChange={(r) => put({ provider: TESLA_REGIONS.find((x) => x.value === r)!.id })}
-              options={TESLA_REGIONS.map((r) => ({ value: r.value, label: r.label }))}
-            />
-          </div>
-        ) : null}
-      </div>
-
-      <Comparison choice={choice} />
-
-      {s.provider !== 'none' ? (
-        <div className="divide-y divide-line border-t border-line">
+      {main && on ? (
+        <SettingsGroup title="Access">
           <TokenRow s={s} provider={current} update={update} />
           {isTeslaDirect(s.provider) ? <ClientIdRow s={s} update={update} /> : null}
           <TestRow s={s} blocked={!!blocked} />
-          <Row label="Import Supercharger costs" hint="Write the billed amount to the matched TeslaMate session (off: match only)">
+        </SettingsGroup>
+      ) : null}
+      {adv && on ? (
+        <SettingsGroup title="Imports" action={<SaveState pending={update.isPending} />}>
+          <Row sid="tesla.import" label="Import Supercharger costs" hint="Write the billed amount to the matched TeslaMate session (off: match only)">
             <Switch aria-label="Import Supercharger costs" checked={s.import_charging} onCheckedChange={(v) => put({ import_charging: v })} />
           </Row>
-          <Row label="Replace manual costs" hint="Off: a cost you entered by hand is never replaced. On: the Tesla bill wins over it too.">
+          <Row sid="tesla.overwrite" label="Replace manual costs" hint="Off: a cost you entered by hand is never replaced. On: the Tesla bill wins over it too.">
             <Switch aria-label="Replace manual costs" checked={s.overwrite_manual} onCheckedChange={(v) => put({ overwrite_manual: v })} />
           </Row>
           {current?.fsd_miles ? (
-            <Row label="FSD miles" hint="Subscribes to Tesla’s 1-mile FSD counter through Teslemetry; an approximation, not FSD engagement state">
+            <Row sid="tesla.fsd" label="FSD miles" hint="Subscribes to Tesla’s 1-mile FSD counter through Teslemetry; an approximation, not FSD engagement state">
               <Switch aria-label="FSD miles" checked={s.fsd_enabled} onCheckedChange={(v) => put({ fsd_enabled: v })} />
             </Row>
           ) : null}
           <CapRow s={s} update={update} />
           <BackfillRow s={s} update={update} />
-          <StatusBlock blocked={!!blocked} configured={!!status.data?.configured} status={status.data} />
-        </div>
+        </SettingsGroup>
       ) : null}
-      {update.isError ? <div className="text-xs text-danger">{(update.error as Error).message}</div> : null}
+      {adv && on ? (
+        <SettingsGroup title="Status">
+          <div className="px-4 pb-4" data-setting="tesla.status">
+            <StatusBlock blocked={!!blocked} configured={!!status.data?.configured} status={status.data} />
+          </div>
+        </SettingsGroup>
+      ) : null}
+      {adv ? (
+        <SettingsGroup title="Providers">
+          <div className="space-y-4 p-4" data-setting="tesla.compare">
+            <HowItFits provider={current} />
+            <Comparison choice={choice} />
+          </div>
+        </SettingsGroup>
+      ) : null}
+      {update.isError ? <div className="px-4 text-xs text-danger">{(update.error as Error).message}</div> : null}
     </>
   )
 }
@@ -281,6 +293,7 @@ function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: Fl
   }
   return (
     <Row
+      sid="tesla.token"
       label={label}
       hint={
         <>
@@ -358,6 +371,7 @@ function ClientIdRow({ s, update }: { s: TeslaFleetSettings; update: Update }) {
   }
   return (
     <Row
+      sid="tesla.client"
       label="Client id"
       hint={
         <>
@@ -385,6 +399,7 @@ function TestRow({ s, blocked }: { s: TeslaFleetSettings; blocked: boolean }) {
   const ready = s.token.configured && (!isTeslaDirect(s.provider) || !!s.client_id)
   return (
     <Row
+      sid="tesla.test"
       label="Test connection"
       hint={
         test.data
@@ -414,7 +429,7 @@ function CapRow({ s, update }: { s: TeslaFleetSettings; update: Update }) {
     update.mutate({ daily_call_cap: n }, { onSettled: () => setDraft(null) })
   }
   return (
-    <Row label="Daily API call cap" hint="REST calls per UTC day to the provider (10–5000). Streaming connections are not counted.">
+    <Row sid="tesla.cap" label="Daily API call cap" hint="REST calls per UTC day to the provider (10–5000). Streaming connections are not counted.">
       <div className="flex flex-col items-end gap-1">
         <Input
           aria-label="Daily API call cap"
@@ -434,7 +449,7 @@ function CapRow({ s, update }: { s: TeslaFleetSettings; update: Update }) {
 
 function BackfillRow({ s, update }: { s: TeslaFleetSettings; update: Update }) {
   return (
-    <Row label="Import history from" hint="Empty: the last 2 years. A later date saves API calls.">
+    <Row sid="tesla.backfill" label="Import history from" hint="Empty: the last 2 years. A later date saves API calls.">
       <div className="flex items-center gap-2">
         <Input
           type="date"

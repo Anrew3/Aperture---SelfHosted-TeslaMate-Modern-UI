@@ -1,10 +1,8 @@
 import { useState } from 'react'
-import { KeyRound, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useFuel, useInsightSettings, useSyncFuel, useUpdateFuel, useUpdateInsightSettings } from '@/api/queries'
 import type { EiaArea, FuelPriceSource, FuelStatus, InsightSettings, VehicleClassId } from '@/api/types'
 import { useApp } from '@/hooks/app'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
@@ -18,16 +16,14 @@ import {
 } from '@/lib/fuel'
 import { currencySymbol, money, relative, shortDate } from '@/lib/format'
 import type { LengthUnit } from '@/lib/units'
+import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { useBlockedLabel } from './useBlocked'
 
-function Row({ label, hint, children }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode }) {
+function Row({ label, hint, children, sid }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; sid?: string }) {
   return (
-    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
-        {hint ? <div className="text-xs text-subtle">{hint}</div> : null}
-      </div>
-      {children ? <div className="min-w-0 sm:max-w-[60%] sm:shrink-0">{children}</div> : null}
-    </div>
+    <SettingsRow sid={sid} label={label} hint={hint}>
+      {children}
+    </SettingsRow>
   )
 }
 
@@ -93,19 +89,15 @@ const shortDay = (d: string) => shortDate(`${d}T12:00:00Z`)
 /** EIA key input: write-only, only ••••last4 is ever shown (same pattern as the DCFC key). */
 function EiaKey({ f }: { f: FuelStatus }) {
   const update = useUpdateFuel()
-  const [key, setKey] = useState('')
-  const [editing, setEditing] = useState(false)
-  const k = key.trim()
-  const invalid = k !== '' && !/^[A-Za-z0-9_-]{8,128}$/.test(k)
   const env = f.eia.key.source === 'env'
   const readOnly = env
     ? 'Set via the APERTURE_EIA_API_KEY environment variable. Change it there.'
     : !f.eia.key.writable
       ? `Mount a volume at ${f.eia.key.state_dir || '/data/state'} to save keys from Settings, or set APERTURE_EIA_API_KEY.`
       : null
-  const showInput = !readOnly && (!f.eia.key.configured || editing)
   return (
     <Row
+      sid="fuel.eia"
       label="EIA API key"
       hint={
         f.eia.key.configured ? (
@@ -120,60 +112,19 @@ function EiaKey({ f }: { f: FuelStatus }) {
         )
       }
     >
-      {showInput ? (
-        <form
-          className="flex w-full flex-col gap-2 sm:w-[340px]"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!k || invalid) return
-            update.mutate({ eia_api_key: k }, { onSuccess: () => (setKey(''), setEditing(false)) })
-          }}
-        >
-          <div className="flex gap-2">
-            <Input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="EIA API key"
-              placeholder="Your EIA API key"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              aria-invalid={invalid}
-              className="h-9 font-mono text-sm"
-            />
-            <Button type="submit" size="md" disabled={update.isPending || !k || invalid}>
-              Save
-            </Button>
-          </div>
-          {invalid ? <div className="text-xs text-danger">An EIA key is 8–128 letters, digits, - or _.</div> : null}
-          {update.isError ? <div className="text-xs text-danger">{(update.error as Error).message}</div> : null}
-          {f.eia.key.configured ? (
-            <button type="button" className="self-start text-xs text-link hover:underline" onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-          ) : null}
-        </form>
-      ) : f.eia.key.configured ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider">
-            <KeyRound className="size-3.5 text-muted" />
-            {`••••${f.eia.key.last4 ?? ''}`}
-          </span>
-          {env ? <Badge tone="neutral">Set via environment</Badge> : null}
-          {!readOnly ? (
-            <>
-              <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-                Replace
-              </Button>
-              <Button size="sm" variant="ghost" className="text-danger" onClick={() => update.mutate({ clear_eia_key: true })}>
-                Remove
-              </Button>
-            </>
-          ) : null}
-        </div>
-      ) : (
-        <div className="max-w-[340px] text-xs text-warn">{readOnly}</div>
-      )}
+      <KeyField
+        configured={f.eia.key.configured}
+        last4={f.eia.key.last4}
+        env={env}
+        readOnly={env ? null : readOnly}
+        placeholder="Your EIA API key"
+        ariaLabel="EIA API key"
+        validate={(v) => (v.trim() !== '' && !/^[A-Za-z0-9_-]{8,128}$/.test(v.trim()) ? 'An EIA key is 8–128 letters, digits, - or _.' : null)}
+        pending={update.isPending}
+        onSave={(v, done) => update.mutate({ eia_api_key: v }, { onSuccess: done })}
+        onRemove={() => update.mutate({ clear_eia_key: true })}
+      />
+      {update.isError ? <div className="mt-1 text-xs text-danger">{(update.error as Error).message}</div> : null}
     </Row>
   )
 }
@@ -192,8 +143,12 @@ function priceLine(f: FuelStatus, u: LengthUnit): { text: string; warn: boolean 
   return { text: `${price}, used for every drive`, warn: false }
 }
 
-/** Settings → Insights → "Cost savings vs. petrol": comparison vehicle, fuel price source, EIA and ECB (both opt-in). */
-function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial<InsightSettings>) => void; badge: React.ReactNode }) {
+/** Settings → Insights → "Savings vs. gas": comparison vehicle, fuel price source, EIA and ECB (both opt-in). */
+function SavingsCard({ s, save, badge, part }: { s: InsightSettings; save: (p: Partial<InsightSettings>) => void; badge: React.ReactNode; part: Part }) {
+  const main = shows(part, false)
+  const adv = shows(part, true)
+  const blocked = useBlockedLabel('internet')
+  const online = s.eia_enabled || s.ecb_enabled
   const { units, carId, car } = useApp()
   const u = units.length
   const fq = useFuel(carId)
@@ -217,15 +172,17 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
   const cls = f?.classes.find((c) => c.id === vehicle?.class_id)
   const model = car?.model ? (/^(3|S|X|Y)$/i.test(car.model) ? `Model ${car.model.toUpperCase()}` : car.model) : 'car'
   return (
-    <Card data-reveal id="savings" data-savings-settings>
-      <CardHeader
-        eyebrow="Insights"
-        title="Cost savings vs. petrol"
-        subtitle="What the same driving would cost in a comparable petrol car, priced per week, against what you actually paid to charge."
-        action={badge}
-      />
-      <CardBody className="divide-y divide-line pt-1">
+    <>
+    <SettingsGroup
+      id="savings"
+      data-savings-settings
+      title={part === 'advanced' ? 'Comparison' : 'Savings vs. gas'}
+      action={badge}
+      footer={part === 'advanced' ? null : 'What the same driving would cost in a comparable gas car, priced per week, against what you actually paid to charge. CO₂ avoided = gas burnt − grid CO₂.'}
+    >
+        {main ? <>
         <Row
+          sid="fuel.compared"
           label={
             <span>
               Compared with{' '}
@@ -243,7 +200,7 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
           <Select<VehicleChoice> ariaLabel="Comparison vehicle" value={choice} onValueChange={onVehicle} options={options} className="w-full sm:w-[300px]" />
         </Row>
         {s.vehicle_mode === 'custom' ? (
-          <Row label="Custom consumption" hint={u === 'mi' ? 'Combined MPG of the car you compare against (US gallons)' : 'Combined consumption of the car you compare against'}>
+          <Row sid="fuel.compared" label="Custom consumption" hint={u === 'mi' ? 'Combined MPG of the car you compare against (US gallons)' : 'Combined consumption of the car you compare against'}>
             {u === 'mi' ? (
               <NumberField
                 k="petrol_l_per_100km"
@@ -260,20 +217,8 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
             )}
           </Row>
         ) : null}
-        <Row label="Fuel grade" hint={s.fuel_grade === 'auto' && vehicle ? `Auto uses ${vehicle.grade}, the grade this class takes` : 'The EIA price series used for the comparison'}>
-          <Segmented<InsightSettings['fuel_grade']>
-            size="sm"
-            ariaLabel="Fuel grade"
-            value={s.fuel_grade}
-            onChange={(v) => save({ fuel_grade: v })}
-            options={[
-              { value: 'auto', label: 'Auto' },
-              { value: 'regular', label: 'Regular' },
-              { value: 'premium', label: 'Premium' },
-            ]}
-          />
-        </Row>
         <Row
+          sid="fuel.source"
           label="Fuel price"
           hint={line ? <span className={line.warn ? 'text-warn' : undefined} data-price-line>{line.text}</span> : undefined}
         >
@@ -288,7 +233,7 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
             ]}
           />
         </Row>
-        <Row label="My price" hint={s.fuel_price_source === 'eia' ? `Used for weeks without an EIA price · ${units.currency} per ${u === 'mi' ? 'gallon' : 'litre'}` : `${units.currency} per ${u === 'mi' ? 'gallon' : 'litre'}`}>
+        <Row sid="fuel.my-price" label="My price" hint={s.fuel_price_source === 'eia' ? `Used for weeks without an EIA price · ${units.currency} per ${u === 'mi' ? 'gallon' : 'litre'}` : `${units.currency} per ${u === 'mi' ? 'gallon' : 'litre'}`}>
           <NumberField
             k="petrol_price_per_l"
             label={u === 'mi' ? 'My price per gallon' : 'My price per litre'}
@@ -300,12 +245,35 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
             onSave={saveNum}
           />
         </Row>
-        <Row label="Grid carbon intensity" hint="CO₂ per kWh drawn from your charger (check your utility’s mix). CO₂ avoided = petrol burnt − this.">
+        <Row sid="fuel.co2" label="Grid carbon intensity" hint="CO₂ per kWh drawn from your charger (check your utility’s mix). CO₂ avoided = gas burnt − this.">
           <NumberField k="grid_co2_g_per_kwh" value={s.grid_co2_g_per_kwh} unit="g CO₂/kWh" step={10} onSave={saveNum} />
         </Row>
 
-        <div className="pb-1 pt-5 text-xs font-medium uppercase tracking-wide text-subtle">Online data · off unless you turn it on</div>
-        <Row label="Fetch average fuel prices from EIA (api.eia.gov)" hint="Weekly U.S. retail prices, at most once a day, with history back to your first drive. Sends only your EIA key and the region.">
+        </> : null}
+        {adv ? (
+          <Row sid="fuel.grade" label="Fuel grade" hint={s.fuel_grade === 'auto' && vehicle ? `Auto uses ${vehicle.grade}, the grade this class takes` : 'The EIA price series used for the comparison'}>
+            <Segmented<InsightSettings['fuel_grade']>
+              size="sm"
+              ariaLabel="Fuel grade"
+              value={s.fuel_grade}
+              onChange={(v) => save({ fuel_grade: v })}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'regular', label: 'Regular' },
+                { value: 'premium', label: 'Premium' },
+              ]}
+            />
+          </Row>
+        ) : null}
+    </SettingsGroup>
+    {adv ? (
+    <SettingsGroup
+      title="Online data"
+      action={blocked && online ? <BlockedPill label={blocked} /> : null}
+      footer="Off unless you turn it on. Both are public data sources and need the internet."
+    >
+        <BlockedNotice label={online ? blocked : null} />
+        <Row sid="fuel.eia" label="Fetch average fuel prices from EIA (api.eia.gov)" hint="Weekly U.S. retail prices, at most once a day, with history back to your first drive. Sends only your EIA key and the region.">
           <Switch aria-label="Fetch average fuel prices from EIA (api.eia.gov)" checked={s.eia_enabled} onCheckedChange={(v) => save({ eia_enabled: v })} />
         </Row>
         {s.eia_enabled && f ? (
@@ -328,13 +296,14 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
                 )
               }
             >
-              <Button size="sm" variant="secondary" disabled={!f.eia.key.configured || sync.isPending || f.eia.running} onClick={() => sync.mutate()}>
+              <Button size="sm" variant="secondary" disabled={!f.eia.key.configured || sync.isPending || f.eia.running || !!blocked} onClick={() => sync.mutate()}>
                 <RefreshCw className={f.eia.running || sync.isPending ? 'animate-spin' : undefined} /> Refresh now
               </Button>
             </Row>
           </>
         ) : null}
         <Row
+          sid="fuel.ecb"
           label="Fetch exchange rates from the ECB (www.ecb.europa.eu)"
           hint={
             f && !f.ecb.needed
@@ -358,46 +327,70 @@ function SavingsCard({ s, save, badge }: { s: InsightSettings; save: (p: Partial
             }
           />
         ) : null}
-        {fq.isError ? <div className="py-2 text-xs text-danger">{(fq.error as Error).message}</div> : null}
-      </CardBody>
-    </Card>
+        {fq.isError ? <div className="px-4 py-2 text-xs text-danger">{(fq.error as Error).message}</div> : null}
+    </SettingsGroup>
+    ) : null}
+    </>
   )
 }
 
-/** Settings → Insights: the savings comparison, then trip grouping. */
-export function InsightsSection() {
+/** Settings → Charging & Prices → Fuel comparison (savings vs. gas, CO₂, EIA/ECB behind Advanced). */
+export function FuelSection({ part = 'all' }: { part?: Part }) {
   const q = useInsightSettings()
   const update = useUpdateInsightSettings()
   const s = q.data
   const save = (p: Partial<InsightSettings>) => update.mutate(p)
-  const saveNum = (k: NumericInsightKey, v: number) => save({ [k]: v })
-  const badge = update.isPending ? <Badge>Saving…</Badge> : update.isSuccess ? <Badge tone="ok">Saved</Badge> : null
+  const badge = <SaveState pending={update.isPending} success={update.isSuccess} />
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />
+  if (!s)
+    return (
+      <SettingsGroup>
+        <LoadingRows n={3} />
+      </SettingsGroup>
+    )
   return (
     <>
-      {s ? <SavingsCard s={s} save={save} badge={badge} /> : null}
-      <Card data-reveal id="insights">
-        <CardHeader eyebrow="Insights" title="Trips" subtitle="How drives are grouped into trips." action={badge} />
-        <CardBody className="divide-y divide-line pt-1">
-          {q.isError ? (
-            <ErrorState error={q.error} onRetry={() => q.refetch()} />
-          ) : !s ? (
-            <div className="space-y-3 py-3">
-              <Skeleton className="h-10" />
-              <Skeleton className="h-10" />
-            </div>
-          ) : (
-            <>
-              <Row label="Trip gap" hint="Drives closer together than this belong to the same trip">
-                <NumberField k="trip_gap_hours" value={s.trip_gap_hours} unit="hours" step={0.5} onSave={saveNum} />
-              </Row>
-              <Row label="Trip minimum distance" hint="A trip needs a DC charge or more than this distance">
-                <NumberField k="trip_min_km" value={s.trip_min_km} unit="km" step={10} onSave={saveNum} />
-              </Row>
-              {update.isError ? <div className="pt-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
-            </>
-          )}
-        </CardBody>
-      </Card>
+      <SavingsCard s={s} save={save} badge={badge} part={part} />
+      {update.isError ? <div className="px-4 text-xs text-danger">{(update.error as Error).message}</div> : null}
+    </>
+  )
+}
+
+/** Settings → General → Advanced: how drives are grouped into trips. */
+export function TripsSection() {
+  const q = useInsightSettings()
+  const update = useUpdateInsightSettings()
+  const s = q.data
+  const saveNum = (k: NumericInsightKey, v: number) => update.mutate({ [k]: v })
+  return (
+    <SettingsGroup id="insights" title="Trips" footer="How drives are grouped into trips." action={<SaveState pending={update.isPending} success={update.isSuccess} />}>
+      {q.isError ? (
+        <div className="p-4">
+          <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        </div>
+      ) : !s ? (
+        <LoadingRows />
+      ) : (
+        <>
+          <Row sid="general.trip-gap" label="Trip gap" hint="Drives closer together than this belong to the same trip">
+            <NumberField k="trip_gap_hours" value={s.trip_gap_hours} unit="hours" step={0.5} onSave={saveNum} />
+          </Row>
+          <Row sid="general.trip-min" label="Trip minimum distance" hint="A trip needs a DC charge or more than this distance">
+            <NumberField k="trip_min_km" value={s.trip_min_km} unit="km" step={10} onSave={saveNum} />
+          </Row>
+          {update.isError ? <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
+        </>
+      )}
+    </SettingsGroup>
+  )
+}
+
+/** Everything on one page (kept for tests and as a single place that lists every fuel/trip setting). */
+export function InsightsSection() {
+  return (
+    <>
+      <FuelSection />
+      <TripsSection />
     </>
   )
 }

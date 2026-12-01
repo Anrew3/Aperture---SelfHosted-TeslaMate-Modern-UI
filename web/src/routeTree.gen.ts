@@ -15,7 +15,6 @@ import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as ParkingRouteImport } from './routes/parking'
-import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ChargingIndexRouteImport } from './routes/charging/index'
 import { Route as ChargingIdRouteImport } from './routes/charging/$id'
 import { Route as DrivesIndexRouteImport } from './routes/drives/index'
@@ -26,8 +25,11 @@ import { Route as InsightsFsdRouteImport } from './routes/insights/fsd'
 import { Route as InsightsReportRouteImport } from './routes/insights/report'
 import { Route as InsightsVehicleRouteImport } from './routes/insights/vehicle'
 import { Route as InsightsWrappedRouteImport } from './routes/insights/wrapped'
+import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as InsightsTripsIndexRouteImport } from './routes/insights/trips/index'
 import { Route as InsightsTripsIdRouteImport } from './routes/insights/trips/$id'
+import { Route as SettingsSectionIndexRouteImport } from './routes/settings/$section/index'
+import { Route as SettingsSectionAdvancedRouteImport } from './routes/settings/$section/advanced'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -57,11 +59,6 @@ const MapRoute = MapRouteImport.update({
 const ParkingRoute = ParkingRouteImport.update({
   id: '/parking',
   path: '/parking',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsRoute = SettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChargingIndexRoute = ChargingIndexRouteImport.update({
@@ -114,6 +111,11 @@ const InsightsWrappedRoute = InsightsWrappedRouteImport.update({
   path: '/wrapped',
   getParentRoute: () => InsightsRoute,
 } as any)
+const SettingsIndexRoute = SettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InsightsTripsIndexRoute = InsightsTripsIndexRouteImport.update({
   id: '/trips/',
   path: '/trips/',
@@ -124,6 +126,16 @@ const InsightsTripsIdRoute = InsightsTripsIdRouteImport.update({
   path: '/trips/$id',
   getParentRoute: () => InsightsRoute,
 } as any)
+const SettingsSectionIndexRoute = SettingsSectionIndexRouteImport.update({
+  id: '/settings/$section/',
+  path: '/settings/$section/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsSectionAdvancedRoute = SettingsSectionAdvancedRouteImport.update({
+  id: '/settings/$section/advanced',
+  path: '/settings/$section/advanced',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -132,7 +144,6 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/parking': typeof ParkingRoute
-  '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
@@ -143,8 +154,11 @@ export interface FileRoutesByFullPath {
   '/charging/': typeof ChargingIndexRoute
   '/drives/': typeof DrivesIndexRoute
   '/insights/': typeof InsightsIndexRoute
+  '/settings/': typeof SettingsIndexRoute
   '/insights/trips/$id': typeof InsightsTripsIdRoute
+  '/settings/$section/advanced': typeof SettingsSectionAdvancedRoute
   '/insights/trips/': typeof InsightsTripsIndexRoute
+  '/settings/$section/': typeof SettingsSectionIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -152,7 +166,6 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/parking': typeof ParkingRoute
-  '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
@@ -163,8 +176,11 @@ export interface FileRoutesByTo {
   '/charging': typeof ChargingIndexRoute
   '/drives': typeof DrivesIndexRoute
   '/insights': typeof InsightsIndexRoute
+  '/settings': typeof SettingsIndexRoute
   '/insights/trips/$id': typeof InsightsTripsIdRoute
+  '/settings/$section/advanced': typeof SettingsSectionAdvancedRoute
   '/insights/trips': typeof InsightsTripsIndexRoute
+  '/settings/$section': typeof SettingsSectionIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -174,7 +190,6 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/parking': typeof ParkingRoute
-  '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
@@ -185,8 +200,11 @@ export interface FileRoutesById {
   '/charging/': typeof ChargingIndexRoute
   '/drives/': typeof DrivesIndexRoute
   '/insights/': typeof InsightsIndexRoute
+  '/settings/': typeof SettingsIndexRoute
   '/insights/trips/$id': typeof InsightsTripsIdRoute
+  '/settings/$section/advanced': typeof SettingsSectionAdvancedRoute
   '/insights/trips/': typeof InsightsTripsIndexRoute
+  '/settings/$section/': typeof SettingsSectionIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -197,7 +215,6 @@ export interface FileRouteTypes {
     | '/login'
     | '/map'
     | '/parking'
-    | '/settings'
     | '/charging/$id'
     | '/drives/$id'
     | '/insights/energy'
@@ -208,8 +225,11 @@ export interface FileRouteTypes {
     | '/charging/'
     | '/drives/'
     | '/insights/'
+    | '/settings/'
     | '/insights/trips/$id'
+    | '/settings/$section/advanced'
     | '/insights/trips/'
+    | '/settings/$section/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -217,7 +237,6 @@ export interface FileRouteTypes {
     | '/login'
     | '/map'
     | '/parking'
-    | '/settings'
     | '/charging/$id'
     | '/drives/$id'
     | '/insights/energy'
@@ -228,8 +247,11 @@ export interface FileRouteTypes {
     | '/charging'
     | '/drives'
     | '/insights'
+    | '/settings'
     | '/insights/trips/$id'
+    | '/settings/$section/advanced'
     | '/insights/trips'
+    | '/settings/$section'
   id:
     | '__root__'
     | '/'
@@ -238,7 +260,6 @@ export interface FileRouteTypes {
     | '/login'
     | '/map'
     | '/parking'
-    | '/settings'
     | '/charging/$id'
     | '/drives/$id'
     | '/insights/energy'
@@ -249,8 +270,11 @@ export interface FileRouteTypes {
     | '/charging/'
     | '/drives/'
     | '/insights/'
+    | '/settings/'
     | '/insights/trips/$id'
+    | '/settings/$section/advanced'
     | '/insights/trips/'
+    | '/settings/$section/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -260,11 +284,13 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
   ParkingRoute: typeof ParkingRoute
-  SettingsRoute: typeof SettingsRoute
   ChargingIdRoute: typeof ChargingIdRoute
   DrivesIdRoute: typeof DrivesIdRoute
   ChargingIndexRoute: typeof ChargingIndexRoute
   DrivesIndexRoute: typeof DrivesIndexRoute
+  SettingsIndexRoute: typeof SettingsIndexRoute
+  SettingsSectionAdvancedRoute: typeof SettingsSectionAdvancedRoute
+  SettingsSectionIndexRoute: typeof SettingsSectionIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -309,13 +335,6 @@ declare module '@tanstack/react-router' {
       path: '/parking'
       fullPath: '/parking'
       preLoaderRoute: typeof ParkingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings': {
-      id: '/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/charging/': {
@@ -388,6 +407,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InsightsWrappedRouteImport
       parentRoute: typeof InsightsRoute
     }
+    '/settings/': {
+      id: '/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof SettingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/insights/trips/': {
       id: '/insights/trips/'
       path: '/trips'
@@ -401,6 +427,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/insights/trips/$id'
       preLoaderRoute: typeof InsightsTripsIdRouteImport
       parentRoute: typeof InsightsRoute
+    }
+    '/settings/$section/': {
+      id: '/settings/$section/'
+      path: '/settings/$section'
+      fullPath: '/settings/$section/'
+      preLoaderRoute: typeof SettingsSectionIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/$section/advanced': {
+      id: '/settings/$section/advanced'
+      path: '/settings/$section/advanced'
+      fullPath: '/settings/$section/advanced'
+      preLoaderRoute: typeof SettingsSectionAdvancedRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -438,11 +478,13 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   MapRoute: MapRoute,
   ParkingRoute: ParkingRoute,
-  SettingsRoute: SettingsRoute,
   ChargingIdRoute: ChargingIdRoute,
   DrivesIdRoute: DrivesIdRoute,
   ChargingIndexRoute: ChargingIndexRoute,
   DrivesIndexRoute: DrivesIndexRoute,
+  SettingsIndexRoute: SettingsIndexRoute,
+  SettingsSectionAdvancedRoute: SettingsSectionAdvancedRoute,
+  SettingsSectionIndexRoute: SettingsSectionIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

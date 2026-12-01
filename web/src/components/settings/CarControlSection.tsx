@@ -1,7 +1,7 @@
 import { Eye } from 'lucide-react'
 import { useCarControl, useCommandLog } from '@/api/queries'
 import type { CarCommandName, CommandLogEntry } from '@/api/types'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
+import { SettingsGroup } from './ios'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
@@ -28,17 +28,17 @@ export function ReadOnlyNote({ reason }: { reason: string | null }) {
   )
 }
 
-function CarControlCard({ commands }: { commands: CarCommandName[] }) {
+export function CarControlCard({ commands }: { commands: CarCommandName[] }) {
   const log = useCommandLog(true)
   return (
-    <Card data-reveal data-car-control>
-      <CardHeader
-        eyebrow="Car control"
-        title="Commands & audit log"
-        subtitle="Sent through TeslaMateApi after you confirm. Every attempt is recorded."
-        action={<Badge tone="accent">Enabled</Badge>}
-      />
-      <CardBody className="space-y-5 pt-3">
+    <SettingsGroup
+      data-car-control
+      data-setting="privacy.audit"
+      title="Commands & audit log"
+      action={<Badge tone="accent">Enabled</Badge>}
+      footer="Sent through TeslaMateApi after you confirm. Every attempt is recorded."
+    >
+      <div className="space-y-5 px-4 py-4">
         <div>
           <div className="mb-2 text-xs font-medium text-muted">Allowed commands</div>
           <div className="flex flex-wrap gap-1.5">
@@ -66,8 +66,8 @@ function CarControlCard({ commands }: { commands: CarCommandName[] }) {
             </ul>
           )}
         </div>
-      </CardBody>
-    </Card>
+      </div>
+    </SettingsGroup>
   )
 }
 
