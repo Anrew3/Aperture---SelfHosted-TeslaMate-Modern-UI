@@ -18,9 +18,11 @@ CODE_OWNERS="${CODE_OWNERS:-false}"
 
 # Check-run names (path-filtered workflows such as egress-proxy are left out on purpose:
 # a required check that never runs would block every PR that doesn't touch its paths).
+# `image-build` is the always-reporting gate over the path-filtered image builds.
 CHECKS='["web","backend (default)","backend (car-control)","gitleaks","egress-integrity",
 "cargo-deny (backend)","cargo-deny (egress-proxy)","cargo-deny (tools/demo-gen-fetch)",
-"codeql (rust)","codeql (javascript-typescript)","codeql (python)","codeql (actions)"]'
+"codeql (rust)","codeql (javascript-typescript)","codeql (python)","codeql (actions)",
+"image-build"]'
 
 if [ "$APPROVALS" -ge 1 ]; then
   REVIEWS='{"required_approving_review_count":'"$APPROVALS"',"dismiss_stale_reviews":true,"require_code_owner_reviews":'"$CODE_OWNERS"',"require_last_push_approval":true}'
