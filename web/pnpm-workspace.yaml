@@ -1,5 +1,6 @@
-minimumReleaseAgeExclude:
-  - tailwind-merge@3.7.2
+# Supply-chain policy: refuse packages published less than 24 h ago (same rule in CI and the
+# Docker image build). Prefer pinning an older release over adding exclusions.
+minimumReleaseAge: 1440
 
 # `pnpm audit --prod --audit-level=high` runs in CI (web job). Exceptions live here, one GHSA
 # per entry with the reason and when to remove it; see SECURITY.md ("Dependency policy").
