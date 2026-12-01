@@ -20,7 +20,9 @@ use std::{
 
 pub const FILE_NAME: &str = "secrets.env";
 pub const DCFC_API_KEY: &str = "APERTURE_DCFC_API_KEY";
-const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY];
+pub const NOTIFY_URL: &str = "APERTURE_NOTIFY_URL";
+pub const NOTIFY_TOKEN: &str = "APERTURE_NOTIFY_TOKEN";
+const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY, NOTIFY_URL, NOTIFY_TOKEN];
 
 /// A secret string whose `Debug`/`Display` never reveal it.
 #[derive(Clone, PartialEq, Eq)]
@@ -80,9 +82,81 @@ pub fn validate_dcfc_key(v: &str) -> Result<(), SecretsError> {
     Ok(())
 }
 
+/// Validates a notification target: `https://` (or `http://` for a LAN ntfy), ≤ 512 chars,
+/// a host, no user-info, and nothing `secrets.env` cannot hold verbatim.
+pub fn validate_notify_url(v: &str) -> Result<(), SecretsError> {
+    let rest = v
+        .strip_prefix("https://")
+        .or_else(|| v.strip_prefix("http://"))
+        .ok_or(SecretsError::Invalid("the URL must start with https:// (or http:// on your LAN)"))?;
+    if v.len() > 512 {
+        return Err(SecretsError::Invalid("the URL is too long"));
+    }
+    if v.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '$' | '\\' | '<' | '>')) {
+        return Err(SecretsError::Invalid("the URL contains characters that are not allowed"));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return Err(SecretsError::Invalid("put credentials in the token field, not in the URL"));
+    }
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => authority,
+    };
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':')) {
+        return Err(SecretsError::Invalid("the URL has no valid host"));
+    }
+    if !is_internal_host(host) {
+        return Err(SecretsError::Invalid(EGRESS_BLOCKED_MSG));
+    }
+    Ok(())
+}
+
+/// Message for a notification URL outside the private network (API code `egress_blocked`).
+pub const EGRESS_BLOCKED_MSG: &str =
+    "notifications may only go to a service on your private Docker network (e.g. http://ntfy/aperture), not the public internet";
+
+/// Save-time egress rule for notification targets (the connect-time guard
+/// re-checks resolved addresses): a single-label Docker service name, a private
+/// DNS suffix, or an RFC 1918 / ULA IP literal. Loopback and public names are refused.
+pub fn is_internal_host(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private(),
+            std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+        };
+    }
+    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") {
+        return false;
+    }
+    !h.contains('.') || [".internal", ".local", ".lan", ".home.arpa"].iter().any(|s| h.ends_with(s))
+}
+
+/// Host (and port) of a notification URL, for display only: never the path,
+/// which can be a secret ntfy topic.
+pub fn url_host(v: &str) -> Option<String> {
+    let rest = v.strip_prefix("https://").or_else(|| v.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    (!authority.is_empty()).then(|| authority.to_string())
+}
+
+/// Validates an optional bearer token: 8..=256 chars of `[A-Za-z0-9._~+/=:-]`.
+pub fn validate_notify_token(v: &str) -> Result<(), SecretsError> {
+    if !(8..=256).contains(&v.len()) {
+        return Err(SecretsError::Invalid("the token must be 8 to 256 characters"));
+    }
+    if !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | ':' | '-')) {
+        return Err(SecretsError::Invalid("the token contains characters that are not allowed"));
+    }
+    Ok(())
+}
+
 fn validate_known(key: &str, value: &str) -> Result<(), SecretsError> {
     match key {
         DCFC_API_KEY => validate_dcfc_key(value),
+        NOTIFY_URL => validate_notify_url(value),
+        NOTIFY_TOKEN => validate_notify_token(value),
         _ => Err(SecretsError::Invalid("unknown key")),
     }
 }
@@ -332,6 +406,60 @@ mod tests {
         assert!(matches!(s.set(DCFC_API_KEY, Some("dcfc_x\nB=1")), Err(SecretsError::Invalid(_))));
         assert!(!path.exists());
         assert!(matches!(s.set("PATH", Some("x")), Err(SecretsError::Invalid(_))));
+    }
+
+    #[test]
+    fn notify_values() {
+        for ok in [
+            "http://ntfy/aperture-xyz",
+            "http://ntfy:80/topic",
+            "http://10.0.0.12:8080/topic",
+            "http://172.18.0.5/t",
+            "http://192.168.1.20/t",
+            "http://[fd00::12]:8080/t",
+            "https://hooks.internal/a/b?x=1&y=2",
+            "http://n8n.home.arpa/webhook/abc",
+        ] {
+            assert!(validate_notify_url(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "ntfy/topic",
+            "ftp://ntfy/x",
+            "http://user:pw@ntfy/x",
+            "http:///x",
+            "http://ntfy/a b",
+            "http://ntfy/$(id)",
+            "http://ntfy/\"x",
+            "http://ntfy/x\nB=1",
+        ] {
+            assert!(validate_notify_url(bad).is_err(), "{bad}");
+        }
+        // Egress rule: public internet, loopback and link-local are refused.
+        for public in [
+            "https://ntfy.sh/topic",
+            "https://hooks.example.com/x",
+            "http://8.8.8.8/x",
+            "http://127.0.0.1:8080/x",
+            "http://localhost/x",
+            "http://169.254.169.254/latest",
+            "http://[2001:db8::1]/x",
+            "http://[::1]/x",
+        ] {
+            assert_eq!(validate_notify_url(public), Err(SecretsError::Invalid(EGRESS_BLOCKED_MSG)), "{public}");
+        }
+        assert_eq!(url_host("http://ntfy:8080/secret?x"), Some("ntfy:8080".into()));
+        assert!(validate_notify_token("tk_abcdefgh12345").is_ok());
+        assert!(validate_notify_token("short").is_err());
+        assert!(validate_notify_token("has space in it").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let s = SecretsFile::open(dir.path());
+        s.set(NOTIFY_URL, Some("http://ntfy/topic-abc")).unwrap();
+        s.set(NOTIFY_TOKEN, Some("tk_abcdefgh12345")).unwrap();
+        // A public URL placed in the file by hand is ignored on load.
+        assert!(s.set(NOTIFY_URL, Some("https://ntfy.sh/topic-abc")).is_err());
+        let s2 = SecretsFile::open(dir.path());
+        assert_eq!(s2.get(NOTIFY_URL).unwrap().expose(), "http://ntfy/topic-abc");
+        assert_eq!(s2.get(NOTIFY_TOKEN).unwrap().last4(), "2345");
     }
 
     #[test]

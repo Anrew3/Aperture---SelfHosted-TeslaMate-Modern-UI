@@ -120,6 +120,10 @@ pub struct Config {
     pub dcfc_api_key: Option<crate::secrets_file::Secret>,
     /// Car control kill switch (`APERTURE_CAR_CONTROL`, default off).
     pub car_control: CarControlConfig,
+    /// `APERTURE_NOTIFY_URL` (ntfy topic URL or webhook) from the real process env (beats `secrets.env`).
+    pub notify_url: Option<crate::secrets_file::Secret>,
+    /// `APERTURE_NOTIFY_TOKEN` (optional bearer token) from the real process env.
+    pub notify_token: Option<crate::secrets_file::Secret>,
 }
 
 impl fmt::Debug for Config {
@@ -141,6 +145,8 @@ impl fmt::Debug for Config {
             .field("state_dir", &self.state_dir)
             .field("dcfc_api_key", &self.dcfc_api_key.as_ref().map(|_| "<redacted>"))
             .field("car_control", &self.car_control)
+            .field("notify_url", &self.notify_url.as_ref().map(|_| "<redacted>"))
+            .field("notify_token", &self.notify_token.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -276,6 +282,22 @@ impl Config {
             }
             None => None,
         };
+        let notify_url = match get("APERTURE_NOTIFY_URL") {
+            Some(u) => {
+                crate::secrets_file::validate_notify_url(&u)
+                    .map_err(|e| anyhow::anyhow!("APERTURE_NOTIFY_URL is invalid: {e}"))?;
+                Some(crate::secrets_file::Secret::new(u))
+            }
+            None => None,
+        };
+        let notify_token = match get("APERTURE_NOTIFY_TOKEN") {
+            Some(t) => {
+                crate::secrets_file::validate_notify_token(&t)
+                    .map_err(|e| anyhow::anyhow!("APERTURE_NOTIFY_TOKEN is invalid: {e}"))?;
+                Some(crate::secrets_file::Secret::new(t))
+            }
+            None => None,
+        };
 
         let car_control = car_control_config(&get)?;
 
@@ -323,6 +345,8 @@ impl Config {
             state_dir,
             dcfc_api_key,
             car_control,
+            notify_url,
+            notify_token,
         })
     }
 
@@ -655,6 +679,18 @@ mod tests {
         assert!(!dbg.contains("test-token-not-real"), "{dbg}");
         // Enabled without a URL/token refuses to start.
         assert!(cfg(&[("APERTURE_CAR_CONTROL", "on")]).is_err());
+    }
+
+    #[test]
+    fn notify_env() {
+        let c = cfg(&[("APERTURE_NOTIFY_URL", "http://ntfy/secret-topic"), ("APERTURE_NOTIFY_TOKEN", "tk_testtoken123")]).unwrap();
+        assert_eq!(c.notify_url.as_ref().unwrap().expose(), "http://ntfy/secret-topic");
+        let dbg = format!("{c:?}");
+        assert!(!dbg.contains("secret-topic") && !dbg.contains("tk_testtoken123"));
+        assert!(cfg(&[("APERTURE_NOTIFY_URL", "ftp://ntfy/t")]).is_err());
+        // Egress rule: public targets are refused at startup too.
+        assert!(cfg(&[("APERTURE_NOTIFY_URL", "https://ntfy.sh/t")]).is_err());
+        assert!(cfg(&[("APERTURE_NOTIFY_TOKEN", "a b")]).is_err());
     }
 
     #[test]

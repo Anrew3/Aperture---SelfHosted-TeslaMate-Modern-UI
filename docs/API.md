@@ -409,7 +409,7 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/trips` | `{ items: TripSummary[] }` | `from,to`; newest first (no pagination: trips are few) |
 | GET | `/api/v1/trips/:id` | `TripDetail` | `id` = first drive id; 404 when that drive does not start a trip |
 | GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
-| PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL), 409 `state_not_writable` / `set_via_env` |
+| PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `set_via_env` |
 | POST | `/api/v1/integrations/notifications/test` | `NotificationTestResult` | sends one test message; 400 `notify_not_configured`, 502 `notify_failed` |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
 | GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
@@ -453,13 +453,19 @@ interface CommandLogEntry {
     strided to ≤ 3000 points). No full scans of `positions`.
   - Drive energy is `(start − end rated range) × cars.efficiency`, like `DriveSummary.energy_kwh`.
   - Trip ids are the first drive's id; changing `trip_gap_hours` / `trip_min_km` can change which trips exist.
-- Notifications (opt-in egress):
+- Notifications (opt-in, **private network only**):
+  - Owner rule: ntfy/webhook targets are services on the private Docker network, never the public internet. The only
+    outbound internet traffic in the app is the DCFC API and the AI provider API.
   - Target URL: env `APERTURE_NOTIFY_URL` (source `env`) beats `$APERTURE_STATE_DIR/secrets.env` key `APERTURE_NOTIFY_URL`
     (source `settings`); optional token `APERTURE_NOTIFY_TOKEN` likewise (sent as `Authorization: Bearer …`). Neither is ever
-    stored in the database, returned (only the URL host and the token's last 4), or logged. URLs must be `https://` (or
-    `http://` for a LAN ntfy), ≤ 512 chars, no user-info, whitespace, quotes, `$`, `\` or backticks.
-  - Only the backend calls the configured URL, only when `enabled` and a URL is set (the test button needs a URL, not
-    `enabled`); no redirects are followed (rustls, 5 s connect / 10 s total timeout). `ntfy`: `POST <url>` with the message
+    stored in the database, returned (only the URL host and the token's last 4), or logged. URLs are `http://` or
+    `https://`, ≤ 512 chars, no user-info, whitespace, quotes, `$`, `\` or backticks.
+  - Save-time egress check (PUT → 400 `egress_blocked`; an env value fails startup; a file value is ignored): the host must
+    be a single-label Docker service name (`http://ntfy/aperture`), end in `.internal` / `.local` / `.lan` / `.home.arpa`,
+    or be an RFC 1918 / ULA (`fc00::/7`) IP literal. Public names, loopback and link-local addresses are refused. The
+    connect-time guard (`backend/src/egress.rs`, `internal(Purpose::Notifications)`) re-checks resolved addresses.
+  - Only the backend calls the configured URL (the browser never does), only when `enabled` and a URL is set (the test
+    button needs a URL, not `enabled`); no redirects, no proxy (5 s connect / 10 s total timeout). `ntfy`: `POST <url>` with the message
     as the body and `Title`, `Tags`, `Priority` headers. `webhook`: `POST <url>` with JSON
     `{event, car_id, car_name, title, message, at}`.
   - Events come from the MQTT live state machine (per car, each at most once per occurrence, 10 min cooldown):

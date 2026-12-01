@@ -221,11 +221,14 @@ serialisable types), so the axum handlers and the AI agent / MCP read tools shar
 | **Trips** | Consecutive drives with gaps < `trip_gap_hours` (default 4 h), qualifying with a DC charge or > `trip_min_km` (default 150 km); combined route (positions by `drive_id`, streamed and strided), distance, energy, cost, stops |
 | **Recap** | Month report (printable) and year "Wrapped": totals, top places, longest trip/drive, most efficient drive, CO₂ and savings |
 | **CO₂ & savings** | Static settings only: grid g CO₂/kWh, petrol L/100 km and price per litre; petrol 2.31 kg CO₂/L |
-| **Notifications** | Opt-in egress to one user-configured ntfy topic URL or webhook (see below) |
+| **Notifications** | Opt-in, to one ntfy topic URL or webhook **on the private Docker network** (see below) |
 
-**Notifications (opt-in egress).** A per-car state machine fed by the MQTT live state fires `charge_complete`,
-`plugged_not_charging`, `unplugged_below`, `sentry_triggered` and `update_available`. Delivery is a `POST` with reqwest
-(rustls, no redirects, short timeouts) to **exactly** the configured URL, and only when notifications are enabled. The URL
+**Notifications (opt-in, private network only).** A per-car state machine fed by the MQTT live state fires `charge_complete`,
+`plugged_not_charging`, `unplugged_below`, `sentry_triggered` and `update_available`. Delivery is a server-side `POST`
+(no redirects, no proxy, short timeouts) to **exactly** the configured URL, and only when notifications are enabled.
+Owner rule: the target must be a service on the private Docker network (e.g. `http://ntfy/aperture`), never the public
+internet; the only outbound internet traffic in the app is the DCFC API and the AI provider API. Public URLs are refused
+at save time (400 `egress_blocked`), and the connect-time guard in `backend/src/egress.rs` re-checks resolved addresses. The URL
 (an ntfy topic is a secret) and an optional bearer token are stored like the DCFC key: env `APERTURE_NOTIFY_URL` /
 `APERTURE_NOTIFY_TOKEN`, or `$APERTURE_STATE_DIR/secrets.env` when entered in the UI. They are never in the database,
 never returned (only the host and the token's last 4) and never logged. Settings has a "Send test" button.
