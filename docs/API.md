@@ -312,7 +312,7 @@ interface DcfcSettings {
   auto_available: boolean /* currency == "USD", or ECB conversion enabled (fx_enabled) */;
   fx_enabled: boolean /* InsightSettings.ecb_enabled: USD prices are converted with ECB rates */;
   key: {
-    configured: boolean; source: "env" | "settings" | null; last4: string | null /* never the key itself */;
+    configured: boolean; source: "env" | "file" | "settings" | null; last4: string | null /* never the key itself */;
     writable: boolean /* state dir writable: keys can be saved from Settings */; state_dir: string;
   };
 }
@@ -368,7 +368,7 @@ interface FuelStatus {                    // GET /insights/fuel?car_id=
   units: "km" | "mi" /* TeslaMate unit_of_length */; currency: string;
   eia: {
     enabled: boolean; area: EiaArea; grade: FuelGrade;
-    key: { configured: boolean; source: "env" | "settings" | null; last4: string | null; writable: boolean; state_dir: string };
+    key: { configured: boolean; source: "env" | "file" | "settings" | null; last4: string | null; writable: boolean; state_dir: string };
     last_sync: ISO | null; last_error: string | null; running: boolean;
     weeks: number /* cached weeks for area + grade */; history_from: string | null /* YYYY-MM-DD, oldest cached week */;
     latest: { week: string /* YYYY-MM-DD */; usd_per_gal: number } | null;
@@ -679,7 +679,7 @@ interface FleetProviderInfo {
   token_kind: "api_token" | "refresh_token" | null /* proxies: static API token; Tesla direct: OAuth refresh token */;
   pricing_url: string | null; token_url: string | null /* where the user creates the token */;
 }
-interface FleetSecretView { configured: boolean; source: "env" | "settings" | null; last4: string | null /* never the token */ }
+interface FleetSecretView { configured: boolean; source: "env" | "file" | "settings" | null; last4: string | null /* never the token */ }
 interface TeslaFleetSettings {
   provider: FleetProviderId /* default "none" */;
   client_id: string | null /* Tesla direct: the client id of your developer.tesla.com app (not a secret) */;
@@ -763,11 +763,11 @@ interface NotificationSettings {
   events: Record<NotifyEvent, boolean>;   // default all true
   unplugged_below_pct: number;            // 5..95, default 50
   target: {
-    configured: boolean; source: "env" | "settings" | null;
+    configured: boolean; source: "env" | "file" | "settings" | null;
     host: string | null;                  // host only; the path (ntfy topic) and query are never returned
     writable: boolean; state_dir: string;
   };
-  token: { configured: boolean; source: "env" | "settings" | null; last4: string | null };
+  token: { configured: boolean; source: "env" | "file" | "settings" | null; last4: string | null };
   last_sent: ISO | null; last_error: string | null;
 }
 // PUT body (all optional): { enabled, provider, events: Partial<Record<NotifyEvent, boolean>>, unplugged_below_pct,
@@ -787,7 +787,7 @@ interface AiProviderView {
   id: AiProvider; label: string;
   host: string | null /* fixed host (api.anthropic.com | api.openai.com | generativelanguage.googleapis.com); null = local */;
   key_required: boolean /* false for local */;
-  key: { configured: boolean; source: "env" | "settings" | null; last4: string | null };
+  key: { configured: boolean; source: "env" | "file" | "settings" | null; last4: string | null };
   model: string /* the model Ion uses with this provider */;
   models: AiModelInfo[] /* curated list (empty for local); any other id may be typed */;
   priced: boolean /* price of `model` known → counted by the spend cap */;
@@ -858,6 +858,15 @@ interface SecuritySettings {
   };
   car_control: CarControlStatus /* as configured at startup (compile time + env), ignoring the runtime block */;
   car_control_reason: CarControlReason | null /* configured reason; null when configured enabled */;
+  encryption: EncryptionStatus /* read-only; see "Secrets & encryption" below */;
+}
+interface EncryptionStatus {
+  at_rest: boolean            /* true when the master key is loaded: secrets.age, Ion history and raw Tesla JSON are encrypted */;
+  master_key: "present" | "missing" /* the age identity at APERTURE_MASTER_KEY_FILE (default /run/secrets/aperture_master_key) */;
+  scheme: "age"               /* secrets file format (age X25519); DB fields use XChaCha20-Poly1305 with an HKDF-derived key */;
+  plaintext_pending: boolean  /* a legacy plaintext secrets.env exists and is ignored until a master key is configured */;
+  ion_history: boolean        /* Ion conversations are stored (encrypted); false without a master key (kept in memory only) */;
+  tesla_raw_json: boolean     /* raw Tesla charging-history JSON is stored (encrypted); false without a master key (skipped) */;
 }
 // PUT body: { ultra_secure?: boolean; internet_access?: boolean; vehicle_controls?: boolean; confirm?: boolean }
 //   ultra_secure true → false needs confirm: true (400 confirmation_required).
@@ -923,12 +932,12 @@ interface CommandLogEntry {
 | POST | `/api/v1/charges/:id/price-suggestion/reject` | `PriceSuggestion` | from pending/undone; never writes `cost` |
 | POST | `/api/v1/charges/:id/price-suggestion/undo` | `PriceSuggestion` | accepted/auto → `cost = NULL` only if it still equals `applied_cost` (else 409 `cost_changed`) |
 | GET | `/api/v1/integrations/dcfc` | `DcfcSettings` | never contains the key |
-| PUT | `/api/v1/integrations/dcfc` | `DcfcSettings` | body see `DcfcSettings`; key → `$APERTURE_STATE_DIR/secrets.env`; 409 `state_not_writable` / `key_set_via_env` |
+| PUT | `/api/v1/integrations/dcfc` | `DcfcSettings` | body see `DcfcSettings`; key → `$APERTURE_STATE_DIR/secrets.age`; 409 `state_not_writable` / `encryption_key_missing` / `key_set_via_env` |
 | POST | `/api/v1/integrations/dcfc/test` | `DcfcTestResult` | `GET /usage` upstream (not counted); 400 `dcfc_not_configured` / `dcfc_invalid_key` / `dcfc_plan_required`, 429 `dcfc_rate_limited`, 502 `dcfc_unavailable` |
 | GET | `/api/v1/integrations/dcfc/status` | `DcfcStatus` | |
 | POST | `/api/v1/integrations/dcfc/sync` | 202 `DcfcStatus` | starts a run now (new sessions + retries) in the background |
 | GET | `/api/v1/ai/settings` | `AiSettings` | never contains the key |
-| PUT | `/api/v1/ai/settings` | `AiSettings` | keys → `$APERTURE_STATE_DIR/secrets.env`; 400 bad key/model/effort/cap/`egress_blocked` (local_url not internal); 409 `state_not_writable` / `key_set_via_env` |
+| PUT | `/api/v1/ai/settings` | `AiSettings` | keys → `$APERTURE_STATE_DIR/secrets.age`; 400 bad key/model/effort/cap/`egress_blocked` (local_url not internal); 409 `state_not_writable` / `encryption_key_missing` / `key_set_via_env` |
 | GET | `/api/v1/ai/conversations` | `AiConversation[]` | newest first, ≤ 50 |
 | GET | `/api/v1/ai/conversations/:id` | `AiConversationDetail` | |
 | DELETE | `/api/v1/ai/conversations/:id` | 204 | deletes its messages; proposals and the audit log stay |
@@ -957,7 +966,7 @@ interface CommandLogEntry {
 | GET | `/api/v1/insights/settings` | `InsightSettings` | |
 | PUT | `/api/v1/insights/settings` | `InsightSettings` | body `Partial<InsightSettings>`; 400 on out-of-range values; updates the EIA/ECB egress switches and wakes the fuel sync |
 | GET | `/api/v1/insights/fuel` | `FuelStatus` | `car_id` (optional) resolves `vehicle`; never contains the EIA key |
-| PUT | `/api/v1/insights/fuel` | `FuelStatus` | body `{eia_api_key?, clear_eia_key?}`; key → `$APERTURE_STATE_DIR/secrets.env`; 400 invalid key; 409 `state_not_writable` / `key_set_via_env` |
+| PUT | `/api/v1/insights/fuel` | `FuelStatus` | body `{eia_api_key?, clear_eia_key?}`; key → `$APERTURE_STATE_DIR/secrets.age`; 400 invalid key; 409 `state_not_writable` / `encryption_key_missing` / `key_set_via_env` |
 | POST | `/api/v1/insights/fuel/sync` | 202 `FuelStatus` | fetches now (ignores the once-a-day limit) in the background |
 | GET | `/api/v1/cars/:id/insights/battery` | `BatteryHealth` | |
 | GET | `/api/v1/cars/:id/insights/vampire` | `VampireDrain` | `from,to` (periods starting in the window) |
@@ -979,10 +988,10 @@ interface CommandLogEntry {
 | GET | `/api/v1/parking/settings` | `ParkingSettings` | |
 | PUT | `/api/v1/parking/settings` | `ParkingSettings` | body `Partial<ParkingSettings>`; 400 on out-of-range values, 422 on unknown fields |
 | GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
-| PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `set_via_env` |
+| PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.age`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `encryption_key_missing` / `set_via_env` |
 | POST | `/api/v1/integrations/notifications/test` | `NotificationTestResult` | sends one test message; 400 `notify_not_configured`, 502 `notify_failed` |
 | GET | `/api/v1/integrations/tesla` | `TeslaFleetSettings` | never contains a token |
-| PUT | `/api/v1/integrations/tesla` | `TeslaFleetSettings` | body see `TeslaFleetSettings`; tokens → `$APERTURE_STATE_DIR/secrets.env`; 400 bad value / token for `none`; 409 `state_not_writable` / `key_set_via_env` |
+| PUT | `/api/v1/integrations/tesla` | `TeslaFleetSettings` | body see `TeslaFleetSettings`; tokens → `$APERTURE_STATE_DIR/secrets.age`; 400 bad value / token for `none`; 409 `state_not_writable` / `encryption_key_missing` / `key_set_via_env` |
 | POST | `/api/v1/integrations/tesla/test` | `TeslaFleetTestResult` | `GET /api/1/vehicles` at the provider (1 call); 400 `tesla_not_configured` / `tesla_invalid_token` / `egress_blocked`, 429 `tesla_rate_limited`, 502 `tesla_unavailable` |
 | GET | `/api/v1/integrations/tesla/status` | `TeslaFleetStatus` | |
 | POST | `/api/v1/integrations/tesla/sync` | 202 `TeslaFleetStatus` | body `{backfill?: boolean}` (true restarts the backfill from `backfill_from`); charging history + FSD history now, in the background; 400 `tesla_not_configured` |
@@ -1037,11 +1046,11 @@ interface CommandLogEntry {
     API calls (and the Teslemetry SSE) use `egress::external(Purpose::TeslaFleet(p))`, Tesla-direct token refresh uses
     `egress::external(Purpose::TeslaFleetAuth(p))`. HTTPS:443 only, certificates always verified. Ultra Secure Mode (internet
     access off) blocks all of it; the settings and status say so.
-  - Secrets (env wins over `secrets.env`, never in the DB, never returned (last4 only), never logged):
+  - Secrets (env, then `_FILE`, win over `secrets.age`, never in the DB, never returned (last4 only), never logged):
     `APERTURE_MYTESLAMATE_TOKEN`, `APERTURE_TESLEMETRY_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN` (Tesla direct). Tesla refresh
-    tokens are single-use: every refresh writes the new one to `secrets.env` atomically (temp file + rename, 0600) before the
+    tokens are single-use: every refresh writes the new one to `secrets.age` atomically (temp file + rename, 0600) before the
     new access token is used, under one mutex (no concurrent refreshes). The access token lives in memory only. When the seed
-    comes from the env var, the rotated token is stored in `secrets.env` together with `APERTURE_TESLA_REFRESH_SEED` (a
+    comes from the env var, the rotated token is stored in `secrets.age` together with `APERTURE_TESLA_REFRESH_SEED` (a
     sha256 prefix of the env value); it is used only while the env value is unchanged, so a new env value always wins.
     Refresh: `POST /oauth2/v3/token` form `grant_type=refresh_token&client_id&refresh_token`.
   - Charging history: `GET /api/1/dx/charging/history?vin&startTime&endTime&pageNo&pageSize=50&sortBy=chargeStartDateTime&sortOrder=ASC`
@@ -1081,7 +1090,7 @@ interface CommandLogEntry {
     same window as the denominator when it is ≥ the FSD delta, else the drive distance. Map segments: from each step
     walk back along the drive path by `Δ × 1.609 km` (not before the previous step or the drive start).
 - DCFC Tracker (PLAN.md §5b):
-  - Key: env `APERTURE_DCFC_API_KEY` (source `env`, read-only in the UI) beats `$APERTURE_STATE_DIR/secrets.env`
+  - Key: env `APERTURE_DCFC_API_KEY` (source `env`, read-only in the UI) beats `$APERTURE_STATE_DIR/secrets.age`
     (default `/data/state`; source `settings`). The file is a strict `KEY=VALUE` overlay, written atomically with mode 0600,
     reloaded on save (no restart). The key is never stored in the database, returned, or logged; keys must match `dcfc_[A-Za-z0-9_-]+`.
   - Only the backend calls `https://dcfctracker.com/api/v1`, and only when a key is configured; the CSP stays `'self'`.
@@ -1104,7 +1113,7 @@ interface CommandLogEntry {
     API, `store: false`, reasoning items passed back), **Google Gemini** (`streamGenerateContent?alt=sse`, thought
     signatures passed back on their parts), **Local** (OpenAI-compatible Chat Completions, e.g. Ollama / LM Studio).
   - Keys: `APERTURE_ANTHROPIC_API_KEY`, `APERTURE_OPENAI_API_KEY`, `APERTURE_GEMINI_API_KEY`, `APERTURE_LOCAL_AI_API_KEY`
-    (optional) in the process env (source `env`) beat `secrets.env` (source `settings`), exactly like the DCFC key. Never
+    (optional) in the process env (source `env`) beat `secrets.age` (source `settings`), exactly like the DCFC key. Never
     stored in the DB, returned (only `last4`), or logged.
   - Egress: only through the egress guard. Cloud providers use `egress::external(Purpose::AiProvider(p))` with their fixed
     host (no configurable base URL); Local uses `egress::internal` (private addresses only; `local_url` is checked with
@@ -1230,7 +1239,7 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
   - Clients: only `egress::external(Purpose::EiaFuel)` and `egress::external(Purpose::EcbFx)`, built per fetch.
     `egress::set_public_data_enabled` is called with `eia_enabled` / `ecb_enabled` whenever InsightSettings load or
     change, so a disabled source can't be contacted. Both default to off.
-  - EIA key: env `APERTURE_EIA_API_KEY` (source `env`) beats `secrets.env` (source `settings`), like the DCFC key;
+  - EIA key: env `APERTURE_EIA_API_KEY` (source `env`) beats `secrets.age` (source `settings`), like the DCFC key;
     `[A-Za-z0-9_-]{8,128}`. EIA only accepts it in the URL (`api_key=`), so request errors are reported without the URL;
     the key is never stored in the DB, returned (only `last4`) or logged.
   - EIA request: `GET https://api.eia.gov/v2/petroleum/pri/gnd/data/?api_key=…&frequency=weekly&data[0]=value&`
@@ -1249,14 +1258,14 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
 - Notifications (opt-in, **private network only**):
   - Owner rule: ntfy/webhook targets are services on the private Docker network, never the public internet. The only
     outbound internet traffic in the app is the DCFC API, the AI provider API and the opt-in EIA / ECB public data.
-  - Target URL: env `APERTURE_NOTIFY_URL` (source `env`) beats `$APERTURE_STATE_DIR/secrets.env` key `APERTURE_NOTIFY_URL`
+  - Target URL: env `APERTURE_NOTIFY_URL` (source `env`) beats `$APERTURE_STATE_DIR/secrets.age` key `APERTURE_NOTIFY_URL`
     (source `settings`); optional token `APERTURE_NOTIFY_TOKEN` likewise (sent as `Authorization: Bearer …`). Neither is ever
     stored in the database, returned (only the URL host and the token's last 4), or logged. URLs are `http://` or
     `https://`, ≤ 512 chars, no user-info, whitespace, quotes, `$`, `\` or backticks.
   - Save-time egress check: `egress::validate_internal_url(Purpose::Notifications, url)` — the URL must resolve from
     Aperture's container to a private Docker-network address (e.g. `http://ntfy/aperture`), else PUT → 400
     `egress_blocked`. Every send uses `egress::internal(Purpose::Notifications)`, which re-checks resolved addresses at
-    connect time (so env / `secrets.env` values are covered too). While a URL is configured, `Health.egress.internal`
+    connect time (so env / `secrets.age` values are covered too). While a URL is configured, `Health.egress.internal`
     lists `notifications`.
   - Only the backend calls the configured URL (the browser never does), only when `enabled` and a URL is set (the test
     button needs a URL, not `enabled`); no redirects, no proxy (5 s connect / 10 s total timeout). `ntfy`: `POST <url>` with the message
@@ -1343,6 +1352,40 @@ When enabled:
   opens a confirmation sheet; `door_unlock` and `charge_port_door_open` need a second confirmation.
 - Service API (for the AI agent, later): `CarControl::execute(car_id, CarCommand, ConfirmedBy)` in `backend/src/control`.
   An agent may only *propose* a command; it is executed when the user presses Apply, with `ConfirmedBy { user, via }`.
+
+## Secrets & encryption
+
+Full operator guide: docs/SECRETS.md.
+- **Lookup order** for every secret: plain env var (source `env`), then `<VAR>_FILE` (source `file`; the Postgres/Docker
+  secrets convention: the file's content with trailing CR/LF trimmed), then `$APERTURE_STATE_DIR/secrets.age` (source
+  `settings`). `_FILE` is the preferred way to pass secrets. Covered: `APERTURE_SESSION_SECRET`, `APERTURE_PROXY_SECRET`,
+  `APERTURE_PASSWORD_HASH`, `DATABASE_URL`, `DATABASE_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, the AI keys
+  (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`), `APERTURE_DCFC_API_KEY`, `APERTURE_EIA_API_KEY`,
+  `APERTURE_NOTIFY_URL`, `APERTURE_NOTIFY_TOKEN`, `APERTURE_{MYTESLAMATE,TESLEMETRY}_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN`.
+  Setting both `VAR` and `VAR_FILE` uses `VAR`; an unreadable `_FILE` refuses to start.
+- **Master key:** an age X25519 identity (`AGE-SECRET-KEY-1...`) read from `APERTURE_MASTER_KEY_FILE` (default
+  `/run/secrets/aperture_master_key`, a Docker secret). Never an env var value, never inside the state dir (startup
+  refuses that), never in the DB or logs. `aperture keygen` prints a new identity; `aperture rekey --new-key-file PATH`
+  re-encrypts `secrets.age` and every encrypted DB field under the new key (resumable; then swap the key file and restart).
+- **`secrets.age`:** the UI-entered secrets (same `KEY=VALUE` lines as the old `secrets.env`), age-encrypted to the
+  master key's recipient. Writes are atomic (temp file + fsync + rename, mode 0600). At startup a plaintext `secrets.env`
+  is migrated when the master key is present: merged into `secrets.age`, verified by decrypting, then overwritten with
+  zeros, fsynced and deleted. Without a master key `secrets.env` is ignored (never read) and
+  `EncryptionStatus.plaintext_pending` is true.
+- **Without a master key:** env and `_FILE` secrets work; saving a secret in Settings returns 409
+  `encryption_key_missing` (nothing is written, never plaintext). A rotated Tesla refresh token is kept in memory only
+  (re-enter it after a restart). Ion conversations are kept in memory only (`ion_history: false`), and raw Tesla
+  charging-history JSON is not stored (`tesla_raw_json: false`).
+- **DB fields** (application-level encryption): `aperture.ai_conversations.title`, `aperture.ai_messages.content` /
+  `display`, `aperture.tesla_charging_sessions.raw`. Envelope `v1:` + base64(24-byte random nonce || XChaCha20-Poly1305
+  ciphertext), stored as a JSON string (jsonb) or text; key = HKDF-SHA256(master identity, salt `aperture/db/v1`,
+  info `aperture db fields v1`); the associated data names the column, so values cannot be swapped between columns.
+  Existing plaintext rows are encrypted at startup once the master key is present.
+- **In memory:** secrets are `secrecy::SecretString`/`SecretBox` (zeroized on drop, redacted `Debug`), exposed only at the
+  point of use; auth headers are marked sensitive; on Linux the process is non-dumpable (`PR_SET_DUMPABLE=0`) and core
+  dumps are off (`RLIMIT_CORE=0`). The decrypted map is not `mlock`ed (see docs/SECRETS.md).
+- **API:** secrets are never returned, only `{configured, source, last4}`; `GET /api/v1/security` reports
+  `encryption` (`EncryptionStatus`).
 
 ## Ultra Secure Mode
 
