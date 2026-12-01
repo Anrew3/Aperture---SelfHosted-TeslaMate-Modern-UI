@@ -208,6 +208,30 @@ Owner requirement: a setting that **completely** disables car control, so the co
 - **AI agent hook:** `CarControl::execute(car_id, cmd, ConfirmedBy)` is the single execution path; agents may only
   propose commands that the user applies.
 
+## 5d. Phase 2: Insights pack
+Still **100% Rust** on the backend. Everything except notifications is read-only math over TeslaMate's tables, with no egress.
+Each computation is a plain async service function in `backend/src/insights/` (taking `&PgPool` + inputs, returning
+serialisable types), so the axum handlers and the AI agent / MCP read tools share them.
+
+| Feature | Method |
+|---|---|
+| **Battery health** | Per finished charge with end SoC ≥ 50 %: rated range at 100 % = end range / SoC × 100 (last sample's `usable_battery_level` preferred), × `cars.efficiency` = capacity. Monthly medians; baseline = best of the first 3 months; health = recent 3 months / baseline |
+| **Vampire drain** | Idle periods = gaps ≥ 1 h between drives/charges; range/SoC lost per day; asleep share from `states`; a 2-variable non-negative least-squares fit gives mean drain power asleep vs awake (sentry, climate) |
+| **Where did my kWh go** | Charged (wall) → charging losses (used − added), driving, idle asleep/awake, other |
+| **Trips** | Consecutive drives with gaps < `trip_gap_hours` (default 4 h), qualifying with a DC charge or > `trip_min_km` (default 150 km); combined route (positions by `drive_id`, streamed and strided), distance, energy, cost, stops |
+| **Recap** | Month report (printable) and year "Wrapped": totals, top places, longest trip/drive, most efficient drive, CO₂ and savings |
+| **CO₂ & savings** | Static settings only: grid g CO₂/kWh, petrol L/100 km and price per litre; petrol 2.31 kg CO₂/L |
+| **Notifications** | Opt-in egress to one user-configured ntfy topic URL or webhook (see below) |
+
+**Notifications (opt-in egress).** A per-car state machine fed by the MQTT live state fires `charge_complete`,
+`plugged_not_charging`, `unplugged_below`, `sentry_triggered` and `update_available`. Delivery is a `POST` with reqwest
+(rustls, no redirects, short timeouts) to **exactly** the configured URL, and only when notifications are enabled. The URL
+(an ntfy topic is a secret) and an optional bearer token are stored like the DCFC key: env `APERTURE_NOTIFY_URL` /
+`APERTURE_NOTIFY_TOKEN`, or `$APERTURE_STATE_DIR/secrets.env` when entered in the UI. They are never in the database,
+never returned (only the host and the token's last 4) and never logged. Settings has a "Send test" button.
+
+UI: one **Insights** entry in the nav with sub-tabs (Battery · Energy · Trips · Wrapped · Report), so the top nav stays small.
+
 ## 6. Public-repo secret policy (hard limit)
 The repo is public. No tokens, keys, passwords, hostnames, IPs, tailnet names, VINs or real coordinates are ever
 committed. These are enforced by: `CLAUDE.md` rules, `.gitignore` (env files, pmtiles, data), a gitleaks pre-commit hook
