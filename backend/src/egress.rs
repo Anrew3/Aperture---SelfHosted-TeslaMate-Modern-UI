@@ -67,6 +67,13 @@ pub const EXTERNAL_ALLOWLIST: &[(&str, &str)] = &[
     ("nhtsa_recalls", "api.nhtsa.gov"),
     ("eia_fuel", "api.eia.gov"),
     ("ecb_fx", "www.ecb.europa.eu"),
+    ("fleet_myteslamate", "api.myteslamate.com"),
+    ("fleet_teslemetry", "api.teslemetry.com"),
+    ("fleet_tesla_na", "fleet-api.prd.na.vn.cloud.tesla.com"),
+    ("fleet_tesla_eu", "fleet-api.prd.eu.vn.cloud.tesla.com"),
+    ("fleet_tesla_cn", "fleet-api.prd.cn.vn.cloud.tesla.cn"),
+    ("fleet_auth_tesla", "fleet-auth.prd.vn.cloud.tesla.com"),
+    ("fleet_auth_tesla_cn", "auth.tesla.cn"),
 ];
 // egress-allowlist:end
 
@@ -126,6 +133,73 @@ impl AiProvider {
     }
 }
 
+/// Aperture's optional Tesla Fleet connection (Supercharger history, FSD-miles telemetry).
+/// Only the one selected in settings is active (see [`select_fleet_provider`]). TeslaMate's
+/// own connection to Tesla is separate and not affected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FleetProvider {
+    /// External: `api.myteslamate.com` (static bearer token).
+    MyTeslaMate,
+    /// External: `api.teslemetry.com` (REST + SSE stream; static bearer token).
+    Teslemetry,
+    /// External: Tesla Fleet API, North America / Asia-Pacific region, plus token refresh.
+    TeslaNa,
+    /// External: Tesla Fleet API, Europe / Middle East / Africa region, plus token refresh.
+    TeslaEu,
+    /// External: Tesla Fleet API, China region, plus token refresh.
+    TeslaCn,
+}
+
+impl FleetProvider {
+    pub const ALL: [FleetProvider; 5] = [
+        FleetProvider::MyTeslaMate,
+        FleetProvider::Teslemetry,
+        FleetProvider::TeslaNa,
+        FleetProvider::TeslaEu,
+        FleetProvider::TeslaCn,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FleetProvider::MyTeslaMate => "myteslamate",
+            FleetProvider::Teslemetry => "teslemetry",
+            FleetProvider::TeslaNa => "tesla_na",
+            FleetProvider::TeslaEu => "tesla_eu",
+            FleetProvider::TeslaCn => "tesla_cn",
+        }
+    }
+
+    /// The provider's API host.
+    pub fn host(self) -> &'static str {
+        match self {
+            FleetProvider::MyTeslaMate => allowlisted("fleet_myteslamate"),
+            FleetProvider::Teslemetry => allowlisted("fleet_teslemetry"),
+            FleetProvider::TeslaNa => allowlisted("fleet_tesla_na"),
+            FleetProvider::TeslaEu => allowlisted("fleet_tesla_eu"),
+            FleetProvider::TeslaCn => allowlisted("fleet_tesla_cn"),
+        }
+    }
+
+    /// The OAuth token-refresh host (Tesla direct only; the proxies use static tokens).
+    pub fn auth_host(self) -> Option<&'static str> {
+        match self {
+            FleetProvider::TeslaNa | FleetProvider::TeslaEu => Some(allowlisted("fleet_auth_tesla")),
+            FleetProvider::TeslaCn => Some(allowlisted("fleet_auth_tesla_cn")),
+            FleetProvider::MyTeslaMate | FleetProvider::Teslemetry => None,
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            FleetProvider::MyTeslaMate => 1,
+            FleetProvider::Teslemetry => 2,
+            FleetProvider::TeslaNa => 3,
+            FleetProvider::TeslaEu => 4,
+            FleetProvider::TeslaCn => 5,
+        }
+    }
+}
+
 /// Why a client talks to the network. Each purpose is either external or internal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
@@ -148,6 +222,10 @@ pub enum Purpose {
     EiaFuel,
     /// External: `www.ecb.europa.eu` (daily reference exchange rates). Opt-in.
     EcbFx,
+    /// External: the selected Tesla Fleet provider's API host. See [`select_fleet_provider`].
+    TeslaFleet(FleetProvider),
+    /// External: OAuth token refresh for a Tesla-direct Fleet provider (none for the proxies).
+    TeslaFleetAuth(FleetProvider),
 }
 
 impl Purpose {
@@ -165,6 +243,13 @@ impl Purpose {
             Purpose::NhtsaRecalls => "nhtsa_recalls",
             Purpose::EiaFuel => "eia_fuel",
             Purpose::EcbFx => "ecb_fx",
+            Purpose::TeslaFleet(FleetProvider::MyTeslaMate) => "fleet_myteslamate",
+            Purpose::TeslaFleet(FleetProvider::Teslemetry) => "fleet_teslemetry",
+            Purpose::TeslaFleet(FleetProvider::TeslaNa) => "fleet_tesla_na",
+            Purpose::TeslaFleet(FleetProvider::TeslaEu) => "fleet_tesla_eu",
+            Purpose::TeslaFleet(FleetProvider::TeslaCn) => "fleet_tesla_cn",
+            Purpose::TeslaFleetAuth(FleetProvider::TeslaCn) => "fleet_auth_tesla_cn",
+            Purpose::TeslaFleetAuth(_) => "fleet_auth_tesla",
         }
     }
 
@@ -172,6 +257,7 @@ impl Purpose {
         match self {
             Purpose::DcfcTracker | Purpose::CloudflareJwks => true,
             Purpose::NhtsaVpic | Purpose::NhtsaRecalls | Purpose::EiaFuel | Purpose::EcbFx => true,
+            Purpose::TeslaFleet(_) | Purpose::TeslaFleetAuth(_) => true,
             Purpose::AiProvider(p) => p != AiProvider::Local,
             Purpose::Notifications | Purpose::TeslaMateApi => false,
         }
@@ -186,6 +272,8 @@ impl Purpose {
             Purpose::NhtsaRecalls => Some(allowlisted("nhtsa_recalls")),
             Purpose::EiaFuel => Some(allowlisted("eia_fuel")),
             Purpose::EcbFx => Some(allowlisted("ecb_fx")),
+            Purpose::TeslaFleet(p) => Some(p.host()),
+            Purpose::TeslaFleetAuth(p) => p.auth_host(),
             Purpose::AiProvider(p) => p.host(),
             _ => None,
         }
@@ -213,6 +301,7 @@ impl Purpose {
             Purpose::AiProvider(_) => Duration::from_secs(300),
             Purpose::DcfcTracker => Duration::from_secs(20),
             Purpose::NhtsaVpic | Purpose::NhtsaRecalls | Purpose::EiaFuel | Purpose::EcbFx => Duration::from_secs(20),
+            Purpose::TeslaFleet(_) | Purpose::TeslaFleetAuth(_) => Duration::from_secs(30),
             Purpose::Notifications | Purpose::TeslaMateApi => Duration::from_secs(15),
         }
     }
@@ -328,8 +417,36 @@ fn internet_check(purpose: Purpose, internet: bool) -> Result<(), EgressError> {
     Ok(())
 }
 
+// ------------------------------------------------ Tesla Fleet selection
+
+/// 0 = none, else [`FleetProvider::code`].
+static FLEET_SELECTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Records the Tesla Fleet provider selected in settings (`None` = off, the default). Call
+/// it when settings load and on every change. Clients for any other provider can't be
+/// built, and existing ones stop sending.
+pub fn select_fleet_provider(p: Option<FleetProvider>) {
+    FLEET_SELECTED.store(p.map_or(0, FleetProvider::code), std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The Tesla Fleet provider currently selected in settings.
+pub fn selected_fleet_provider() -> Option<FleetProvider> {
+    let c = FLEET_SELECTED.load(std::sync::atomic::Ordering::SeqCst);
+    FleetProvider::ALL.into_iter().find(|p| p.code() == c)
+}
+
+fn fleet_check(purpose: Purpose, selected: Option<FleetProvider>) -> Result<(), EgressError> {
+    match purpose {
+        Purpose::TeslaFleet(p) | Purpose::TeslaFleetAuth(p) if selected != Some(p) => {
+            Err(blocked(purpose, format!("{} is not the Tesla Fleet provider selected in settings", p.as_str())))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn check_ai_selected(purpose: Purpose) -> Result<(), EgressError> {
     check_internet_access(purpose)?;
+    fleet_check(purpose, selected_fleet_provider())?;
     if public_data_bit(purpose).is_some() && !public_data_enabled(purpose) {
         return Err(blocked(purpose, format!("{} is not enabled in settings", purpose.as_str())));
     }
@@ -1026,6 +1143,10 @@ pub fn status(st: &AppState) -> EgressStatus {
             external.extend(p.fixed_host().map(String::from));
         }
     }
+    if let Some(p) = selected_fleet_provider().filter(|_| net) {
+        external.push(p.host().to_string());
+        external.extend(p.auth_host().map(String::from));
+    }
     let ai = selected_ai_provider();
     match ai.map(Purpose::AiProvider) {
         Some(p) if p.is_external() => {
@@ -1227,6 +1348,33 @@ mod tests {
         assert_eq!(cloudflare_jwks("Your-Team.cloudflareaccess.com").unwrap().hosts(), ["your-team.cloudflareaccess.com"]);
         for bad in ["evil.example.com", "cloudflareaccess.com", ".cloudflareaccess.com", "x.cloudflareaccess.com.evil.example", "a/b.cloudflareaccess.com"] {
             assert!(cloudflare_jwks(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn fleet_provider_selection() {
+        // Pure check: only the selected provider (and its own auth host) passes.
+        use FleetProvider::*;
+        for sel in FleetProvider::ALL {
+            for p in FleetProvider::ALL {
+                let ok = fleet_check(Purpose::TeslaFleet(p), Some(sel)).is_ok();
+                assert_eq!(ok, p == sel, "api {} with {} selected", p.as_str(), sel.as_str());
+                assert_eq!(fleet_check(Purpose::TeslaFleetAuth(p), Some(sel)).is_ok(), p == sel);
+            }
+            assert!(fleet_check(Purpose::TeslaFleet(sel), None).is_err(), "off by default");
+        }
+        assert_eq!(MyTeslaMate.host(), "api.myteslamate.com");
+        assert_eq!(Teslemetry.host(), "api.teslemetry.com");
+        assert_eq!(TeslaNa.host(), "fleet-api.prd.na.vn.cloud.tesla.com");
+        assert_eq!(TeslaEu.host(), "fleet-api.prd.eu.vn.cloud.tesla.com");
+        assert_eq!(TeslaCn.host(), "fleet-api.prd.cn.vn.cloud.tesla.cn");
+        assert_eq!(TeslaNa.auth_host(), Some("fleet-auth.prd.vn.cloud.tesla.com"));
+        assert_eq!(TeslaCn.auth_host(), Some("auth.tesla.cn"));
+        assert_eq!(MyTeslaMate.auth_host(), None);
+        assert_eq!(Teslemetry.auth_host(), None);
+        for p in FleetProvider::ALL {
+            assert!(Purpose::TeslaFleet(p).is_external());
+            assert!(internet_check(Purpose::TeslaFleet(p), false).is_err(), "blocked in Ultra Secure Mode");
         }
     }
 
