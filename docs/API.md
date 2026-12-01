@@ -284,7 +284,8 @@ interface NetworkStats {
   stations: StationStats[] /* ≤ 20, most sessions first, then energy */;
 }
 interface ChargingNetworks {
-  totals: { sessions: number; energy_added_kwh: number; cost: number | null; duration_min: number; networks: number };
+  totals: { sessions: number; energy_added_kwh: number; cost: number | null; duration_min: number; networks: number }
+    /* every session of the window, also those with network null; shares are of these totals */;
   networks: NetworkStats[] /* most cost first (null = 0), then energy, then name */;
   buckets: { start: ISO; networks: { key: NetworkKey; sessions: number; energy_added_kwh: number; cost: number | null }[] }[]
     /* chronological; only buckets with sessions; per bucket only networks with sessions */;
@@ -1227,7 +1228,8 @@ interface CommandLogEntry {
   - Privacy: unless `share_precise_locations`, tool results round coordinates to 0.01° (~1 km), reduce addresses to the
     city, cap heat-map cells at H3 resolution 7, and never include VINs or drive paths.
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
-    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
+    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_charging_networks` (per-network stats
+    without stations), `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`,
     `list_tesla_charges` (Tesla-billed sessions and their match), `get_fsd_summary` (FSD miles per period and drive,
