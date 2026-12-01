@@ -16,7 +16,7 @@ const navGlass = 'bg-nav backdrop-blur-[20px] backdrop-saturate-[180%]'
 export function AppShell({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to))
+  const isActive = (to: string, also: readonly string[] = []) => (to === '/' ? pathname === '/' : [to, ...also].some((p) => pathname.startsWith(p)))
 
   return (
     <AskProvider>
@@ -33,7 +33,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 to={n.to}
                 className={cn(
                   'rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-200',
-                  isActive(n.to) ? 'bg-sunken text-fg' : 'text-muted hover:text-fg',
+                  isActive(n.to, 'also' in n ? n.also : []) ? 'bg-sunken text-fg' : 'text-muted hover:text-fg',
                 )}
               >
                 {n.label}
@@ -65,7 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav className={cn('pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-line md:hidden', navGlass)} aria-label="Main">
         <div className="grid grid-cols-7">
           {NAV.map((n) => {
-            const active = isActive(n.to)
+            const active = isActive(n.to, 'also' in n ? n.also : [])
             return (
               <Link key={n.to} to={n.to} className={cn('flex flex-col items-center gap-0.5 pb-1.5 pt-2 text-[10px] font-medium', active ? 'text-accent' : 'text-subtle')}>
                 <n.icon className="size-[22px]" strokeWidth={active ? 2 : 1.6} />

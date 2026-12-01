@@ -3,7 +3,7 @@ import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
-  NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings,
+  NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -42,6 +42,13 @@ export const qk = {
   vehicle: (id: number) => ['car', id, 'vehicle'] as const,
   recalls: (id: number) => ['car', id, 'vehicle', 'recalls'] as const,
   vehicleSettings: ['vehicle-settings'] as const,
+  places: (id: number, q: string) => ['car', id, 'places', q] as const,
+  range: (id: number, q: object) => ['car', id, 'range', q] as const,
+  parkingStays: (id: number, q: object) => ['car', id, 'parking', 'stays', q] as const,
+  parkingHeatmap: (id: number, q: object) => ['car', id, 'parking', 'heatmap', q] as const,
+  parkingSpots: (id: number, q: object) => ['car', id, 'parking', 'spots', q] as const,
+  findMyCar: (id: number) => ['car', id, 'parking', 'now'] as const,
+  parkingSettings: ['parking-settings'] as const,
   ai: ['ai'] as const,
   aiConversations: ['ai', 'conversations'] as const,
   aiConversation: (id: string) => ['ai', 'conversation', id] as const,
@@ -411,6 +418,30 @@ export function useUpdateVehicle(id: number | undefined) {
     onSuccess: (data) => {
       qc.setQueryData(qk.vehicle(id ?? 0), data)
       qc.invalidateQueries({ queryKey: qk.battery(id ?? 0) })
+    },
+  })
+}
+// ---- "Can I make it?" + parking history
+export const usePlaceSearch = (id: number | undefined, q: string, enabled = true) =>
+  useQuery({ queryKey: qk.places(id ?? 0, q), queryFn: ({ signal }) => api.placeSearch(id!, q, signal), enabled: id != null && enabled, staleTime: 60_000, placeholderData: keepPreviousData })
+export const useRangePrediction = (id: number | undefined, q: RangeRequestQuery | null) =>
+  useQuery({ queryKey: qk.range(id ?? 0, q ?? {}), queryFn: ({ signal }) => api.range(id!, q!, signal), enabled: id != null && q != null, staleTime: 30_000, placeholderData: keepPreviousData, retry: false })
+export const useParkingStays = (id: number | undefined, q: RangeQuery & { limit?: number }, enabled = true) =>
+  useQuery({ queryKey: qk.parkingStays(id ?? 0, q), queryFn: () => api.parkingStays(id!, q), enabled: id != null && enabled })
+export const useParkingHeatmap = (id: number | undefined, q: RangeQuery & { resolution?: number }) =>
+  useQuery({ queryKey: qk.parkingHeatmap(id ?? 0, q), queryFn: ({ signal }) => api.parkingHeatmap(id!, q, signal), enabled: id != null, placeholderData: keepPreviousData })
+export const useParkingSpots = (id: number | undefined, q: RangeQuery & { limit?: number }) =>
+  useQuery({ queryKey: qk.parkingSpots(id ?? 0, q), queryFn: () => api.parkingSpots(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useFindMyCar = (id: number | undefined) =>
+  useQuery({ queryKey: qk.findMyCar(id ?? 0), queryFn: () => api.findMyCar(id!), enabled: id != null, refetchInterval: 60_000 })
+export const useParkingSettings = () => useQuery({ queryKey: qk.parkingSettings, queryFn: api.parkingSettings, staleTime: 5 * 60_000 })
+export function useUpdateParkingSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (s: Partial<ParkingSettings>) => api.updateParkingSettings(s),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.parkingSettings, data)
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[2] === 'parking' })
     },
   })
 }

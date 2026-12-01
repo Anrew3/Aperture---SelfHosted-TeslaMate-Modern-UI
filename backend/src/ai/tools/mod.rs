@@ -47,6 +47,7 @@ macro_rules! tool {
 mod commands;
 mod insights;
 mod propose;
+mod range;
 mod read;
 mod schedules;
 mod vehicle;
@@ -210,6 +211,9 @@ impl Registry {
         for t in vehicle::all() {
             r.register(t);
         }
+        for t in range::all() {
+            r.register(t);
+        }
         for t in propose::all() {
             r.register(t);
         }
@@ -352,7 +356,7 @@ mod tests {
             "get_battery_health", "get_vampire_drain", "get_energy_breakdown", "get_savings", "get_cost_savings", "list_trips", "get_recap",
             "get_geofence_schedules", "propose_geofence_schedule",
             "get_vehicle_profile", "get_charging_advice",
-            "get_smart_charge_plan", "propose_smart_charge_plan",
+            "get_smart_charge_plan", "propose_smart_charge_plan", "can_i_make_it",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }

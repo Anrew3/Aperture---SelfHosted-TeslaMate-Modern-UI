@@ -8,6 +8,7 @@ import type {
   BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
   TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
   VehicleReport, VehicleSettings, RecallList,
+  FindMyCar, ParkingHeatmap, ParkingSettings, ParkingSpot, ParkingStay, PlaceHit, RangePrediction, RangeRequestQuery,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
@@ -216,6 +217,16 @@ export const api = {
   recap: (id: number, q: { year: number } | { month: string }) => request<Recap>(`/cars/${id}/insights/recap`, { query: { ...q } }),
   trips: (id: number, q: RangeQuery) => request<{ items: TripSummary[] }>(`/cars/${id}/trips`, { query: { ...q } }),
   trip: (id: number) => request<TripDetail>(`/trips/${id}`),
+  // ---- "Can I make it?" + parking history (offline; computed from the user's own data)
+  placeSearch: (id: number, q: string, signal?: AbortSignal) => request<PlaceHit[]>(`/cars/${id}/places/search`, { query: { q }, signal }),
+  range: (id: number, q: RangeRequestQuery, signal?: AbortSignal) => request<RangePrediction>(`/cars/${id}/range`, { query: { ...q }, signal }),
+  parkingStays: (id: number, q: RangeQuery & { limit?: number }) => request<{ items: ParkingStay[] }>(`/cars/${id}/parking/stays`, { query: { ...q } }),
+  parkingHeatmap: (id: number, q: RangeQuery & { resolution?: number }, signal?: AbortSignal) =>
+    request<ParkingHeatmap>(`/cars/${id}/parking/heatmap`, { query: { ...q }, signal }),
+  parkingSpots: (id: number, q: RangeQuery & { limit?: number }) => request<{ items: ParkingSpot[] }>(`/cars/${id}/parking/spots`, { query: { ...q } }),
+  findMyCar: (id: number) => request<FindMyCar>(`/cars/${id}/parking/now`),
+  parkingSettings: () => request<ParkingSettings>('/parking/settings'),
+  updateParkingSettings: (s: Partial<ParkingSettings>) => request<ParkingSettings>('/parking/settings', { method: 'PUT', body: s }),
   notifications: () => request<NotificationSettings>('/integrations/notifications'),
   updateNotifications: (body: NotificationSettingsInput) =>
     request<NotificationSettings>('/integrations/notifications', { method: 'PUT', body }),

@@ -14,6 +14,7 @@ import { mockCarControl } from './control'
 import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCharge'
 import { insightHandlers, insightSettings } from './insights'
 import { vehicleHandlers } from './vehicle'
+import { rangeHandlers } from './range'
 import {
   car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
   haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -931,5 +932,6 @@ export const handlers = [
 
   ...insightHandlers,
   ...vehicleHandlers,
+  ...rangeHandlers,
   ...aiHandlers,
 ]

@@ -12,6 +12,8 @@ mod heatmap;
 mod insights;
 mod misc;
 mod notify;
+mod parking;
+mod range;
 mod stream;
 mod vehicle;
 
@@ -167,6 +169,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/cars/{id}/vehicle", get(vehicle::report).put(vehicle::put))
         .route("/api/v1/cars/{id}/vehicle/recalls", get(vehicle::recalls))
         .route("/api/v1/vehicle/settings", get(vehicle::get_settings).put(vehicle::put_settings))
+        .route("/api/v1/cars/{id}/places/search", get(range::places))
+        .route("/api/v1/cars/{id}/range", get(range::predict))
+        .route("/api/v1/cars/{id}/parking/stays", get(parking::stays))
+        .route("/api/v1/cars/{id}/parking/heatmap", get(parking::heatmap))
+        .route("/api/v1/cars/{id}/parking/spots", get(parking::spots))
+        .route("/api/v1/cars/{id}/parking/now", get(parking::now))
+        .route("/api/v1/parking/settings", get(parking::get_settings).put(parking::put_settings))
         .route("/api/v1/integrations/notifications", get(notify::get_settings).put(notify::put_settings))
         .route("/api/v1/integrations/notifications/test", post(notify::test))
         .route("/api/v1/stream", get(stream::stream));
