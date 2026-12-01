@@ -15,7 +15,7 @@ h3o = "0.11.1"
 hmac = "0.13.0"
 # Outbound HTTP, only through src/egress.rs (see docs/NETWORK.md and clippy.toml).
 # rustls + ring only: no OpenSSL, no system TLS.
-reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "http2"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "http2", "stream"] }
 ring = "0.17.14"
 rumqttc = { version = "0.25.1", default-features = false }
 rust-embed = { version = "8.14.0", features = ["interpolate-folder-path", "mime-guess", "debug-embed"] }
@@ -32,6 +32,7 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br", "trace", "set-header"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+rmcp = { version = "=3.11.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 # URL parsing for the egress guard (already a reqwest dependency).
 url = "2.5.9"
 
@@ -48,6 +49,7 @@ car-control = []
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+rmcp = { version = "=3.11.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 # Test-only: generates throwaway RSA keys to sign Cloudflare Access test tokens.
 rsa = { version = "0.9", features = ["getrandom"] }
 tower = { version = "0.5", features = ["util"] }

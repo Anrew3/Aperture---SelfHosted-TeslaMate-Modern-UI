@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::{
+    ai::Ai,
     auth::LoginLimiter,
     cf_access::CfVerifier,
     config::Config,
@@ -35,6 +36,8 @@ pub struct AppState {
     pub control: Option<Arc<crate::control::CarControl>>,
     /// Notifications (POSTs only to the configured URL, only when enabled).
     pub notify: Arc<Notifier>,
+    /// Ask Aperture + MCP (talks to api.anthropic.com only when enabled with a key).
+    pub ai: Arc<Ai>,
 }
 
 impl AppState {
@@ -63,12 +66,20 @@ impl AppState {
             secrets,
             dcfc: Arc::new(Dcfc::new(DEFAULT_BASE_URL)),
             notify: Arc::new(Notifier::new()),
+            ai: Arc::new(Ai::default()),
         }
     }
 
     /// Points the DCFC client at another base URL (integration tests' local mock).
     pub fn with_dcfc_base_url(mut self, url: impl Into<String>) -> Self {
         self.dcfc = Arc::new(Dcfc::new(url));
+        self
+    }
+
+    /// Test seam: the AI client pointed at a local mock of the Anthropic API.
+    #[cfg(test)]
+    pub fn with_ai_base_url(mut self, url: &str) -> Self {
+        self.ai = Arc::new(Ai::with_client(crate::ai::anthropic::Client::with_base_url(url)));
         self
     }
 

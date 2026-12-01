@@ -38,7 +38,7 @@ pub struct Geofence {
     pub stats: GeofenceStats,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct GeofenceInput {
     pub name: String,
     pub latitude: f64,
@@ -182,6 +182,13 @@ const NOW_SQL: &str = "date_trunc('second', timezone('UTC', now()))";
 
 pub async fn create(pool: &PgPool, i: &GeofenceInput) -> Result<Geofence, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let id = create_in(&mut tx, i).await?;
+    tx.commit().await?;
+    get(pool, id).await?.ok_or(sqlx::Error::RowNotFound)
+}
+
+/// Creates a geofence inside `tx` and assigns unassigned rows inside it. Returns the new id.
+pub async fn create_in(tx: &mut Transaction<'_, Postgres>, i: &GeofenceInput) -> Result<i64, sqlx::Error> {
     let id: i64 = sqlx::query_scalar(sqlf!(
         "INSERT INTO geofences (name, latitude, longitude, radius, billing_type, cost_per_unit, session_fee, inserted_at, updated_at) \
          VALUES ($1, $2::numeric, $3::numeric, $4::float8, $5::text::billing_type, $6::numeric, $7::numeric, {NOW_SQL}, {NOW_SQL}) \
@@ -194,15 +201,23 @@ pub async fn create(pool: &PgPool, i: &GeofenceInput) -> Result<Geofence, sqlx::
     .bind(&i.billing_type)
     .bind(i.cost_per_unit)
     .bind(i.session_fee)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    assign_unassigned(&mut tx, id, i).await?;
-    tx.commit().await?;
-    get(pool, id).await?.ok_or(sqlx::Error::RowNotFound)
+    assign_unassigned(tx, id, i).await?;
+    Ok(id)
 }
 
 pub async fn update(pool: &PgPool, id: i64, i: &GeofenceInput) -> Result<Option<Geofence>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    if !update_in(&mut tx, id, i).await? {
+        return Ok(None);
+    }
+    tx.commit().await?;
+    get(pool, id).await
+}
+
+/// Updates a geofence inside `tx` and reassigns membership. Returns false if it does not exist.
+pub async fn update_in(tx: &mut Transaction<'_, Postgres>, id: i64, i: &GeofenceInput) -> Result<bool, sqlx::Error> {
     let n = sqlx::query(sqlf!(
         "UPDATE geofences SET name = $2, latitude = $3::numeric, longitude = $4::numeric, radius = $5::float8, \
          billing_type = $6::text::billing_type, cost_per_unit = $7::numeric, session_fee = $8::numeric, \
@@ -216,32 +231,64 @@ pub async fn update(pool: &PgPool, id: i64, i: &GeofenceInput) -> Result<Option<
     .bind(&i.billing_type)
     .bind(i.cost_per_unit)
     .bind(i.session_fee)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?
     .rows_affected();
     if n == 0 {
-        return Ok(None);
+        return Ok(false);
     }
-    release(&mut tx, id, Some(i)).await?;
-    assign_unassigned(&mut tx, id, i).await?;
-    tx.commit().await?;
-    get(pool, id).await
+    release(tx, id, Some(i)).await?;
+    assign_unassigned(tx, id, i).await?;
+    Ok(true)
 }
 
 pub async fn delete(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    if !delete_in(&mut tx, id).await? {
+        return Ok(false);
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Deletes a geofence inside `tx` (references are moved or nulled first). Returns false if it does not exist.
+pub async fn delete_in(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<bool, sqlx::Error> {
     let exists = sqlx::query_scalar::<_, i32>("SELECT 1 FROM geofences WHERE id = $1 FOR UPDATE")
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .is_some();
     if !exists {
         return Ok(false);
     }
-    release(&mut tx, id, None).await?;
-    sqlx::query("DELETE FROM geofences WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    tx.commit().await?;
+    release(tx, id, None).await?;
+    sqlx::query("DELETE FROM geofences WHERE id = $1").bind(id).execute(&mut **tx).await?;
     Ok(true)
+}
+
+/// The editable fields of a geofence, locked `FOR UPDATE` inside `tx`.
+pub async fn input_for_update(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Option<GeofenceInput>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT name, latitude::float8 AS latitude, longitude::float8 AS longitude, radius::float8 AS radius, \
+         billing_type::text AS billing_type, cost_per_unit::float8 AS cost_per_unit, session_fee::float8 AS session_fee \
+         FROM geofences WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    row.map(|r| {
+        Ok(GeofenceInput {
+            name: r.try_get("name")?,
+            latitude: r.try_get("latitude")?,
+            longitude: r.try_get("longitude")?,
+            radius: r.try_get("radius")?,
+            billing_type: r.try_get("billing_type")?,
+            cost_per_unit: r.try_get("cost_per_unit")?,
+            session_fee: r.try_get("session_fee")?,
+            id: Some(id),
+        })
+    })
+    .transpose()
 }
 
 // -------------------------------------------------------------------- impact

@@ -88,6 +88,27 @@ impl KvStore {
         }
         self.memory.write().await.insert(key.to_string(), value);
     }
+
+    /// Writes `key` inside a caller's transaction (when persistent). Call
+    /// [`KvStore::set_cached`] after the commit so readers see the new value.
+    pub async fn put_in(&self, conn: &mut sqlx::PgConnection, key: &str, value: &Value) -> Result<(), sqlx::Error> {
+        if self.is_persistent() {
+            sqlx::query(
+                "INSERT INTO aperture.settings (key, value) VALUES ($1, $2) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            )
+            .bind(key)
+            .bind(value)
+            .execute(conn)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Updates the in-memory copy only (after [`KvStore::put_in`] committed).
+    pub async fn set_cached(&self, key: &str, value: Value) {
+        self.memory.write().await.insert(key.to_string(), value);
+    }
 }
 
 // ---------------------------------------------------------------- AppSettings

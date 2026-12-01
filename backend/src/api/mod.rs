@@ -1,5 +1,6 @@
 //! HTTP routes.
 
+mod ai;
 mod cars;
 mod charges;
 #[cfg(feature = "car-control")]
@@ -130,6 +131,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/integrations/dcfc/test", post(dcfc::test))
         .route("/api/v1/integrations/dcfc/status", get(dcfc::status))
         .route("/api/v1/integrations/dcfc/sync", post(dcfc::sync))
+        .route("/api/v1/ai/settings", get(ai::get_settings).put(ai::put_settings))
+        .route("/api/v1/ai/chat", post(ai::chat))
+        .route("/api/v1/ai/conversations", get(ai::list_conversations))
+        .route("/api/v1/ai/conversations/{id}", get(ai::get_conversation).delete(ai::delete_conversation))
+        .route("/api/v1/ai/proposals", get(ai::list_proposals))
+        .route("/api/v1/ai/proposals/{id}/apply", post(ai::apply_proposal))
+        .route("/api/v1/ai/proposals/{id}/dismiss", post(ai::dismiss_proposal))
+        .route("/api/v1/ai/proposals/{id}/undo", post(ai::undo_proposal))
+        .route("/api/v1/ai/audit", get(ai::audit))
+        .route("/api/v1/ai/mcp/clients", get(ai::list_clients).post(ai::create_client))
+        .route("/api/v1/ai/mcp/clients/{id}", axum::routing::delete(ai::revoke_client))
         .route("/api/v1/geofences", get(geofences::list).post(geofences::create))
         .route("/api/v1/geofences/impact", post(geofences::impact))
         .route("/api/v1/geofences/{id}", axum::routing::put(geofences::update).delete(geofences::delete))
@@ -174,7 +186,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/tiles/{file}", get(tiles::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
 
-    let mut app = tiles.merge(api).with_state(state);
+    // MCP (inbound only): its own guard (enabled? auth layer? bearer token?).
+    let mcp = crate::ai::mcp::router(state.clone());
+    let mut app = tiles.merge(api).with_state(state).merge(mcp);
     for l in security::header_layers() {
         app = app.layer(l);
     }

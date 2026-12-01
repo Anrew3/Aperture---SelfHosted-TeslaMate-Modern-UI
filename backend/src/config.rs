@@ -127,6 +127,8 @@ pub struct Config {
     pub notify_url: Option<crate::secrets_file::Secret>,
     /// `APERTURE_NOTIFY_TOKEN` (optional bearer token) from the real process env.
     pub notify_token: Option<crate::secrets_file::Secret>,
+    /// `APERTURE_ANTHROPIC_API_KEY` (wins over `secrets.env`); never logged.
+    pub anthropic_api_key: Option<crate::secrets_file::Secret>,
 }
 
 impl fmt::Debug for Config {
@@ -151,6 +153,7 @@ impl fmt::Debug for Config {
             .field("car_control", &self.car_control)
             .field("notify_url", &self.notify_url.as_ref().map(|_| "<redacted>"))
             .field("notify_token", &self.notify_token.as_ref().map(|_| "<redacted>"))
+            .field("anthropic_api_key", &self.anthropic_api_key.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -314,6 +317,14 @@ impl Config {
         };
 
         let car_control = car_control_config(&get)?;
+        let anthropic_api_key = match get("APERTURE_ANTHROPIC_API_KEY") {
+            Some(k) => {
+                crate::secrets_file::validate_anthropic_key(&k)
+                    .map_err(|e| anyhow::anyhow!("APERTURE_ANTHROPIC_API_KEY is invalid: {e}"))?;
+                Some(crate::secrets_file::Secret::new(k))
+            }
+            None => None,
+        };
 
         match auth {
             AuthMode::None if !bind.ip().is_loopback() => {
@@ -362,6 +373,7 @@ impl Config {
             car_control,
             notify_url,
             notify_token,
+            anthropic_api_key,
         })
     }
 

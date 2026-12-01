@@ -176,6 +176,48 @@ impl Aggregator {
     }
 }
 
+/// Streams a car's positions (optionally limited by drive start window and
+/// drive ids) through `agg`. Memory is bounded by the number of H3 cells.
+pub async fn aggregate_car(
+    pool: &sqlx::PgPool,
+    agg: &mut Aggregator,
+    car: i64,
+    window: (Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>),
+    drive_ids: Option<&[i64]>,
+) -> Result<(), sqlx::Error> {
+    use futures_util::TryStreamExt;
+    use sqlx::{QueryBuilder, Row};
+    let mut qb = QueryBuilder::new(
+        "SELECT p.drive_id::int8 AS drive_id, p.date, p.latitude::float8 AS lat, p.longitude::float8 AS lon, \
+         p.power::float8 AS power FROM positions p WHERE p.drive_id IN (SELECT d.id FROM drives d WHERE d.car_id = ",
+    );
+    qb.push_bind(car);
+    if let Some(f) = window.0 {
+        qb.push(" AND d.start_date >= ").push_bind(f.naive_utc());
+    }
+    if let Some(t) = window.1 {
+        qb.push(" AND d.start_date < ").push_bind(t.naive_utc());
+    }
+    if let Some(ids) = drive_ids {
+        qb.push(" AND d.id = ANY(").push_bind(ids.to_vec()).push(")");
+    }
+    qb.push(") ORDER BY p.drive_id, p.date");
+    let mut rows = qb.build().fetch(pool);
+    while let Some(r) = rows.try_next().await? {
+        let date: chrono::NaiveDateTime = r.try_get("date")?;
+        let (lat, lon): (Option<f64>, Option<f64>) = (r.try_get("lat")?, r.try_get("lon")?);
+        let (Some(lat), Some(lon)) = (lat, lon) else { continue };
+        agg.push(Sample {
+            drive_id: r.try_get("drive_id")?,
+            unix_ms: date.and_utc().timestamp_millis(),
+            lat,
+            lon,
+            power_kw: r.try_get("power")?,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

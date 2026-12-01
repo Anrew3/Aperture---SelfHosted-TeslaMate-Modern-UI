@@ -9,6 +9,7 @@ macro_rules! sqlf {
     ($($t:tt)*) => { ::sqlx::AssertSqlSafe(format!($($t)*)) };
 }
 
+pub mod ai;
 pub mod api;
 pub mod auth;
 pub mod cf_access;
