@@ -266,11 +266,13 @@ export interface ChargeSummary {
   /** DCFC Tracker price suggestion (any status), if one exists */
   price_suggestion: PriceSuggestionBrief | null
 }
-export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc'
+export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc' | 'schedule'
 /** [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp] */
 export type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null]
 export interface ChargeDetail extends ChargeSummary {
   samples: ChargePoint[]
+  /** only when the session's geofence has an enabled schedule; computed live */
+  cost_breakdown: CostBreakdown | null
 }
 
 export type Bucket = 'day' | 'week' | 'month' | 'year'
@@ -337,6 +339,8 @@ export interface Geofence {
   inserted_at: ISO
   updated_at: ISO
   stats: { charges: number; drives_start: number; drives_end: number }
+  /** time-of-use schedule, if one was ever saved */
+  tariff: GeofenceTariff | null
 }
 export interface GeofenceInput {
   name: string
@@ -356,10 +360,77 @@ export interface GeofenceImpact {
 }
 export interface RecalcResult {
   dry_run: boolean
+  /** schedule when the geofence's tariff is enabled */
+  mode: 'flat' | 'schedule'
   charges_updated: number
+  /** manual costs left alone (overwrite_manual = false) */
+  skipped_manual: number
   total_cost_before: number | null
   total_cost_after: number | null
-  sample: { charge_id: number; before: number | null; after: number | null }[]
+  sample: { charge_id: number; start_date: ISO; before: number | null; after: number | null; segments: CostSegment[] | null }[]
+}
+
+// ---- Time-of-use pricing. Rule times are local wall-clock in `timezone`.
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+export interface WeekTime {
+  day: Weekday
+  /** "HH:MM", 00:00..23:59 */
+  time: string
+}
+export type Rate = { type: 'free' } | { type: 'per_kwh'; price: number } | { type: 'per_minute'; price: number }
+export interface RateRule {
+  name: string
+  /** half-open [start, end) on the weekly clock; end ≤ start wraps; end == start = all week */
+  start: WeekTime
+  end: WeekTime
+  /** 1..12; null = every month */
+  months: number[] | null
+  rate: Rate
+  /** highest matching wins; ties → earlier rule */
+  priority: number
+}
+export interface RateSchedule {
+  timezone: string
+  default: Rate
+  rules: RateRule[]
+  session_fee: number | null
+}
+export interface FlatTariff {
+  billing_type: BillingType
+  cost_per_unit: number | null
+  session_fee: number | null
+}
+export interface GeofenceTariff {
+  geofence_id: number
+  enabled: boolean
+  schedule: RateSchedule
+  updated_at: ISO
+  enabled_at: ISO | null
+  /** TeslaMate's flat tariff, recorded on enable and restored on disable */
+  saved_flat: FlatTariff | null
+}
+export interface CostSegment {
+  start: ISO
+  end: ISO
+  rate: Rate
+  /** null = the default rate */
+  rule: string | null
+  energy_kwh: number
+  minutes: number
+  cost: number
+}
+export interface CostBreakdown {
+  total: number | null
+  session_fee: number | null
+  free_supercharging: boolean
+  energy_kwh: number | null
+  segments: CostSegment[]
+}
+export interface TariffPreview {
+  from: ISO
+  to: ISO
+  segments: { start: ISO; end: ISO; rate: Rate; rule: string | null }[]
+  hours: { rate: Rate; hours: number }[]
 }
 
 export interface HeatCell {
@@ -771,7 +842,7 @@ export interface AiConversationDetail {
   messages: AiMessage[]
 }
 
-export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'dcfc_accept' | 'departure_plan' | 'car_command'
+export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'geofence_schedule' | 'dcfc_accept' | 'departure_plan' | 'car_command'
 export type AiProposalStatus = 'pending' | 'applied' | 'dismissed' | 'undone' | 'expired'
 export interface AiProposal {
   id: string

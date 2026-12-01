@@ -5,8 +5,10 @@ import { aiHandlers } from './ai'
 import { latLngToCell } from 'h3-js'
 import type {
   AppSettings, Bucket, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
-  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Page, RecalcResult,
+  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, TariffPreview,
 } from '@/api/types'
+import { hoursByRate, validateSchedule } from '@/lib/tariff'
+import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import { mockCarControl } from './control'
 import { insightHandlers } from './insights'
@@ -754,22 +756,29 @@ export const handlers = [
     if (bad) return bad
     const g = geofences.find((f) => f.id === Number(params.id))
     if (!g) return err(404, 'not_found', 'Geofence not found')
-    const b = (await json<{ dry_run?: boolean; only_empty?: boolean }>(request)) ?? {}
+    const b = (await json<{ dry_run?: boolean; only_empty?: boolean; overwrite_manual?: boolean }>(request)) ?? {}
     const dry = b.dry_run !== false
     const onlyEmpty = !!b.only_empty
+    const schedule = g.tariff?.enabled ? g.tariff.schedule : null
     const targets = charges.filter((c) => c.summary.place.geofence_id === g.id && (!onlyEmpty || c.summary.cost == null))
     const sample: RecalcResult['sample'] = []
-    let before = 0, after = 0, anyBefore = false, anyAfter = false, updated = 0
+    let before = 0, after = 0, anyBefore = false, anyAfter = false, updated = 0, skipped = 0
     for (const c of targets) {
+      if (c.summary.cost_source === 'manual' && !b.overwrite_manual) {
+        skipped++
+        continue
+      }
       const prev = c.summary.cost
-      const next = computeCost(c.summary, g)
+      const priced = schedule ? priceSession(schedule, c.summary, car.free_supercharging) : null
+      const next = priced ? priced.total : computeCost(c.summary, g)
       if (prev != null) { before += prev; anyBefore = true }
       if (next != null) { after += next; anyAfter = true }
       if (prev !== next) {
         updated++
-        if (sample.length < 10) sample.push({ charge_id: c.summary.id, before: prev, after: next })
+        if (sample.length < 20) sample.push({ charge_id: c.summary.id, start_date: c.summary.start_date, before: prev, after: next, segments: priced?.segments ?? null })
         if (!dry) {
           c.summary.cost = next
+          c.summary.cost_source = next == null ? null : schedule ? 'schedule' : 'geofence'
           c.summary.cost_per_kwh = next != null && c.summary.energy_added_kwh ? round(next / c.summary.energy_added_kwh, 3) : null
         }
       }
@@ -777,7 +786,9 @@ export const handlers = [
     await delay(400 + Math.random() * 300)
     const res: RecalcResult = {
       dry_run: dry,
+      mode: schedule ? 'schedule' : 'flat',
       charges_updated: updated,
+      skipped_manual: skipped,
       total_cost_before: anyBefore ? round(before) : null,
       total_cost_after: anyAfter ? round(after) : null,
       sample,
@@ -790,7 +801,7 @@ export const handlers = [
     const v = validateGeofence(await json<GeofenceInput>(request))
     if (v instanceof Response) return v
     const now = new Date().toISOString()
-    const g: Geofence = { ...v, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 } }
+    const g: Geofence = { ...v, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null }
     geofences.push(g)
     reassign(g, 'create')
     await latency()
@@ -804,6 +815,12 @@ export const handlers = [
     const v = validateGeofence(await json<GeofenceInput>(request))
     if (v instanceof Response) return v
     Object.assign(g, v, { updated_at: new Date().toISOString() })
+    // While a schedule is enabled, flat prices are kept aside (like the backend).
+    if (g.tariff?.enabled && (g.cost_per_unit != null || g.session_fee != null)) {
+      g.tariff.saved_flat = { billing_type: g.billing_type, cost_per_unit: g.cost_per_unit, session_fee: g.session_fee }
+      g.cost_per_unit = null
+      g.session_fee = null
+    }
     reassign(g, 'update')
     await latency()
     return HttpResponse.json(g)
@@ -817,6 +834,51 @@ export const handlers = [
     reassign(g, 'delete')
     await latency()
     return new HttpResponse(null, { status: 204 })
+  }),
+
+  http.put(`${API}/geofences/:id/tariff`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const g = geofences.find((f) => f.id === Number(params.id))
+    if (!g) return err(404, 'not_found', 'Geofence not found')
+    const b = await json<{ enabled: boolean; schedule: RateSchedule }>(request)
+    if (!b || typeof b.enabled !== 'boolean' || !b.schedule) return err(400, 'bad_request', 'enabled and schedule are required')
+    const invalid = validateSchedule(b.schedule)
+    if (invalid) return err(400, 'bad_request', invalid)
+    const now = new Date().toISOString()
+    const was = g.tariff
+    let saved = null as GeofenceTariff['saved_flat']
+    if (b.enabled) {
+      const priced = g.cost_per_unit != null || g.session_fee != null
+      saved = was?.enabled && !priced && was.saved_flat ? was.saved_flat : { billing_type: g.billing_type, cost_per_unit: g.cost_per_unit, session_fee: g.session_fee }
+      g.cost_per_unit = null
+      g.session_fee = null
+    } else if (was?.enabled && was.saved_flat && g.cost_per_unit == null && g.session_fee == null) {
+      Object.assign(g, was.saved_flat)
+    }
+    g.tariff = { geofence_id: g.id, enabled: b.enabled, schedule: b.schedule, updated_at: now, enabled_at: b.enabled && !was?.enabled ? now : (was?.enabled_at ?? null), saved_flat: saved }
+    await latency()
+    return HttpResponse.json(g.tariff)
+  }),
+  http.delete(`${API}/geofences/:id/tariff`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const g = geofences.find((f) => f.id === Number(params.id))
+    if (!g?.tariff) return err(404, 'not_found', 'No schedule for this geofence')
+    if (g.tariff.enabled && g.tariff.saved_flat && g.cost_per_unit == null && g.session_fee == null) Object.assign(g, g.tariff.saved_flat)
+    g.tariff = null
+    await latency()
+    return new HttpResponse(null, { status: 204 })
+  }),
+  http.post(`${API}/tariffs/preview`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const b = await json<{ schedule: RateSchedule }>(request)
+    if (!b?.schedule) return err(400, 'bad_request', 'schedule is required')
+    const invalid = validateSchedule(b.schedule)
+    if (invalid) return err(400, 'bad_request', invalid)
+    const res: TariffPreview = { from: new Date().toISOString(), to: new Date(Date.now() + 7 * 86_400_000).toISOString(), segments: [], hours: hoursByRate(b.schedule) }
+    return HttpResponse.json(res)
   }),
 
   http.get(`${API}/cars/:id/heatmap`, async ({ params, request }) => {

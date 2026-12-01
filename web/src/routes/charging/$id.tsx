@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { SuggestionTile } from '@/components/charging/PriceSuggestion'
+import { CostBreakdownCard } from '@/components/charging/CostBreakdown'
 import { costSourceLabel } from '@/lib/dcfc'
 import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
 import { currencySymbol, dateTime, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
@@ -70,6 +71,7 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
         </section>
         <div className="flex flex-col gap-5">
           <CostEditor c={c} units={units} />
+          <CostBreakdownCard c={c} currency={units.currency} />
           <SuggestionTile c={c} currency={units.currency} />
         </div>
       </div>

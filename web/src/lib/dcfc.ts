@@ -71,6 +71,8 @@ export function costSourceLabel(s: CostSource | null): string | null {
       return 'Entered manually'
     case 'dcfc':
       return 'From DCFC Tracker'
+    case 'schedule':
+      return 'From the time-of-use schedule'
     default:
       return null
   }
