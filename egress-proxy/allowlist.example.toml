@@ -27,6 +27,15 @@ hosts = [
   "api.nhtsa.gov",        # recalls
   "api.eia.gov",          # fuel prices (cost savings vs petrol)
   "www.ecb.europa.eu",    # exchange rates
+
+  # Optional Tesla Fleet connection: keep only the provider selected in Aperture.
+  "api.myteslamate.com",
+  "api.teslemetry.com",
+  "fleet-api.prd.na.vn.cloud.tesla.com",
+  "fleet-api.prd.eu.vn.cloud.tesla.com",
+  "fleet-api.prd.cn.vn.cloud.tesla.cn",
+  "fleet-auth.prd.vn.cloud.tesla.com",
+  "auth.tesla.cn",
 ]
 
 # Optional limits (defaults shown).
