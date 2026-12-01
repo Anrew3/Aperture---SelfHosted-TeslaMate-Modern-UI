@@ -299,9 +299,16 @@ async fn mirror_end_to_end() {
     assert_eq!(r.status, SchemaStatus::Ok, "{}", schema_check::render(&r));
     assert_eq!(r.teslamate_schema_version.as_deref(), Some("20261102130000"));
 
+    // An Aperture-only geofence around drive 101's end point (docs/API.md: assigned after each sync).
+    exec(&pool, "INSERT INTO geofences (id, name, latitude, longitude, radius, inserted_at, updated_at) \
+                 VALUES (2, 'Ferry Building', 37.7955, -122.3937, 50, now(), now())".into()).await;
+
     // ---- first sync (self-hosted, bearer)
     let st = state(Some(&pool), SELF_HOSTED_BEARER, Some(&base)).await;
     let sum = mirror::run_once(&st).await.unwrap();
+    let auto: (Option<i32>, Option<i32>) =
+        sqlx::query_as("SELECT start_geofence_id, end_geofence_id FROM drives WHERE id = 101").fetch_one(&pool).await.unwrap();
+    assert_eq!(auto, (None, Some(2)), "mirrored rows get the geofence that contains them");
     assert_eq!((sum.cars, sum.drives, sum.charges, sum.updates), (1, 2, 1, 1));
     assert_eq!((sum.details, sum.detail_errors), (2, 1), "drive 102's detail fails upstream");
     let auths = mock.auth.lock().unwrap().clone();

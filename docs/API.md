@@ -1430,6 +1430,11 @@ talks to the user's own TeslaMateApi.
   the same live hub as MQTT. State changes seen by the poller are appended to `states` (so sleep/vampire stats only
   cover the time Aperture has been running; the MyTeslaMate fork's `/parkings` is not used).
 - Writes (geofences, costs, tariffs, Tesla bills) work on Aperture's copy only and are never sent to TeslaMateApi.
+  **Geofences are "Aperture only"** in this mode: TeslaMateApi has no geofence endpoints (upstream 1.25 and the
+  MyTeslaMate fork, checked 2026-12-01), so Aperture can neither read the user's TeslaMate geofences nor write them.
+  The UI labels the Geofences page "Aperture only" (`Health.source === "teslamateapi"`). After every sync run, rows
+  without a geofence get the nearest geofence containing their position (`db::geofences::assign_all_unassigned`,
+  TeslaMate's own rule). When TeslaMateApi gains geofence endpoints, this mode will sync them instead.
   A later sync never overwrites `cost`, `geofence_id` or `start/end_geofence_id` that Aperture set.
 - Not available in this mode: TPMS history, positions outside drives, car commands through this TeslaMateApi.
 - Endpoints: `GET /api/v1/mirror` → `MirrorStatus`; `POST /api/v1/mirror/sync` → 202 `MirrorStatus` (409 `busy`

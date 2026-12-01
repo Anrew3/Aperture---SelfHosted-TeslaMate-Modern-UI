@@ -178,6 +178,8 @@ pub async fn run(c: &Client<'_>, pool: &PgPool) -> Result<RunSummary, MirrorErro
             sum.detail_errors += 1;
         }
     }
+    // Aperture-only geofences (docs/API.md): new rows get them like TeslaMate would assign.
+    crate::db::geofences::assign_all_unassigned(pool).await?;
     Ok(sum)
 }
 

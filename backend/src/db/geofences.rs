@@ -218,6 +218,27 @@ async fn release(tx: &mut Transaction<'_, Postgres>, id: i64, circle: Option<&Ge
     Ok(())
 }
 
+/// Gives every row without a geofence the nearest geofence that contains its position, as
+/// TeslaMate does when it records a drive or charge. Used by the TeslaMateApi mirror, whose
+/// rows arrive without geofence ids (TeslaMateApi does not expose geofences). Returns the
+/// number of rows assigned.
+pub async fn assign_all_unassigned(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for (table, gcol, pcol) in TARGETS {
+        let sql = format!(
+            "UPDATE {table} m SET {gcol} = ( \
+                SELECT g.id FROM geofences g WHERE {inside_g} \
+                ORDER BY earth_distance(ll_to_earth(g.latitude, g.longitude), ll_to_earth(p.latitude, p.longitude)) \
+                LIMIT 1) \
+             FROM positions p WHERE m.{pcol} = p.id AND m.{gcol} IS NULL \
+               AND EXISTS (SELECT 1 FROM geofences g WHERE {inside_g})",
+            inside_g = inside("g.latitude", "g.longitude", "g.radius", "p"),
+        );
+        n += sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?.rows_affected();
+    }
+    Ok(n)
+}
+
 const NOW_SQL: &str = "date_trunc('second', timezone('UTC', now()))";
 
 pub async fn create(pool: &PgPool, i: &GeofenceInput) -> Result<Geofence, sqlx::Error> {
