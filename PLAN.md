@@ -1,0 +1,185 @@
+# Aperture — Plan
+
+A modern, self-hosted UI for [TeslaMate](https://github.com/teslamate-org/teslamate).
+Rust backend, React frontend, shipped as **one small container** that joins
+TeslaMate's Docker network and is reached only over Tailscale.
+
+## 1. Goals (v1)
+
+| # | Feature | Source of data |
+|---|---------|----------------|
+| F1 | **Live vehicle dashboard**: state, SoC, range, charging, climate, locks, TPMS, location, software update | TeslaMate MQTT (live) + Postgres (fallback) |
+| F2 | **Time to go**: (a) a **departure planner** (time, weekdays, target SoC) with a countdown ring and a "ready by" verdict, plus (b) a live card answering "when can I leave / when do I arrive?" Shows the time until the charge reaches its limit (`time_to_full_charge`) and the scheduled charge start. While navigating, it shows the ETA, minutes to arrival, traffic delay and energy at arrival (`active_route_*`) | MQTT |
+| F3 | **Charging cost**: per session, per location, per month, cost/kWh, AC vs DC, free-supercharging aware. Edit the cost of a single session | Postgres `charging_processes`, `geofences`, `car_settings` |
+| F4 | **Charging statistics**: energy added vs used (charger efficiency), sessions over time, top locations, SoC start/end histogram, power curve per session | `charging_processes`, `charges` |
+| F5 | **Drive statistics**: distance, duration, efficiency (Wh/km), speed, temperature vs efficiency, by day/week/month; drive list + drive detail with route, speed/power/elevation charts | `drives`, `positions` |
+| F6 | **Energy heat map**: H3 hexagons coloured by kWh consumed (or Wh/km), for all drives, a date range, or selected drives | `positions` (power × Δt per segment) |
+| F7 | **Geofence editor**: create, move, resize and delete geofences on a map. Set the cost per kWh or per minute and the session fee. See the impact before saving. Optionally recalculate past session costs | `geofences` (write) |
+
+Later (v2+): vampire drain, battery degradation, software update timeline, CSV export, PWA push
+notifications, car commands through the optional TeslaMateApi.
+
+## 2. Key decisions
+
+### 2.1 Talk to TeslaMate's Postgres + Mosquitto directly (not TeslaMateApi)
+TeslaMate has no REST API of its own. The community *TeslaMateApi* mostly wraps the same
+tables and adds car commands, which need Tesla tokens. Aperture does not need car commands in
+v1, so it reads **Postgres directly** (full SQL power for stats and heat maps) and subscribes to
+**TeslaMate's MQTT broker** for live state. This gives no extra moving parts and no Tesla
+credentials. A TeslaMateApi adapter can be added in v2 for commands only.
+
+### 2.2 Separate container on the same Docker network (not inside TeslaMate's container)
+Putting it inside TeslaMate's image would break on every TeslaMate update and mix runtimes
+(Elixir and Rust). A sibling service in the same `docker-compose.yml` (or attached to the
+external `teslamate_default` network) reaches `database:5432` and `mosquitto:1883` by service
+name and exposes nothing publicly.
+
+### 2.3 Tailscale-only exposure
+Recommended topology: a `tailscale/tailscale` sidecar. Aperture runs with
+`network_mode: service:aperture-ts`, binds `127.0.0.1:8080`, and the sidecar runs
+`tailscale serve` → `http://127.0.0.1:8080`. The app is then reachable **only** at
+`https://aperture.<tailnet>.ts.net`, with automatic HTTPS, and has no host ports.
+
+Auth modes (`APERTURE_AUTH`):
+- `tailscale` (default): trusts `Tailscale-User-Login`, which `tailscale serve` injects. It works
+  only when the socket is loopback-bound. An optional `APERTURE_ALLOWED_USERS` allowlist is supported.
+- `password`: argon2id hash in `APERTURE_PASSWORD_HASH`, HMAC-signed HttpOnly SameSite=Strict cookie.
+- `none`: development only. Refuses to start unless bound to loopback.
+
+### 2.4 Fully offline at runtime
+- No CDN fonts, scripts or tiles. Everything is bundled into the binary (`rust-embed`).
+- Maps use **MapLibre GL + PMTiles**. The operator drops a regional `.pmtiles` extract
+  (from Protomaps) into a volume, and the backend serves it with HTTP Range support. Glyphs and
+  sprites are bundled. Without a tiles file, maps fall back to a plain dark canvas with routes,
+  hexes and geofences still drawn.
+- Strict CSP: `default-src 'self'`, `worker-src 'self' blob:`, `img-src 'self' data: blob:`.
+
+### 2.5 Least-privilege DB role
+`deploy/sql/aperture-role.sql` creates the `aperture` role:
+- `SELECT` on all TeslaMate tables
+- `INSERT/UPDATE/DELETE` on `geofences`
+- `UPDATE (cost, geofence_id)` on `charging_processes`
+- `UPDATE (start_geofence_id, end_geofence_id)` on `drives`
+- its own schema `aperture` (key/value app settings)
+
+The backend never runs DDL against TeslaMate's schema and never touches `tokens`.
+
+## 3. Architecture
+
+```
+ Tailnet ──HTTPS──▶ tailscale serve (sidecar) ──▶ 127.0.0.1:8080  aperture (Rust, axum)
+                                                     │  ├─ /            embedded SPA (React)
+                                                     │  ├─ /api/v1/*    JSON API
+                                                     │  ├─ /api/v1/stream  SSE live state
+                                                     │  └─ /tiles/*.pmtiles  Range-served
+                                                     ├──▶ database:5432  (sqlx, pool of 5)
+                                                     └──▶ mosquitto:1883 (rumqttc, teslamate/cars/+/#)
+```
+
+### Backend (`backend/`, Rust 2024 edition)
+- **axum 0.8**, **tokio**, **sqlx** (postgres, *runtime* queries so builds need no DB), **rumqttc**,
+  **h3o** (H3 hex index), **serde**, **tower-http** (compression, trace, CSP headers),
+  **rust-embed** (SPA), **argon2**, **tracing**.
+- Modules: `config`, `auth`, `db/` (one file per domain), `mqtt` (topic → `LiveState` cache in
+  `Arc<RwLock<HashMap<car_id, LiveState>>>` plus a `tokio::broadcast` for SSE), `api/` (routes),
+  `heatmap`, `geofence` (geofence reassignment and cost recalculation in one transaction), `static_files`, `tiles`.
+- Cost logic mirrors TeslaMate: `per_kwh` → `session_fee + cost_per_unit × max(energy_used, energy_added)`.
+  `per_minute` → `session_fee + cost_per_unit × duration_min`. Free supercharging means cost 0 when
+  `fast_charger_brand = 'Tesla'` and `car_settings.free_supercharging`.
+- Heat map: walk `positions` ordered by `(drive_id, date)`. Each consecutive pair is a segment, with
+  energy = mean(power) × Δt (kWh, positive = consumed, negative = regen) and distance by haversine.
+  The segment is binned into the H3 cell of its midpoint at resolution 6–11. Segments with Δt > 60 s
+  or distance > 2 km are skipped (GPS gaps). This is computed in Rust with a streamed cursor, so
+  memory stays bounded.
+- Tests: unit tests for cost, heat-map math and MQTT parsing. Integration tests run against a
+  throwaway local Postgres seeded by `backend/tests/fixtures/schema.sql` + `seed.sql`.
+
+### Frontend (`web/`)
+- **React 19 + TypeScript + Vite**, **TanStack Router** (file routes) + **TanStack Query**,
+  **Tailwind CSS v4**, Radix-based primitives (shadcn-style, copied in rather than installed from a CDN),
+  **ECharts** (charts), **MapLibre GL** + **pmtiles** + **deck.gl `H3HexagonLayer`** (heat map),
+  **lucide-react** icons, self-hosted **Inter** + **JetBrains Mono** via `@fontsource`.
+- **Visual direction:** modelled on the **Ubiquiti UniFi** web UI and **Pangolin**. Light mode is pure white and dark mode pure black,
+  with hairline borders, UniFi blue (`#006FFF`) as the accent, and green/amber/red reserved for status. Layout is compact and table-friendly, using Inter
+  with tabular numerals. There is no car illustration: the dashboard is a status header, an SoC bar, the map and status rows.
+- **Motion:** GSAP (`@gsap/react`), subtle and functional only: count-ups, charts that draw in, camera glides, hex fades, and reduced-motion support.
+  Command palette (cmdk).
+- **Maps:** a soft Apple-Maps-light Protomaps flavour (white land, pale water, thin white roads, sparse labels) and a black dark flavour.
+  Controls are small white buttons with a hairline border.
+- **Light is the default theme**; UI testing and screenshots are done in light mode. Mobile-first layout (bottom tab bar on phones, sidebar on desktop) so it
+  works well as a PWA on the phone over Tailscale.
+- `VITE_MOCK=1` runs the UI against an in-browser mock of the API (MSW). The UI can be built and
+  demoed without TeslaMate.
+- Units: the API is always metric. The UI converts using TeslaMate's `settings.unit_of_length` /
+  `unit_of_temperature` and the Aperture `currency` setting.
+
+Pages: `/` Dashboard · `/drives` (list, stats) · `/drives/$id` · `/charging` (list, stats, cost) ·
+`/charging/$id` · `/map` (heat map) · `/geofences` (editor) · `/settings`.
+
+### Packaging (`Dockerfile`, `deploy/`)
+Multi-stage build: `node` builds `web/dist`, `rust` builds the binary embedding it, and the final
+image is `gcr.io/distroless/cc` (non-root, read-only rootfs, about 20 MB). `deploy/docker-compose.example.yml` shows
+the TeslaMate stack + `aperture` + `aperture-ts` sidecar.
+
+## 4. API contract
+See [`docs/API.md`](docs/API.md). It is the single source of truth shared by backend and frontend.
+
+## 5. Work breakdown
+
+| Track | Owner | Deliverable |
+|-------|-------|-------------|
+| A. Backend | agent "backend" | `backend/` crate, fixtures, tests, all endpoints in API.md |
+| B. Frontend | agent "frontend" | `web/` app, all pages, MSW mocks matching API.md |
+| C. Packaging & security | lead | Dockerfile, compose example, DB role SQL, README, final integration |
+
+Milestones:
+1. **M1 Skeleton**: the crate and the Vite app build, `/api/v1/health`, and the SPA is served by the binary.
+2. **M2 Read features**: dashboard (MQTT + SSE), drives, charging, and stats endpoints and pages.
+3. **M3 Heat map**: H3 aggregation endpoint + deck.gl layer + drive picker.
+4. **M4 Geofence editor**: CRUD, impact preview, cost recalculation.
+5. **M5 Hardening**: auth modes, CSP, DB role, container image, docs.
+
+## 5b. Phase 2: DCFC Tracker price fallback (after v1)
+The backend stays **100% Rust**. There is no Node at runtime; Node is only used at build time to compile the SPA, and the mocks are dev-only.
+
+[DCFC Tracker API](https://dcfctracker.com/developers) (`https://dcfctracker.com/api/v1`, `Authorization: Bearer dcfc_…`,
+Pro plan, 3,000 requests per day, at most 2 concurrent) fills in a charge's price when **neither TeslaMate nor a geofence** provides one.
+
+- **Egress: opt-in, backend only.** Only the Rust backend calls `dcfctracker.com`, and only after a key is entered.
+  The browser and CSP stay `'self'`. The key lives in `aperture.settings` and is never returned to the UI
+  (the UI only sees `configured: true` and the last 4 characters), never logged, and never in the repo.
+- **Settings:** `dcfc.enabled`, `dcfc.api_key` (write-only), `dcfc.mode` = `suggest` ("Recommended, confirm price")
+  | `auto` (write the cost directly), and `dcfc.use_member_rate` (the Tesla vehicle rate at Superchargers).
+- **Matching** (`backend/src/dcfc/`):
+  1. Take each DC session with `cost IS NULL` and no priced geofence.
+  2. Search `GET /stations` with a bounding box of about ±400 m around the session position, using `connectorTypes`/`minPowerKw`.
+  3. Filter by haversine distance ≤ 150 m, and rank by distance, a `network` match with `fast_charger_brand`, and `maxPowerKw` ≥ session peak.
+  4. Fetch `GET /stations/{id}` and pick the `priceHistory` snapshot whose `capturedAt` is nearest **before** the session start, falling back to the current `pricing`.
+  5. Resolve time-of-use with `schedule` and the site `timeZone`.
+  6. Cost = rate × max(energy_used, energy_added) for `kWh`, or rate × duration for `minute`, plus `sessionFee`.
+- **Storage:** `aperture.dcfc_stations` (cache), and `aperture.price_suggestions(charge_id, station_id, unit, rate,
+  cost, captured_at, status pending|accepted|rejected|auto)`.
+  - In `auto` mode the backend writes `charging_processes.cost`, marks the suggestion `auto`, and can undo it.
+  - In `suggest` mode the UI shows a "Recommended: $x.xx, confirm" chip with the station, network and price date.
+- **Quota-aware sync:** a background job runs only for new sessions plus a nightly retry, with one request at a time. It honours
+  `Retry-After` and `X-RateLimit-Remaining`, uses `/usage` (which doesn't count against the quota) for the settings page, and caches stations for 24 h.
+- **Prices are USD.** Auto mode is disabled unless the app currency is USD; otherwise prices are shown as a hint only.
+- **Attribution:** the UI shows "Prices: DCFC Tracker". Each user brings their own key, as its terms require.
+- **Endpoints (to be added to API.md):** `GET/PUT /api/v1/integrations/dcfc`, `POST /api/v1/integrations/dcfc/test`,
+  `GET /api/v1/charges/:id/price-suggestion`, `POST /api/v1/charges/:id/price-suggestion/{accept|reject}`,
+  and `ChargeSummary.cost_source: "teslamate"|"geofence"|"manual"|"dcfc"|null`.
+
+## 6. Public-repo secret policy (hard limit)
+The repo is public. No tokens, keys, passwords, hostnames, IPs, tailnet names, VINs or real coordinates are ever
+committed. These are enforced by: `CLAUDE.md` rules, `.gitignore` (env files, pmtiles, data), a gitleaks pre-commit hook
+(`git config core.hooksPath .githooks`) with project rules in `.gitleaks.toml` (Tesla tokens, `tskey-`, `*.ts.net`,
+100.64/10 IPs, Postgres URLs with passwords), and a CI `secret-scan` workflow. Real-instance testing uses an SSH
+tunnel and credentials held outside the repo.
+
+## 7. Risks / notes
+- **Writes to TeslaMate's DB** are limited to geofences, geofence assignment and charge cost, the
+  same fields TeslaMate's own UI edits. TeslaMate reads geofences from the DB on each lookup, so
+  edits take effect for the next drive or charge without a restart.
+- TeslaMate schema drift: queries use only long-stable columns, and `/api/v1/health` reports the
+  TeslaMate migration version (`schema_migrations`).
+- Heat-map accuracy depends on the `positions` sampling rate (TeslaMate streams roughly every 1–5 s while driving).

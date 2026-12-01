@@ -1,1 +1,49 @@
-# Aperture---SelfHosted-TeslaMate-Modern-UI
+# Aperture
+
+A modern, self-hosted UI for [TeslaMate](https://github.com/teslamate-org/teslamate).
+It has a Rust (axum) backend and a React 19 frontend, ships as one small container, runs fully offline, and is meant to be reached
+over Tailscale.
+
+- **Live dashboard**: SoC, range, charging, climate, locks, TPMS and location, streamed from TeslaMate's MQTT
+- **Time to go**: when the charge will finish, and the ETA and arrival SoC while navigating
+- **Charging costs and statistics**: cost per session, location and month, cost/kWh, AC vs DC, charger efficiency
+- **Drive statistics**: efficiency vs temperature and speed, and route detail with speed, power and elevation
+- **Energy heat map**: H3 hexagons showing where the most energy was used, for all drives or the ones you pick
+- **Geofence editor**: draw and resize geofences, set pricing, preview the impact, and recalculate past costs
+
+See [PLAN.md](PLAN.md) for the architecture and [docs/API.md](docs/API.md) for the API contract.
+
+## Deploy (next to TeslaMate)
+
+1. Clone this repo into your TeslaMate folder as `./aperture`.
+2. Create the least-privilege DB role:
+   ```sh
+   docker compose exec -T database psql -U teslamate teslamate \
+     -v pw="'a-strong-password'" < aperture/deploy/sql/aperture-role.sql
+   ```
+3. Copy the two services from `deploy/docker-compose.example.yml` into your `docker-compose.yml`.
+   Use `build: ./aperture` for the `aperture` service. Put the Tailscale serve config at
+   `./aperture/tailscale/serve.json` (copy it from `deploy/tailscale/serve.json`). Then set `TS_AUTHKEY` and
+   `APERTURE_DB_PASS` in `.env`.
+4. `docker compose up -d --build aperture aperture-ts`, then open `https://aperture.<tailnet>.ts.net`.
+
+No ports are published on the host. Aperture listens on `127.0.0.1` inside the Tailscale sidecar's
+network namespace, so the tailnet is the only way in. With `APERTURE_AUTH=tailscale`, the user comes from
+the `Tailscale-User-Login` header that `tailscale serve` adds. You can restrict access with `APERTURE_ALLOWED_USERS`.
+
+### Offline maps (optional)
+The app never contacts the internet. For a street basemap, download a regional extract with the
+[Protomaps CLI](https://docs.protomaps.com/pmtiles/cli), for example
+`pmtiles extract https://build.protomaps.com/<date>.pmtiles basemap.pmtiles --bbox=<your area>`.
+Put it at `./aperture/tiles/basemap.pmtiles`. Without it, maps still draw routes, hexes and geofences on a
+plain background.
+
+## Development
+```sh
+# frontend only, on mock data
+cd web && pnpm install && VITE_MOCK=1 pnpm dev
+
+# backend against a throwaway seeded Postgres
+cd backend && scripts/test-db.sh up
+APERTURE_AUTH=none DATABASE_URL=postgres://... cargo run
+```

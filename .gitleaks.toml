@@ -1,0 +1,33 @@
+# Default gitleaks rules plus project-specific ones. This repo is public.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "tesla-jwt"
+description = "Tesla / TeslaMate access or refresh token (JWT or opaque)"
+regex = '''(?i)(access|refresh|tesla|bearer)[_-]?token["'\s:=]+[A-Za-z0-9._\-]{40,}'''
+
+[[rules]]
+id = "tailnet-hostname"
+description = "Real tailnet hostname (use <tailnet> placeholders)"
+regex = '''[a-z0-9-]+\.(tail[0-9a-f]{4,}|[a-z0-9-]+-[a-z0-9-]+)\.ts\.net'''
+
+[[rules]]
+id = "tailscale-authkey"
+description = "Tailscale auth key"
+regex = '''tskey-[a-z]+-[A-Za-z0-9]{8,}-[A-Za-z0-9]{16,}'''
+
+[[rules]]
+id = "tailscale-cgnat-ip"
+description = "Tailscale 100.x CGNAT address"
+regex = '''\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'''
+
+[[rules]]
+id = "postgres-url-with-password"
+description = "Postgres URL with an inline password that is not a test placeholder"
+regex = '''postgres(ql)?://[^:/\s]+:[^@\s]{4,}@'''
+[rules.allowlist]
+regexes = ['''://[^:/\s]+:(aperture_test|password|changeme|\$\{?[A-Z_]+\}?)@''']
+
+[allowlist]
+paths = ['''(^|/)(target|node_modules|dist)/''', '''(^|/)pnpm-lock\.yaml$''', '''(^|/)Cargo\.lock$''']

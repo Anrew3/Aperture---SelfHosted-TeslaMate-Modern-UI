@@ -1,0 +1,39 @@
+use std::{convert::Infallible, time::Duration};
+
+use axum::{
+    extract::State,
+    response::sse::{Event, KeepAlive, Sse},
+};
+use futures_util::{Stream, StreamExt, stream};
+use serde::Serialize;
+use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
+
+use crate::{mqtt::LiveState, state::AppState};
+
+#[derive(Serialize)]
+struct LiveEventJson<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    car_id: i64,
+    state: &'a LiveState,
+}
+
+fn event(state: &LiveState) -> Option<Event> {
+    let data = serde_json::to_string(&LiveEventJson { kind: "state", car_id: state.car_id, state }).ok()?;
+    Some(Event::default().event("state").data(data))
+}
+
+/// `event: state` with a full `LiveEvent` snapshot; initial snapshots for all
+/// known cars are sent on connect. Keep-alive comments every 15 s.
+pub async fn stream(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = st.live.tx.subscribe();
+    let initial: Vec<Event> = st.live.snapshot().await.iter().filter_map(event).collect();
+    let live = BroadcastStream::new(rx).filter_map(|m| async move {
+        match m {
+            Ok(ev) => event(&ev.state),
+            Err(BroadcastStreamRecvError::Lagged(_)) => None,
+        }
+    });
+    let s = stream::iter(initial).chain(live).map(Ok);
+    Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive"))
+}

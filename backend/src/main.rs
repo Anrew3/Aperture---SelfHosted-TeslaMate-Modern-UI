@@ -1,0 +1,78 @@
+use std::{sync::Arc, time::Duration};
+
+use anyhow::Context;
+use aperture::{AppState, build_router, config::Config, mqtt, settings::KvStore};
+use sqlx::postgres::PgPoolOptions;
+use tracing_subscriber::{EnvFilter, fmt};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    fmt()
+        .with_env_filter(EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new("info,tower_http=info,sqlx=warn")))
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cfg = Config::from_env()?;
+    tracing::info!(
+        bind = %cfg.bind,
+        auth = cfg.auth.as_str(),
+        db = %cfg.db_display,
+        mqtt = cfg.mqtt.as_ref().map(|m| m.host.as_str()).unwrap_or("<disabled>"),
+        "starting aperture {}",
+        env!("CARGO_PKG_VERSION")
+    );
+
+    let pool = cfg.db.clone().map(|opts| {
+        let opts = opts
+            .application_name("aperture")
+            .options([("statement_timeout", "60s")]);
+        PgPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy_with(opts)
+    });
+    if let Some(p) = &pool
+        && let Err(e) = sqlx::query("SELECT 1").execute(p).await
+    {
+        tracing::warn!(error = %e, "database not reachable at startup; will retry on demand");
+    }
+
+    let kv = KvStore::init(pool.clone(), cfg.no_migrate).await;
+    let live = Arc::new(mqtt::LiveHub::new());
+    let mqtt_task = cfg.mqtt.clone().map(|m| tokio::spawn(mqtt::run(m, live.clone())));
+    if mqtt_task.is_none() {
+        tracing::warn!("MQTT_HOST not set; live state comes from the database only");
+    }
+
+    let bind = cfg.bind;
+    let state = AppState::new(cfg, pool.clone(), live, kv);
+    let app = build_router(state);
+    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
+    tracing::info!("listening on http://{bind}");
+    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
+
+    if let Some(t) = mqtt_task {
+        t.abort();
+    }
+    if let Some(p) = pool {
+        p.close().await;
+    }
+    tracing::info!("stopped");
+    Ok(())
+}
+
+async fn shutdown() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            s.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}

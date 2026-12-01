@@ -1,0 +1,14 @@
+#!/bin/sh
+# Blocks commits that contain secrets. Enable once per clone:
+#   git config core.hooksPath .githooks
+set -e
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks not installed (brew install gitleaks) - refusing to commit." >&2
+  exit 1
+fi
+gitleaks git --staged --redact --no-banner --config .gitleaks.toml
+# Never commit env files, pmtiles, or anything under data/
+if git diff --cached --name-only | grep -E '(^|/)\.env($|\.)|\.pmtiles$|^data/' | grep -v '\.env\.example$'; then
+  echo "pre-commit: refusing to commit env/data files listed above." >&2
+  exit 1
+fi

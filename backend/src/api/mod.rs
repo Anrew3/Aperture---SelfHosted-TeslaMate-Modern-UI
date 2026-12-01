@@ -1,0 +1,144 @@
+//! HTTP routes.
+
+mod cars;
+mod charges;
+mod drives;
+mod geofences;
+mod heatmap;
+mod misc;
+mod stream;
+
+use axum::{
+    Json, Router,
+    extract::{FromRequest, FromRequestParts, Request, rejection::JsonRejection},
+    http::{HeaderValue, header, request::Parts},
+    middleware,
+    routing::{get, post},
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
+
+use crate::{
+    auth, error::AppError, security, state::AppState, static_files, tiles, time::parse_iso,
+};
+
+/// JSON body extractor that maps rejections to the API error shape.
+pub struct ApiJson<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
+    type Rejection = AppError;
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(ApiJson(v)),
+            Err(e) => Err(json_rejection(e)),
+        }
+    }
+}
+
+fn json_rejection(e: JsonRejection) -> AppError {
+    AppError::new(e.status(), "bad_request", e.body_text())
+}
+
+/// Query extractor that maps rejections to the API error shape.
+pub struct ApiQuery<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = AppError;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        axum::extract::Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Query(v)| ApiQuery(v))
+            .map_err(|e| AppError::bad_request(e.body_text()))
+    }
+}
+
+/// Path id extractor with a JSON error.
+pub struct Id(pub i64);
+
+impl<S: Send + Sync> FromRequestParts<S> for Id {
+    type Rejection = AppError;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let axum::extract::Path(id) = axum::extract::Path::<i64>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| AppError::bad_request("id must be an integer"))?;
+        Ok(Id(id))
+    }
+}
+
+#[derive(Deserialize, Default, Debug)]
+pub struct RangeQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub limit: Option<i64>,
+    pub cursor: Option<String>,
+    pub geofence_id: Option<i64>,
+    pub kind: Option<String>,
+    pub bucket: Option<String>,
+}
+
+pub type Window = (Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>);
+
+impl RangeQuery {
+    pub fn window(&self) -> Result<Window, AppError> {
+        let p = |v: &Option<String>, name: &str| -> Result<_, AppError> {
+            v.as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| parse_iso(s).ok_or_else(|| AppError::bad_request(format!("{name} must be ISO-8601"))))
+                .transpose()
+        };
+        Ok((p(&self.from, "from")?, p(&self.to, "to")?))
+    }
+    pub fn limit(&self) -> Result<i64, AppError> {
+        match self.limit {
+            None => Ok(50),
+            Some(l) if (1..=500).contains(&l) => Ok(l),
+            Some(_) => Err(AppError::bad_request("limit must be 1..500")),
+        }
+    }
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let public = Router::new()
+        .route("/api/v1/health", get(misc::health))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/auth/logout", post(auth::logout));
+
+    let protected = Router::new()
+        .route("/api/v1/settings", get(misc::get_settings).put(misc::put_settings))
+        .route("/api/v1/map/config", get(misc::map_config))
+        .route("/api/v1/cars", get(cars::list))
+        .route("/api/v1/cars/{id}/state", get(cars::state))
+        .route("/api/v1/cars/{id}/summary", get(cars::summary))
+        .route("/api/v1/cars/{id}/departure", get(cars::get_departure).put(cars::put_departure))
+        .route("/api/v1/cars/{id}/drives", get(drives::list))
+        .route("/api/v1/cars/{id}/drives/stats", get(drives::stats))
+        .route("/api/v1/drives/{id}", get(drives::detail))
+        .route("/api/v1/cars/{id}/charges", get(charges::list))
+        .route("/api/v1/cars/{id}/charges/stats", get(charges::stats))
+        .route("/api/v1/charges/{id}", get(charges::detail).patch(charges::patch))
+        .route("/api/v1/geofences", get(geofences::list).post(geofences::create))
+        .route("/api/v1/geofences/impact", post(geofences::impact))
+        .route("/api/v1/geofences/{id}", axum::routing::put(geofences::update).delete(geofences::delete))
+        .route("/api/v1/geofences/{id}/recalculate-costs", post(geofences::recalculate))
+        .route("/api/v1/cars/{id}/heatmap", get(heatmap::heatmap))
+        .route("/api/v1/stream", get(stream::stream))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
+
+    let api = public
+        .merge(protected)
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .fallback(static_files::spa)
+        .layer(CompressionLayer::new());
+
+    // Tiles are not compressed (Range responses must stay byte-exact).
+    let tiles = Router::new()
+        .route("/tiles/{file}", get(tiles::serve))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
+
+    let mut app = tiles.merge(api).with_state(state);
+    for l in security::header_layers() {
+        app = app.layer(l);
+    }
+    app.layer(middleware::from_fn(security::csrf_guard)).layer(TraceLayer::new_for_http())
+}

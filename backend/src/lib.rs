@@ -1,0 +1,26 @@
+//! Aperture: a modern, self-hosted UI backend for TeslaMate.
+
+/// `format!` for SQL built only from trusted fragments (never user input).
+#[macro_export]
+macro_rules! sqlf {
+    ($($t:tt)*) => { ::sqlx::AssertSqlSafe(format!($($t)*)) };
+}
+
+pub mod api;
+pub mod auth;
+pub mod config;
+pub mod cost;
+pub mod db;
+pub mod error;
+pub mod geo;
+pub mod heatmap;
+pub mod mqtt;
+pub mod security;
+pub mod settings;
+pub mod state;
+pub mod static_files;
+pub mod tiles;
+pub mod time;
+
+pub use api::build_router;
+pub use state::AppState;

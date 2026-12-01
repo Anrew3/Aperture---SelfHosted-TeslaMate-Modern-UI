@@ -1,0 +1,15 @@
+/backend/target/
+/web/node_modules/
+/web/dist/
+/data/
+*.pmtiles
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# local secrets
+*.local
+*.key
+*.pem
+secrets/

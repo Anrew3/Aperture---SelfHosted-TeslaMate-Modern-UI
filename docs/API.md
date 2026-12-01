@@ -1,0 +1,191 @@
+# Aperture API v1 — contract
+
+The single source of truth for `backend/` and `web/`. Change it here first.
+
+## Conventions
+- Base path `/api/v1`. JSON, `snake_case` keys. Timestamps are ISO-8601 UTC strings (`"2026-11-30T14:00:00Z"`).
+- **All units are metric** (km, km/h, °C, kWh, kW, Wh/km, bar). The client converts for display.
+- Money is a plain number in the configured currency (`AppSettings.currency`). Unknown cost → `null`.
+- Errors: HTTP 4xx/5xx with body `{ "error": { "code": string, "message": string } }`.
+- Pagination: `?limit=` (default 50, max 500) and `?cursor=` (opaque). Response `{ items, next_cursor: string|null }`.
+- Date filters: `?from=` / `?to=` (ISO-8601, both optional, inclusive/exclusive).
+- Mutating requests (`POST/PUT/PATCH/DELETE`) must send header `X-Aperture: 1` (CSRF guard); otherwise 403.
+- Auth failure → 401 `{error:{code:"unauthorized"}}`.
+
+## Types (TypeScript notation)
+
+```ts
+type ISO = string;
+
+interface Health { status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string }
+
+interface Me { user: string | null; auth_mode: "tailscale" | "password" | "none" }
+
+interface Settings {
+  teslamate: { unit_of_length: "km" | "mi"; unit_of_temperature: "C" | "F"; preferred_range: "ideal" | "rated"; language: string };
+  app: AppSettings;
+}
+interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_default_resolution: number /* 6..11, default 9 */; theme: "system" | "dark" | "light" /* default "light" */ }
+
+interface Car {
+  id: number; name: string | null; model: string | null; trim_badging: string | null;
+  vin: string | null; efficiency: number | null /* kWh/km from cars.efficiency */;
+  exterior_color: string | null; wheel_type: string | null;
+  free_supercharging: boolean;
+  battery_capacity_kwh: number | null; // estimate: from recent charges, (energy_added / ΔSoC%) × 100, median of last 20 with ΔSoC ≥ 20; else null
+}
+
+// Departure planner ("Time to go"), stored in aperture.settings under key `departure:{car_id}`
+interface DeparturePlan {
+  car_id: number; enabled: boolean;
+  time: string /* "HH:MM" local to `timezone` */; days: number[] /* 0=Sun..6=Sat; empty = next occurrence only */;
+  timezone: string /* IANA, sent by the browser */; target_soc: number | null /* null = use charge_limit_soc */;
+}
+// Readiness is computed client-side from LiveState + Car.battery_capacity_kwh:
+// kwh_needed = max(0, target - battery_level)/100 × capacity; eta = now + kwh_needed / charger_power (or time_to_full_charge when target == limit)
+
+// Live state — every field nullable; populated from MQTT topics teslamate/cars/{id}/{field}
+interface LiveState {
+  car_id: number; updated_at: ISO | null;
+  display_name: string | null;
+  state: "online" | "asleep" | "offline" | "driving" | "charging" | "updating" | "suspended" | string | null;
+  since: ISO | null; healthy: boolean | null; version: string | null;
+  update_available: boolean | null; update_version: string | null;
+  latitude: number | null; longitude: number | null; heading: number | null; elevation: number | null;
+  geofence: string | null; shift_state: string | null; speed: number | null; power: number | null;
+  odometer: number | null;
+  battery_level: number | null; usable_battery_level: number | null;
+  est_battery_range_km: number | null; rated_battery_range_km: number | null; ideal_battery_range_km: number | null;
+  plugged_in: boolean | null; charge_port_door_open: boolean | null;
+  charge_energy_added: number | null; charge_limit_soc: number | null;
+  charger_power: number | null; charger_voltage: number | null; charger_actual_current: number | null; charger_phases: number | null;
+  charge_current_request: number | null; charge_current_request_max: number | null;
+  time_to_full_charge: number | null /* hours */; scheduled_charging_start_time: ISO | null;
+  locked: boolean | null; sentry_mode: boolean | null; windows_open: boolean | null; doors_open: boolean | null;
+  trunk_open: boolean | null; frunk_open: boolean | null; is_user_present: boolean | null;
+  is_climate_on: boolean | null; is_preconditioning: boolean | null; inside_temp: number | null; outside_temp: number | null;
+  tpms_pressure_fl: number | null; tpms_pressure_fr: number | null; tpms_pressure_rl: number | null; tpms_pressure_rr: number | null;
+  active_route_destination: string | null; active_route_minutes_to_arrival: number | null;
+  active_route_miles_to_arrival: number | null /* TeslaMate publishes miles; backend ALSO sets km below */;
+  active_route_km_to_arrival: number | null;
+  active_route_energy_at_arrival: number | null /* % SoC */; active_route_traffic_minutes_delay: number | null;
+}
+
+interface CarSummary {
+  car_id: number; odometer_km: number | null;
+  lifetime: { distance_km: number; drives: number; energy_used_kwh: number; charges: number; energy_added_kwh: number; cost: number | null; efficiency_wh_km: number | null };
+  last_30d: { distance_km: number; drives: number; energy_added_kwh: number; cost: number | null; efficiency_wh_km: number | null };
+  last_drive: DriveSummary | null; last_charge: ChargeSummary | null;
+}
+
+interface Place { address: string | null; geofence_id: number | null; geofence_name: string | null; latitude: number | null; longitude: number | null }
+
+interface DriveSummary {
+  id: number; car_id: number; start_date: ISO; end_date: ISO | null; duration_min: number | null;
+  start: Place; end: Place;
+  distance_km: number | null; speed_max: number | null; power_max: number | null; power_min: number | null;
+  start_battery_level: number | null; end_battery_level: number | null;
+  start_range_km: number | null; end_range_km: number | null /* preferred_range */;
+  energy_kwh: number | null /* (start_range - end_range) × car.efficiency */;
+  efficiency_wh_km: number | null; outside_temp_avg: number | null; inside_temp_avg: number | null;
+  ascent: number | null; descent: number | null;
+}
+// Path sample: [lat, lon, unix_ms, speed_kmh|null, power_kw|null, elevation_m|null, battery_level|null]
+type PathPoint = [number, number, number, number | null, number | null, number | null, number | null];
+interface DriveDetail extends DriveSummary { path: PathPoint[] /* downsampled to ≤ 2000 pts */ }
+
+interface ChargeSummary {
+  id: number; car_id: number; start_date: ISO; end_date: ISO | null; duration_min: number | null;
+  place: Place; kind: "ac" | "dc" | null; fast_charger_brand: string | null;
+  energy_added_kwh: number | null; energy_used_kwh: number | null; charger_efficiency: number | null /* added/used 0..1 */;
+  start_battery_level: number | null; end_battery_level: number | null;
+  start_range_km: number | null; end_range_km: number | null;
+  power_max_kw: number | null; outside_temp_avg: number | null;
+  cost: number | null; cost_per_kwh: number | null;
+}
+// Charge sample: [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]
+type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null];
+interface ChargeDetail extends ChargeSummary { samples: ChargePoint[] }
+
+type Bucket = "day" | "week" | "month" | "year";
+
+interface DriveStats {
+  totals: { drives: number; distance_km: number; duration_min: number; energy_kwh: number; efficiency_wh_km: number | null; speed_max: number | null; avg_speed_kmh: number | null };
+  buckets: { start: ISO; drives: number; distance_km: number; duration_min: number; energy_kwh: number; efficiency_wh_km: number | null }[];
+  efficiency_by_temp: { temp_c: number /* bucket floor, 5°C steps */; efficiency_wh_km: number; distance_km: number }[];
+  efficiency_by_speed: { speed_kmh: number /* 10 km/h steps, by drive avg speed */; efficiency_wh_km: number; distance_km: number }[];
+}
+
+interface ChargeStats {
+  totals: { sessions: number; energy_added_kwh: number; energy_used_kwh: number; cost: number | null; avg_cost_per_kwh: number | null; charger_efficiency: number | null; duration_min: number; ac_kwh: number; dc_kwh: number; free_kwh: number };
+  buckets: { start: ISO; sessions: number; energy_added_kwh: number; cost: number | null; ac_kwh: number; dc_kwh: number }[];
+  by_location: { geofence_id: number | null; name: string /* geofence name or address */; sessions: number; energy_added_kwh: number; cost: number | null; cost_per_kwh: number | null }[]; // top 15 by energy
+  soc_start_histogram: { soc: number /* 10% steps */; count: number }[];
+  soc_end_histogram: { soc: number; count: number }[];
+}
+
+interface Geofence {
+  id: number; name: string; latitude: number; longitude: number; radius: number /* m */;
+  billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null;
+  inserted_at: ISO; updated_at: ISO;
+  stats: { charges: number; drives_start: number; drives_end: number };
+}
+interface GeofenceInput { name: string; latitude: number; longitude: number; radius: number; billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null }
+interface GeofenceImpact { // preview of what saving would change
+  charges_matched: number; drives_start_matched: number; drives_end_matched: number;
+  overlaps: { id: number; name: string }[];
+  charges_cost_recalculable: number; // charges inside the fence
+}
+interface RecalcResult { dry_run: boolean; charges_updated: number; total_cost_before: number | null; total_cost_after: number | null; sample: { charge_id: number; before: number | null; after: number | null }[] }
+
+interface HeatCell { h3: string; kwh: number /* consumed, >0 only */; regen_kwh: number; km: number; wh_per_km: number | null; samples: number }
+interface Heatmap { resolution: number; metric: "energy" | "efficiency"; cells: HeatCell[]; max_kwh: number; max_wh_per_km: number | null; drives: number; bounds: [number, number, number, number] | null /* [minLon,minLat,maxLon,maxLat] */ }
+
+interface MapConfig { pmtiles_url: string | null /* e.g. "/tiles/basemap.pmtiles" */; attribution: string | null }
+
+type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full snapshot each time (simple, small)
+```
+
+## Endpoints
+
+| Method | Path | Returns | Notes |
+|---|---|---|---|
+| GET | `/api/v1/health` | `Health` | no auth |
+| GET | `/api/v1/auth/me` | `Me` | |
+| POST | `/api/v1/auth/login` | `Me` | body `{password}`; only in `password` mode; no auth, still requires `X-Aperture` |
+| POST | `/api/v1/auth/logout` | 204 | |
+| GET | `/api/v1/settings` | `Settings` | |
+| PUT | `/api/v1/settings` | `Settings` | body `Partial<AppSettings>` |
+| GET | `/api/v1/map/config` | `MapConfig` | |
+| GET | `/api/v1/cars` | `Car[]` | |
+| GET | `/api/v1/cars/:id/state` | `LiveState` | MQTT cache; falls back to latest DB position/state |
+| GET | `/api/v1/cars/:id/summary` | `CarSummary` | |
+| GET | `/api/v1/cars/:id/departure` | `DeparturePlan` | defaults `{enabled:false,time:"08:00",days:[1,2,3,4,5],timezone:"UTC",target_soc:null}` |
+| PUT | `/api/v1/cars/:id/departure` | `DeparturePlan` | body `DeparturePlan` minus `car_id`; validate time/days/soc 1..100 |
+| GET | `/api/v1/stream` | SSE | `event: state`, `data: LiveEvent`; 15 s keep-alive comments |
+| GET | `/api/v1/cars/:id/drives` | `Page<DriveSummary>` | `from,to,limit,cursor,geofence_id` newest first |
+| GET | `/api/v1/cars/:id/drives/stats` | `DriveStats` | `from,to,bucket` (default `month`) |
+| GET | `/api/v1/drives/:id` | `DriveDetail` | |
+| GET | `/api/v1/cars/:id/charges` | `Page<ChargeSummary>` | `from,to,limit,cursor,geofence_id,kind` |
+| GET | `/api/v1/cars/:id/charges/stats` | `ChargeStats` | `from,to,bucket` |
+| GET | `/api/v1/charges/:id` | `ChargeDetail` | |
+| PATCH | `/api/v1/charges/:id` | `ChargeSummary` | body `{cost: number|null}` |
+| GET | `/api/v1/geofences` | `Geofence[]` | |
+| POST | `/api/v1/geofences` | `Geofence` | body `GeofenceInput`; assigns geofence to drives/charges whose position is inside and which have none |
+| PUT | `/api/v1/geofences/:id` | `Geofence` | body `GeofenceInput`; reassigns membership (clears rows no longer inside, sets rows now inside & unassigned) |
+| DELETE | `/api/v1/geofences/:id` | 204 | nulls references first (same as TeslaMate) |
+| POST | `/api/v1/geofences/impact` | `GeofenceImpact` | body `GeofenceInput & {id?: number}`; read-only preview |
+| POST | `/api/v1/geofences/:id/recalculate-costs` | `RecalcResult` | body `{dry_run: boolean, only_empty: boolean}` |
+| GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
+| GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
+| GET | `/*` | SPA | `index.html` fallback for client routes |
+
+## Implementation notes (backend, binding)
+- `POST /geofences` returns **201**.
+- Geofence PUT/DELETE: rows that leave a fence are moved to the nearest *other* containing geofence, else set to NULL (TeslaMate's own behaviour).
+- Free supercharging applies when the session's `fast_charger_type` starts with `Tesla` and `car_settings.free_supercharging` is on.
+- Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404).
+- In password mode `Me.user` is `"admin"`.
+- The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
+- TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
+- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). `APERTURE_ALLOW_NON_LOOPBACK=1` is required for tailscale/none auth on a non-loopback bind.
