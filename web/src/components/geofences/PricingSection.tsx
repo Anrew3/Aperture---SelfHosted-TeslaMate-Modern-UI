@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { NavArrowDown, Plus, Trash } from 'iconoir-react'
 import type { BillingType, Rate, RateRule, RateSchedule, Weekday } from '@/api/types'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { Button } from '@/components/ui/button'
@@ -581,14 +581,14 @@ function RuleRow({
           </span>
         </span>
         <span className="shrink-0 text-[12px] tabular text-muted">{rateLabel(rule.rate, currency)}</span>
-        <ChevronDown className={cn('size-4 shrink-0 text-subtle transition-transform', open && 'rotate-180')} />
+        <NavArrowDown className={cn('size-4 shrink-0 text-subtle transition-transform', open && 'rotate-180')} />
       </button>
       {open ? (
         <div className="space-y-3 border-t border-line px-3 pb-3 pt-3">
           <div className="flex items-center gap-2">
             <Input aria-label="Rule name" value={rule.name} maxLength={60} onChange={(e) => onChange({ ...rule, name: e.target.value })} className="h-9 text-sm" />
             <Button type="button" variant="ghost" size="icon" className="text-danger hover:text-danger" onClick={onRemove} aria-label="Delete rule">
-              <Trash2 />
+              <Trash />
             </Button>
           </div>
           <div className="grid grid-cols-[40px_1fr_auto] items-center gap-2 text-xs text-muted">

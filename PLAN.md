@@ -125,7 +125,7 @@ The backend never runs DDL against TeslaMate's schema and never touches `tokens`
 - **React 19 + TypeScript + Vite**, **TanStack Router** (file routes) + **TanStack Query**,
   **Tailwind CSS v4**, Radix-based primitives (shadcn-style, copied in rather than installed from a CDN),
   **ECharts** (charts), **MapLibre GL** + **pmtiles** + **deck.gl `H3HexagonLayer`** (heat map),
-  **lucide-react** icons, self-hosted **Inter** + **JetBrains Mono** via `@fontsource`.
+  **iconoir-react** icons (Iconoir, MIT), self-hosted **Inter** + **JetBrains Mono** via `@fontsource`.
 - **Visual direction:** modelled on the **Ubiquiti UniFi** web UI and **Pangolin**. Light mode is pure white and dark mode pure black,
   with hairline borders, UniFi blue (`#006FFF`) as the accent, and green/amber/red reserved for status. Layout is compact and table-friendly, using Inter
   with tabular numerals. There is no car illustration: the dashboard is a status header, an SoC bar, the map and status rows.

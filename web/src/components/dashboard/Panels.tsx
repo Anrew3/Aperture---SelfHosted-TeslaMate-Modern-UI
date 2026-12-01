@@ -1,6 +1,4 @@
-import {
-  BatteryCharging, Cpu, DoorOpen, Eye, Fan, Lock, PackageOpen, PanelTop, Plug, Thermometer, Unlock, Zap,
-} from 'lucide-react'
+import { AirConditioner, AppWindow, BatteryCharging, Cpu, EvPlug, Eye, Flash, HomeSimpleDoor, Lock, LockSlash, Package, TemperatureHigh } from 'iconoir-react'
 import type { ReactNode } from 'react'
 import type { LiveState } from '@/api/types'
 import { Card, CardHeader } from '@/components/ui/card'
@@ -32,13 +30,13 @@ export function VehicleStatusCard({ s, units }: { s: LiveState; units: Units }) 
     <Card data-reveal>
       <CardHeader eyebrow="Vehicle" title="Status" />
       <div className="divide-y divide-line px-6 pb-3 pt-2">
-        <StatusRow icon={s.locked === false ? <Unlock /> : <Lock />} label="Locks" value={s.locked == null ? '—' : s.locked ? 'Locked' : 'Unlocked'} dot={s.locked == null ? 'off' : s.locked ? 'ok' : 'warn'} />
-        <StatusRow icon={<DoorOpen />} label="Doors" value={openText(s.doors_open)} dot={openDot(s.doors_open)} />
-        <StatusRow icon={<PanelTop />} label="Windows" value={openText(s.windows_open)} dot={openDot(s.windows_open)} />
-        <StatusRow icon={<PackageOpen />} label="Trunk · Frunk" value={`${openText(s.trunk_open)} · ${openText(s.frunk_open)}`} dot={s.trunk_open || s.frunk_open ? 'warn' : s.trunk_open == null && s.frunk_open == null ? 'off' : 'ok'} />
+        <StatusRow icon={s.locked === false ? <LockSlash /> : <Lock />} label="Locks" value={s.locked == null ? '—' : s.locked ? 'Locked' : 'Unlocked'} dot={s.locked == null ? 'off' : s.locked ? 'ok' : 'warn'} />
+        <StatusRow icon={<HomeSimpleDoor />} label="Doors" value={openText(s.doors_open)} dot={openDot(s.doors_open)} />
+        <StatusRow icon={<AppWindow />} label="Windows" value={openText(s.windows_open)} dot={openDot(s.windows_open)} />
+        <StatusRow icon={<Package />} label="Trunk · Frunk" value={`${openText(s.trunk_open)} · ${openText(s.frunk_open)}`} dot={s.trunk_open || s.frunk_open ? 'warn' : s.trunk_open == null && s.frunk_open == null ? 'off' : 'ok'} />
         <StatusRow icon={<Eye />} label="Sentry mode" value={s.sentry_mode == null ? '—' : s.sentry_mode ? 'On' : 'Off'} dot={s.sentry_mode ? 'danger' : 'off'} />
-        <StatusRow icon={<Fan />} label="Climate" value={s.is_preconditioning ? 'Preconditioning' : s.is_climate_on ? 'On' : 'Off'} dot={s.is_climate_on || s.is_preconditioning ? 'info' : 'off'} />
-        <StatusRow icon={<Thermometer />} label="Inside · Outside" value={`${fmt.temp(s.inside_temp, units)} · ${fmt.temp(s.outside_temp, units)}`} />
+        <StatusRow icon={<AirConditioner />} label="Climate" value={s.is_preconditioning ? 'Preconditioning' : s.is_climate_on ? 'On' : 'Off'} dot={s.is_climate_on || s.is_preconditioning ? 'info' : 'off'} />
+        <StatusRow icon={<TemperatureHigh />} label="Inside · Outside" value={`${fmt.temp(s.inside_temp, units)} · ${fmt.temp(s.outside_temp, units)}`} />
         <StatusRow icon={<Cpu />} label="Software" value={s.update_available ? <span className="text-accent">{s.version ?? '—'} → {s.update_version ?? 'update'}</span> : (s.version ?? '—')} dot={s.update_available ? 'info' : s.version ? 'ok' : 'off'} />
       </div>
     </Card>
@@ -81,8 +79,8 @@ export function ChargingCard({ s }: { s: LiveState }) {
         action={charging ? <Badge tone="ok">Charging</Badge> : s.plugged_in ? <Badge tone="accent">Plugged in</Badge> : <Badge>Unplugged</Badge>}
       />
       <div className="divide-y divide-line px-6 pb-3 pt-2">
-        <StatusRow icon={<Zap />} label="Power" value={`${num(s.charger_power ?? 0)} kW${s.charger_phases ? ` · ${s.charger_phases}φ` : ''}`} dot={charging ? 'ok' : 'off'} />
-        <StatusRow icon={<Plug />} label="Voltage · Current" value={`${num(s.charger_voltage)} V · ${num(s.charger_actual_current)} A`} />
+        <StatusRow icon={<Flash />} label="Power" value={`${num(s.charger_power ?? 0)} kW${s.charger_phases ? ` · ${s.charger_phases}φ` : ''}`} dot={charging ? 'ok' : 'off'} />
+        <StatusRow icon={<EvPlug />} label="Voltage · Current" value={`${num(s.charger_voltage)} V · ${num(s.charger_actual_current)} A`} />
         <StatusRow icon={<BatteryCharging />} label="Energy added" value={fmt.kwh(s.charge_energy_added, 2)} />
         <StatusRow icon={<BatteryCharging />} label="Charge limit" value={fmt.pct(s.charge_limit_soc)} />
         <StatusRow icon={<BatteryCharging />} label="Time to full" value={s.time_to_full_charge ? `${duration(s.time_to_full_charge * 60)} · ${clockTime(now + s.time_to_full_charge * 3600_000)}` : '—'} />

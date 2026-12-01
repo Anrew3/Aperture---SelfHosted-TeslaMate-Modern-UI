@@ -9,7 +9,7 @@ import { AppShell } from '@/components/layout/AppShell'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { EmptyState } from '@/components/ui/states'
 import { Button } from '@/components/ui/button'
-import { Compass } from 'lucide-react'
+import { Compass } from 'iconoir-react'
 import { configureMotion, useReducedMotion } from '@/hooks/useMotion'
 
 // GitHub Pages demo only; compiled out of the normal build (VITE_DEMO is '' there).

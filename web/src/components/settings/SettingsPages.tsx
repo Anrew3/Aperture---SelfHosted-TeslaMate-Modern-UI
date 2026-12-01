@@ -1,7 +1,7 @@
 // Settings v2 (iOS-style): the root list with search, and every drill-down page.
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } from 'react'
-import { ChevronLeft, Hexagon, LogOut, Search, X } from 'lucide-react'
+import { Hexagon, LogOut, NavArrowLeft, Search, ShieldCheck, Xmark } from 'iconoir-react'
 import { api } from '@/api/client'
 import { useHealth, useMe, useSecurity, useSettings, useUpdateSettings } from '@/api/queries'
 import type { AppSettings } from '@/api/types'
@@ -47,7 +47,7 @@ function PageTitle({ id, advanced }: { id?: SectionId; advanced?: boolean }) {
       {id ? (
         <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-[15px]" data-breadcrumb>
           <Link to={backTo as '/'} className="-ml-1.5 inline-flex items-center gap-0.5 rounded-full px-1.5 py-1 text-link hover:bg-elev sm:hidden" aria-label={`Back to ${backLabel}`}>
-            <ChevronLeft className="size-5" /> {backLabel}
+            <NavArrowLeft className="size-5" /> {backLabel}
           </Link>
           <ol className="hidden items-center gap-1 text-muted sm:flex">
             <li>
@@ -140,7 +140,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (v: string)
       />
       {value ? (
         <button type="button" aria-label="Clear search" onClick={() => (onChange(''), ref.current?.focus())} className="absolute right-2.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-subtle text-bg">
-          <X className="size-3" />
+          <Xmark className="size-3" />
         </button>
       ) : null}
     </div>
@@ -190,7 +190,7 @@ function RootList() {
                 <span className="block truncate text-[19px] font-semibold">{me.data?.user ?? 'Not signed in'}</span>
                 <span className="block truncate text-[13px] text-subtle">{me.data ? `Account · ${ssoProviderName(me.data.auth_mode)}` : 'Account'}</span>
               </span>
-              <ChevronLeft className="size-4 rotate-180 text-subtle" aria-hidden />
+              <NavArrowLeft className="size-4 rotate-180 text-subtle" aria-hidden />
             </Link>
           </SettingsGroup>
         ) : (
@@ -521,10 +521,7 @@ export function UltraSecureShield({ className }: { className?: string }) {
       aria-label={sec.data.locked ? 'Ultra Secure Mode is on (locked)' : 'Ultra Secure Mode is on'}
       title={sec.data.locked ? 'Ultra Secure Mode (locked by APERTURE_ULTRA_SECURE)' : 'Ultra Secure Mode is on'}
     >
-      <svg viewBox="0 0 24 24" className="size-[18px]" aria-hidden>
-        <path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.1 8.6 7.5 10 4.4-1.4 7.5-5.4 7.5-10V5.4L12 2.5Z" fill="currentColor" />
-        <path d="m8.6 12.1 2.4 2.4 4.4-4.6" fill="none" stroke="var(--bg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <ShieldCheck className="size-[18px]" strokeWidth={1.75} aria-hidden />
     </Link>
   )
 }

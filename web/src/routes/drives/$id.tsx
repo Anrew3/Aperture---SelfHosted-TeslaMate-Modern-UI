@@ -2,7 +2,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useRef, useState } from 'react'
 import { TripsLayer } from '@deck.gl/geo-layers'
 import { ScatterplotLayer } from '@deck.gl/layers'
-import { ArrowLeft, ArrowRight, BatteryMedium, Clock, Gauge, Leaf, Play, Route as RouteIcon, Thermometer, Zap } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Battery50, Clock, DashboardSpeed, Flash, Leaf, PathArrow as RouteIcon, Play, TemperatureHigh } from 'iconoir-react'
 import { useDrive, useDriveFsd } from '@/api/queries'
 import type { DriveDetail, DriveFsd, PathPoint } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -68,10 +68,10 @@ function DriveBody({ d, units }: { d: DriveDetail; units: Units }) {
       <section className="grid grid-cols-2 gap-5 lg:grid-cols-6">
         <StatTile label="Distance" icon={<RouteIcon />} value={d.distance_km != null ? distance(d.distance_km, units.length) : null} format={(v) => num(v, 1)} unit={distanceLabel(units.length)} />
         <StatTile label="Duration" icon={<Clock />} value={d.duration_min} format={(v) => duration(v)} />
-        <StatTile label="Energy" icon={<Zap />} value={d.energy_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--dc)" />
+        <StatTile label="Energy" icon={<Flash />} value={d.energy_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--dc)" />
         <StatTile label="Efficiency" icon={<Leaf />} value={d.efficiency_wh_km != null ? efficiency(d.efficiency_wh_km, units.length) : null} format={(v) => num(v)} unit={effLabel(units.length)} glow="var(--charge)" />
-        <StatTile label="Max speed" icon={<Gauge />} value={d.speed_max != null ? speed(d.speed_max, units.length) : null} format={(v) => num(v)} unit={speedLabel(units.length)} sub={d.power_max != null ? `peak ${fmt.kw(d.power_max)} · regen ${fmt.kw(d.power_min != null ? -d.power_min : null)}` : undefined} />
-        <StatTile label="Battery" icon={<BatteryMedium />} value={d.end_battery_level} format={(v) => `${num(v)}%`} sub={`from ${fmt.pct(d.start_battery_level)} · ${fmt.temp(d.outside_temp_avg, units, 0)} outside`} glow="var(--accent-2)" />
+        <StatTile label="Max speed" icon={<DashboardSpeed />} value={d.speed_max != null ? speed(d.speed_max, units.length) : null} format={(v) => num(v)} unit={speedLabel(units.length)} sub={d.power_max != null ? `peak ${fmt.kw(d.power_max)} · regen ${fmt.kw(d.power_min != null ? -d.power_min : null)}` : undefined} />
+        <StatTile label="Battery" icon={<Battery50 />} value={d.end_battery_level} format={(v) => `${num(v)}%`} sub={`from ${fmt.pct(d.start_battery_level)} · ${fmt.temp(d.outside_temp_avg, units, 0)} outside`} glow="var(--accent-2)" />
       </section>
       <Card data-reveal>
         <CardHeader
@@ -80,7 +80,7 @@ function DriveBody({ d, units }: { d: DriveDetail; units: Units }) {
           subtitle="Hover to compare; pinch or scroll to zoom"
           action={
             <span className="hidden items-center gap-1 text-xs text-subtle sm:inline-flex">
-              <Thermometer className="size-3.5" /> {fmt.temp(d.inside_temp_avg, units, 0)} cabin
+              <TemperatureHigh className="size-3.5" /> {fmt.temp(d.inside_temp_avg, units, 0)} cabin
             </span>
           }
         />

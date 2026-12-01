@@ -2,7 +2,7 @@
 // Loaded lazily from the root route, so it is not part of the normal build.
 import * as P from '@radix-ui/react-popover'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowUpRight, Settings, Undo, Xmark } from 'iconoir-react'
 import { useState, type ReactNode } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { useMaybeApp } from '@/hooks/app'
@@ -118,7 +118,7 @@ export function DemoControls() {
           aria-label="Demo controls"
           className="fixed bottom-[calc(env(safe-area-inset-bottom)+76px)] left-4 z-40 inline-flex items-center gap-1.5 rounded-full border border-line bg-bg/90 px-3.5 py-2 text-[13px] font-medium shadow-pop backdrop-blur-xl transition-transform hover:scale-[1.03] md:bottom-6 md:left-6"
         >
-          <SlidersHorizontal className="size-4" />
+          <Settings className="size-4" />
           Demo
         </button>
       </P.Trigger>
@@ -137,7 +137,7 @@ export function DemoControls() {
               <div className="text-[12px] text-subtle">Sample data in this tab only. Reload to start over.</div>
             </div>
             <P.Close className="grid size-7 shrink-0 place-items-center rounded-full bg-elev text-muted hover:text-fg" aria-label="Close">
-              <X className="size-3.5" />
+              <Xmark className="size-3.5" />
             </P.Close>
           </div>
 
@@ -204,7 +204,7 @@ export function DemoControls() {
               Simulate session expiry
             </button>
             <button type="button" onClick={reset} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[13px] font-medium text-link hover:bg-elev">
-              <RotateCcw className="size-3.5" />
+              <Undo className="size-3.5" />
               Reset demo
             </button>
           </div>

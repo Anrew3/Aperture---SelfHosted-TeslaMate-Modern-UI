@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, BatteryCharging, Building2, Info, Loader2, MapPin, MousePointerClick, Route as RouteIcon, Search, Zap } from 'lucide-react'
+import { ArrowLeft, BatteryCharging, Building, CursorPointer, Flash, InfoCircle, MapPin, PathArrow as RouteIcon, Search, SystemRestart } from 'iconoir-react'
 import { useCarState, useDrivesInfinite, usePlaceSearch, useRangePrediction } from '@/api/queries'
 import type { RangePrediction, RangeRequestQuery } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -70,7 +70,7 @@ export function RangePlanner({ dest, onDest, pickOnMap, onResult, className }: {
           <div className="text-xs font-semibold uppercase tracking-[0.02em] text-muted">To</div>
           <div className="truncate text-[17px] font-semibold">{dest.label ?? p.data?.destination.label ?? 'Dropped pin'}</div>
         </div>
-        {p.isFetching ? <Loader2 className="size-4 animate-spin text-muted" /> : null}
+        {p.isFetching ? <SystemRestart className="size-4 animate-spin text-muted" /> : null}
       </div>
 
       {p.isError ? (
@@ -122,7 +122,7 @@ function DestinationPicker({ onPick, pickOnMap, className }: { onPick: (d: Range
       </div>
       {pickOnMap ? (
         <div className="flex items-center gap-2 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-accent">
-          <MousePointerClick className="size-4 shrink-0" /> Or click anywhere on the map.
+          <CursorPointer className="size-4 shrink-0" /> Or click anywhere on the map.
         </div>
       ) : null}
       <AnimatedTabs size="sm" ariaLabel="Destination source" value={tab} onChange={setTab} options={[{ value: 'places', label: 'Places' }, { value: 'drives', label: 'Recent drives' }]} />
@@ -133,7 +133,7 @@ function DestinationPicker({ onPick, pickOnMap, className }: { onPick: (d: Range
           ) : places.data?.length ? (
             places.data.map((h) => (
               <button key={`${h.kind}${h.id}`} type="button" className={row} onClick={() => onPick({ kind: h.kind, id: h.id, label: h.label })}>
-                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-sunken text-muted">{h.kind === 'geofence' ? <MapPin className="size-4" /> : <Building2 className="size-4" />}</span>
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-sunken text-muted">{h.kind === 'geofence' ? <MapPin className="size-4" /> : <Building className="size-4" />}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-medium">{h.label}</span>
                   <span className="text-xs text-subtle">{h.kind === 'geofence' ? 'Geofence' : 'Past destination'}{h.visits ? ` · ${h.visits} visit${h.visits === 1 ? '' : 's'}` : ''}</span>
@@ -201,7 +201,7 @@ export function RangeResult({ p }: { p: RangePrediction }) {
       {p.chargers.length ? (
         <div className="rounded-xl bg-elev p-4">
           <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
-            <Zap className="size-4 text-accent" /> DC chargers you’ve used on the way
+            <Flash className="size-4 text-accent" /> DC chargers you’ve used on the way
           </div>
           <ul className="space-y-2">
             {p.chargers.map((c) => (
@@ -218,7 +218,7 @@ export function RangeResult({ p }: { p: RangePrediction }) {
 
       <div>
         <Button variant="ghost" size="sm" onClick={() => setMore((m) => !m)} aria-expanded={more} className="-ml-3">
-          <Info /> How this is estimated
+          <InfoCircle /> How this is estimated
         </Button>
         {more ? (
           <div className="mt-2 space-y-3 rounded-xl bg-elev p-4 text-sm">

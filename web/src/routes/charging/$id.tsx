@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ArrowLeft, BatteryCharging, Check, Clock, Gauge, Pencil, Percent, Thermometer, X, Zap } from 'lucide-react'
+import { ArrowLeft, BatteryCharging, Check, Clock, DashboardSpeed, EditPencil, Flash, Percentage, TemperatureHigh, Xmark } from 'iconoir-react'
 import { useCharge, useUpdateChargeCost } from '@/api/queries'
 import type { ChargeDetail, ChargePoint } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -65,11 +65,11 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
       <div className="grid gap-5 lg:grid-cols-[1fr_360px] lg:items-start">
         <section className="grid grid-cols-2 gap-5 md:grid-cols-3">
           <StatTile label="Energy added" icon={<BatteryCharging />} value={c.energy_added_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--charge)" sub={c.energy_used_kwh != null ? `${fmt.kwh(c.energy_used_kwh)} drawn` : undefined} />
-          <StatTile label="Charger efficiency" icon={<Percent />} value={c.charger_efficiency != null ? c.charger_efficiency * 100 : null} format={(v) => `${num(v)}%`} />
-          <StatTile label="Peak power" icon={<Zap />} value={c.power_max_kw} format={(v) => num(v)} unit="kW" glow="var(--dc)" />
-          <StatTile label="Battery" icon={<Gauge />} value={c.end_battery_level} format={(v) => `${num(v)}%`} sub={`from ${fmt.pct(c.start_battery_level)} · +${fmt.dist(c.end_range_km != null && c.start_range_km != null ? c.end_range_km - c.start_range_km : null, units)}`} />
+          <StatTile label="Charger efficiency" icon={<Percentage />} value={c.charger_efficiency != null ? c.charger_efficiency * 100 : null} format={(v) => `${num(v)}%`} />
+          <StatTile label="Peak power" icon={<Flash />} value={c.power_max_kw} format={(v) => num(v)} unit="kW" glow="var(--dc)" />
+          <StatTile label="Battery" icon={<DashboardSpeed />} value={c.end_battery_level} format={(v) => `${num(v)}%`} sub={`from ${fmt.pct(c.start_battery_level)} · +${fmt.dist(c.end_range_km != null && c.start_range_km != null ? c.end_range_km - c.start_range_km : null, units)}`} />
           <StatTile label="Duration" icon={<Clock />} value={c.duration_min} format={(v) => duration(v)} />
-          <StatTile label="Outside" icon={<Thermometer />} value={c.outside_temp_avg} format={(v) => fmt.temp(v, units)} />
+          <StatTile label="Outside" icon={<TemperatureHigh />} value={c.outside_temp_avg} format={(v) => fmt.temp(v, units)} />
         </section>
         <div className="flex flex-col gap-5">
           <CostEditor c={c} units={units} />
@@ -104,7 +104,7 @@ function CostEditor({ c, units }: { c: ChargeDetail; units: Units }) {
   }
   return (
     <Card data-reveal className="flex flex-col">
-      <CardHeader eyebrow="Cost" title="This session" action={!editing ? <Button variant="ghost" size="sm" onClick={() => { setValue(c.cost != null ? String(c.cost) : ''); setEditing(true) }}><Pencil /> Edit</Button> : null} />
+      <CardHeader eyebrow="Cost" title="This session" action={!editing ? <Button variant="ghost" size="sm" onClick={() => { setValue(c.cost != null ? String(c.cost) : ''); setEditing(true) }}><EditPencil /> Edit</Button> : null} />
       <CardBody className="flex flex-1 flex-col justify-between gap-4">
         {!editing ? (
           <div>
@@ -132,7 +132,7 @@ function CostEditor({ c, units }: { c: ChargeDetail; units: Units }) {
                 <Check /> {m.isPending ? 'Saving…' : 'Save'}
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
-                <X /> Cancel
+                <Xmark /> Cancel
               </Button>
               <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => setValue('0')}>
                 Mark free

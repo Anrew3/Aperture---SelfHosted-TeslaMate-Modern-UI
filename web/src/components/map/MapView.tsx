@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type Reac
 import * as maplibregl from 'maplibre-gl'
 import { MapboxOverlay } from '@deck.gl/mapbox'
 import type { Layer, PickingInfo } from '@deck.gl/core'
-import { Compass, LocateFixed, Minus, Plus } from 'lucide-react'
+import { Compass, Minus, Plus, Position } from 'iconoir-react'
 import { useMapConfig } from '@/api/queries'
 import { useApp } from '@/hooks/app'
 import { useReducedMotion } from '@/hooks/useMotion'
@@ -174,7 +174,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
                     if (mapRef.current) fitCamera(mapRef.current, fitTo, fitPadding, pitch, reduced)
                   }}
                 >
-                  <LocateFixed />
+                  <Position />
                 </MapBtn>
               </>
             ) : null}

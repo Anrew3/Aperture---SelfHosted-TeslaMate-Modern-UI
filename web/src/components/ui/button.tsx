@@ -1,7 +1,7 @@
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { NavArrowRight } from 'iconoir-react'
 import { cn } from '@/lib/utils'
 
 /** Apple-style pill buttons. */
@@ -41,7 +41,7 @@ export function ChevronLink({ className, children, ...props }: AnchorHTMLAttribu
   return (
     <a className={cn('inline-flex items-center gap-0.5 text-[15px] text-link hover:underline', className)} {...props}>
       {children}
-      <ChevronRight className="size-4" />
+      <NavArrowRight className="size-4" />
     </a>
   )
 }

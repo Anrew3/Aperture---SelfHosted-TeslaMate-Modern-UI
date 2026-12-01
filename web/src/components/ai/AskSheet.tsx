@@ -1,6 +1,6 @@
 import * as D from '@radix-ui/react-dialog'
 import { Link } from '@tanstack/react-router'
-import { ArrowUp, Check, Loader2, SquarePen, Square, X, AlertCircle } from 'lucide-react'
+import { ArrowUp, Check, Edit, Flash, Square, SystemRestart, WarningCircle, Xmark } from 'iconoir-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { qk, useAiSettings, useProposalAction } from '@/api/queries'
@@ -24,7 +24,7 @@ export const SUGGESTED_PROMPTS = [
 function ToolChip({ label, ok }: { label: string; ok: boolean | null }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-elev px-2 py-0.5 text-[11px] text-muted" data-tool-chip>
-      {ok === null ? <Loader2 className="size-3 animate-spin" /> : ok ? <Check className="size-3 text-ok" /> : <AlertCircle className="size-3 text-warn" />}
+      {ok === null ? <SystemRestart className="size-3 animate-spin" /> : ok ? <Check className="size-3 text-ok" /> : <WarningCircle className="size-3 text-warn" />}
       used tool: {label}
     </span>
   )
@@ -183,10 +183,10 @@ export function AskSheet() {
               </D.Description>
             </div>
             <button type="button" onClick={newChat} className="grid size-8 place-items-center rounded-full text-muted hover:bg-sunken hover:text-fg" aria-label="New chat" title="New chat">
-              <SquarePen className="size-4" />
+              <Edit className="size-4" />
             </button>
             <D.Close className="grid size-8 place-items-center rounded-full bg-sunken text-muted hover:text-fg" aria-label="Close">
-              <X className="size-4" />
+              <Xmark className="size-4" />
             </D.Close>
           </div>
 
@@ -205,7 +205,7 @@ export function AskSheet() {
             ) : turns.length === 0 ? (
               <div className="pt-6">
                 <IonMark size={48} />
-                <div className="mt-4 text-[24px] font-semibold leading-tight tracking-[-0.02em]">Hi, I’m Ion ⚡</div>
+                <div className="mt-4 text-[24px] font-semibold leading-tight tracking-[-0.02em]">Hi, I’m Ion <Flash className="inline-block size-[22px] -translate-y-px align-baseline text-accent" aria-hidden /></div>
                 <p className="mt-1 text-[15px] text-muted">Ask about your drives, charging and costs. I can propose fixes; you approve them.</p>
                 <div className="mt-5 flex flex-col items-start gap-2">
                   {SUGGESTED_PROMPTS.map((p) => (

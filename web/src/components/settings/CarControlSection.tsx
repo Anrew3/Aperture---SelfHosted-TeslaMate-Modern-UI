@@ -1,4 +1,4 @@
-import { Eye } from 'lucide-react'
+import { Eye } from 'iconoir-react'
 import { useCarControl, useCommandLog } from '@/api/queries'
 import type { CarCommandName, CommandLogEntry } from '@/api/types'
 import { SettingsGroup } from './ios'

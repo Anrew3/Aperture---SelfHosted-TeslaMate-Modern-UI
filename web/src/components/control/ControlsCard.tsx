@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { BatteryCharging, Fan, Lightbulb, Lock, Megaphone, Plug, Power, Unlock } from 'lucide-react'
+import { AirConditioner, BatteryCharging, EvPlug, LightBulb, Lock, LockSlash, Megaphone, SystemShut } from 'iconoir-react'
 import type { CarCommandName, LiveState } from '@/api/types'
 import { useCarControl } from '@/api/queries'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
@@ -102,7 +102,7 @@ export function ControlsCard({ commands, state: s, carId, carName }: { commands:
             {can('auto_conditioning_start') || can('auto_conditioning_stop') ? (
               <ToggleRow
                 id="ctl-climate"
-                icon={<Fan />}
+                icon={<AirConditioner />}
                 label="Climate"
                 sub={s?.inside_temp != null ? `Inside ${Math.round(s.inside_temp)}°C${climateOn ? ' · on' : ''}` : climateOn ? 'On' : 'Off'}
                 checked={climateOn}
@@ -113,7 +113,7 @@ export function ControlsCard({ commands, state: s, carId, carName }: { commands:
             {can('door_lock') || can('door_unlock') ? (
               <ToggleRow
                 id="ctl-lock"
-                icon={locked ? <Lock /> : <Unlock />}
+                icon={locked ? <Lock /> : <LockSlash />}
                 label="Locked"
                 sub={locked ? 'Doors locked' : 'Unlocked'}
                 checked={locked}
@@ -124,7 +124,7 @@ export function ControlsCard({ commands, state: s, carId, carName }: { commands:
             {can('charge_port_door_open') || can('charge_port_door_close') ? (
               <div className="flex items-center gap-3.5 py-3.5">
                 <div className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-muted [&_svg]:size-[18px]">
-                  <Plug />
+                  <EvPlug />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[15px] font-medium">Charge port</div>
@@ -174,12 +174,12 @@ export function ControlsCard({ commands, state: s, carId, carName }: { commands:
               <div className="mt-4 flex flex-wrap gap-2">
                 {can('wake_up') ? (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask({ command: 'wake_up' })}>
-                    <Power /> Wake
+                    <SystemShut /> Wake
                   </Button>
                 ) : null}
                 {can('flash_lights') ? (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => ask({ command: 'flash_lights' })}>
-                    <Lightbulb /> Flash
+                    <LightBulb /> Flash
                   </Button>
                 ) : null}
                 {can('honk_horn') ? (
