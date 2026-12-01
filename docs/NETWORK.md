@@ -113,4 +113,8 @@ example allowlist must stay a subset of the allowlist in `egress.rs`; `scripts/c
 - **No vehicle controls.** Car control is disabled before any TeslaMateApi variable is read, whatever `APERTURE_CAR_CONTROL` says and whichever image you run.
 - **It can't be turned off from Settings.** `/api/v1/health` reports `egress.internet_access=false` and `egress.ultra_secure_locked=true`, and the startup log says so.
 
-Internal services (TeslaMate DB/MQTT, ntfy, a local AI model) keep working. Without the env var, Settings can switch internet access off at runtime (`egress::set_internet_access`).
+Internal services (TeslaMate DB/MQTT, ntfy, a local AI model) keep working. Without the env var, **Settings → Privacy & Security** has the same switch: Ultra Secure Mode, plus separate Internet
+Access and Vehicle Controls switches. They are stored in `aperture.settings` (`security`) and applied at startup and on
+every change (`egress::set_internet_access(!ultra_secure && internet_access)` and the vehicle-controls gate in
+`backend/src/control`). Turning Ultra Secure on is instant; turning it off needs a confirmation. See docs/API.md
+"Ultra Secure Mode".

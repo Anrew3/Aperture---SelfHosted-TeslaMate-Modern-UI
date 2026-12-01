@@ -194,7 +194,7 @@ export function AskSheet() {
                 <p className="mx-auto mt-1 max-w-[300px] text-sm text-muted">
                   {!s.enabled ? 'Turn on Ion and choose an AI provider in Settings.' : 'Add an API key (or a local model server) in Settings.'}
                 </p>
-                <Link to="/settings" hash="ion" onClick={() => setOpen(false)} className="mt-4 inline-flex text-sm text-link hover:underline">
+                <Link to="/settings/$section" params={{ section: 'ion' }} onClick={() => setOpen(false)} className="mt-4 inline-flex text-sm text-link hover:underline">
                   Open Settings
                 </Link>
               </div>

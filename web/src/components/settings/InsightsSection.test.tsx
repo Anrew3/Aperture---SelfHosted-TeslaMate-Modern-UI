@@ -53,10 +53,10 @@ function render(s: InsightSettings, unit: 'km' | 'mi', key: Partial<FuelStatus['
   return renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(AppProvider, null, createElement(InsightsSection))))
 }
 
-describe('Settings → Cost savings vs. petrol', () => {
+describe('Settings → Savings vs. gas', () => {
   it('shows the auto comparison in MPG and both price sources; online data is off by default', () => {
     const html = render(DEFAULT_INSIGHT_SETTINGS, 'mi')
-    expect(html).toContain('Cost savings vs. petrol')
+    expect(html).toContain('Savings vs. gas')
     expect(html).toContain('Compared with')
     expect(html).toContain('Midsize SUV (V6) · 20 MPG (auto)')
     expect(html).toContain('Average price (EIA)')

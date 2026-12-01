@@ -437,6 +437,8 @@ async fn send_car_command(st: &AppState, pl: &Value, actor: Option<&str>) -> Res
     let Some(control) = st.control.as_ref() else {
         return Err(conflict("car_control_disabled", "car control is turned off; the command was not sent"));
     };
+    // Ultra Secure Mode / the Vehicle Controls switch (also enforced again in `execute`).
+    crate::control::check_runtime().map_err(|b| conflict("vehicle_controls_blocked", b.message()))?;
     let name = pl["command"].as_str().and_then(CommandName::parse).ok_or_else(bad_payload)?;
     let car = pl["car_id"].as_i64().ok_or_else(bad_payload)?;
     let cmd = CarCommand::from_params(name, Some(&pl["params"])).map_err(AppError::bad_request)?;
@@ -452,6 +454,7 @@ async fn send_car_command(st: &AppState, pl: &Value, actor: Option<&str>) -> Res
         )),
         Err(CommandError::AuditUnavailable) => Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable", "the command log is unavailable; nothing was sent")),
         Err(CommandError::Upstream(e)) => Err(AppError::new(StatusCode::BAD_GATEWAY, "command_failed", e.to_string())),
+        Err(CommandError::Blocked(b)) => Err(conflict("vehicle_controls_blocked", b.message())),
     }
 }
 

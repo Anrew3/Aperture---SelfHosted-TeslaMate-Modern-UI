@@ -62,6 +62,8 @@ async fn main() -> anyhow::Result<()> {
 
     let bind = cfg.bind;
     let state = AppState::new(cfg, pool.clone(), live, kv);
+    // Settings → Privacy & Security: Ultra Secure Mode, Internet Access, Vehicle Controls.
+    aperture::ultra_secure::SecurityState::load_and_apply(&state.kv).await;
     // Only the AI provider selected for Ion (if it is enabled) may be contacted.
     aperture::ai::sync_egress(&aperture::ai::settings::AiSettings::load(&state.kv).await);
     // NHTSA lookups (opt-in): blocked by the guard unless enabled in Settings.

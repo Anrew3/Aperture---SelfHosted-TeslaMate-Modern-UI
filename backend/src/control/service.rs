@@ -47,6 +47,9 @@ pub enum CommandError {
     /// The audit row could not be written, so nothing was sent.
     AuditUnavailable,
     Upstream(UpstreamError),
+    /// Vehicle controls are blocked at run time (Ultra Secure Mode or the Vehicle Controls
+    /// switch). Nothing was logged or sent.
+    Blocked(super::RuntimeBlock),
 }
 
 pub struct CarControl {
@@ -95,9 +98,11 @@ impl CarControl {
         Ok(())
     }
 
-    /// Sends one confirmed command: allowlist → rate limit → audit (`pending`)
+    /// Sends one confirmed command: run-time gate → allowlist → rate limit → audit (`pending`)
     /// → TeslaMateApi → audit (result).
     pub async fn execute(&self, car_id: i64, cmd: CarCommand, confirmed_by: ConfirmedBy) -> Result<CommandResult, CommandError> {
+        // Run-time gate first: while blocked nothing is logged, rate-limited or sent.
+        super::check_runtime().map_err(CommandError::Blocked)?;
         let name = cmd.name();
         if !self.allows(name) {
             return Err(CommandError::NotAllowed(name));

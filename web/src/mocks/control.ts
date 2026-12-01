@@ -1,4 +1,4 @@
-import type { CarCommandName, Settings } from '@/api/types'
+import type { CarCommandName, SecurityPatch, SecuritySettings, Settings } from '@/api/types'
 import { param } from './auth'
 
 /**
@@ -14,11 +14,69 @@ export const ALL_COMMANDS: CarCommandName[] = [
   'door_unlock', 'honk_horn', 'flash_lights', 'set_scheduled_departure',
 ]
 
-export function mockCarControl(): Pick<Settings, 'car_control' | 'car_control_reason' | 'car_commands'> {
+/** As configured (compile time + env), ignoring the Ultra Secure runtime block. */
+export function mockCarControlConfigured(): Pick<Settings, 'car_control' | 'car_control_reason' | 'car_commands'> {
   const v = param('mockControl', 'aperture.mockControl')
   if (v === 'off') return { car_control: 'disabled', car_control_reason: 'disabled by environment', car_commands: [] }
   if (v === 'notcompiled') return { car_control: 'disabled', car_control_reason: 'not compiled in', car_commands: [] }
   const only = param('mockCommands', 'aperture.mockCommands')
   const commands = only ? ALL_COMMANDS.filter((c) => only.split(',').includes(c)) : ALL_COMMANDS
   return { car_control: 'enabled', car_control_reason: null, car_commands: commands }
+}
+
+/** What Health / Settings report: configured, but disabled while the runtime gate blocks commands. */
+export function mockCarControl(): Pick<Settings, 'car_control' | 'car_control_reason' | 'car_commands'> {
+  const c = mockCarControlConfigured()
+  const block = mockControlsBlock()
+  if (c.car_control === 'enabled' && block) return { car_control: 'disabled', car_control_reason: block, car_commands: [] }
+  return c
+}
+
+// ---- Ultra Secure Mode (Settings → Privacy & Security), docs/API.md "Ultra Secure Mode".
+//   ?mockUltraLocked=1  → as if APERTURE_ULTRA_SECURE=on (the demo controls switch it too)
+export const ULTRA_LOCK_KEY = 'aperture.mockUltraLocked'
+const security = { ultra_secure: false, internet_access: true, vehicle_controls: true }
+
+export function mockUltraLocked(): boolean {
+  return param('mockUltraLocked', ULTRA_LOCK_KEY) === '1'
+}
+
+export function mockControlsBlock(): 'Ultra Secure Mode' | 'turned off in Settings' | null {
+  if (mockUltraLocked() || security.ultra_secure) return 'Ultra Secure Mode'
+  return security.vehicle_controls ? null : 'turned off in Settings'
+}
+
+export function mockInternet(): boolean {
+  return !mockUltraLocked() && !security.ultra_secure && security.internet_access
+}
+
+export function mockSecurity(): SecuritySettings {
+  const c = mockCarControlConfigured()
+  const locked = mockUltraLocked()
+  return {
+    ultra_secure: security.ultra_secure || locked,
+    internet_access: security.internet_access,
+    vehicle_controls: security.vehicle_controls,
+    locked,
+    effective: { internet: mockInternet(), vehicle_controls: mockCarControl().car_control === 'enabled' },
+    car_control: c.car_control,
+    car_control_reason: c.car_control_reason,
+  }
+}
+
+/** Same rules as the backend: 409 ultra_secure_locked, 400 confirmation_required. */
+export function mockUpdateSecurity(p: SecurityPatch): { error: [number, string, string] } | { ok: SecuritySettings } {
+  if (mockUltraLocked() && (p.ultra_secure === false || p.internet_access === true || p.vehicle_controls === true))
+    return { error: [409, 'ultra_secure_locked', "Ultra Secure Mode is locked by APERTURE_ULTRA_SECURE and can't be turned off from Settings"] }
+  if (security.ultra_secure && p.ultra_secure === false && p.confirm !== true)
+    return { error: [400, 'confirmation_required', 'turning Ultra Secure Mode off needs an explicit "confirm": true'] }
+  if (p.ultra_secure !== undefined) security.ultra_secure = p.ultra_secure
+  if (p.internet_access !== undefined) security.internet_access = p.internet_access
+  if (p.vehicle_controls !== undefined) security.vehicle_controls = p.vehicle_controls
+  return { ok: mockSecurity() }
+}
+
+/** Test hook: back to the defaults. */
+export function resetMockSecurity() {
+  Object.assign(security, { ultra_secure: false, internet_access: true, vehicle_controls: true })
 }

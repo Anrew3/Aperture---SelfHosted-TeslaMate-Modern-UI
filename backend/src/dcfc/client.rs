@@ -71,7 +71,9 @@ pub struct Quota {
 }
 
 pub struct Client {
-    http: EgressClient,
+    /// Built on first use: while internet access is off (Ultra Secure Mode, including
+    /// `APERTURE_ULTRA_SECURE=on` at startup) the egress guard refuses to build it.
+    http: std::sync::OnceLock<EgressClient>,
     base: String,
     /// Single-flight gate: at most one request in flight (the API allows two per server).
     gate: Semaphore,
@@ -96,10 +98,8 @@ pub fn retry_after(h: &HeaderMap) -> Option<u64> {
 
 impl Client {
     pub fn new(base: impl Into<String>) -> Self {
-        // Env settings are validated at startup (`egress::init_from_env`).
-        let http = egress::external(Purpose::DcfcTracker).expect("DCFC Tracker egress client");
         Self {
-            http,
+            http: std::sync::OnceLock::new(),
             base: base.into().trim_end_matches('/').to_string(),
             gate: Semaphore::new(1),
             quota: Mutex::new(Quota::default()),
@@ -135,6 +135,15 @@ impl Client {
         b.and_then(|t| t.checked_duration_since(Instant::now()))
     }
 
+    /// The egress client, built on first use (refused while internet access is off).
+    fn http(&self) -> Result<&EgressClient, DcfcError> {
+        if let Some(c) = self.http.get() {
+            return Ok(c);
+        }
+        let c = egress::external(Purpose::DcfcTracker).map_err(|e| DcfcError::Network(e.to_string()))?;
+        Ok(self.http.get_or_init(|| c))
+    }
+
     async fn get<T: DeserializeOwned>(&self, key: &Secret, path: &str, query: &[(&str, String)]) -> Result<T, DcfcError> {
         if let Some(d) = self.blocked_for() {
             return Err(DcfcError::RateLimited { retry_after_s: Some(d.as_secs().max(1)) });
@@ -145,7 +154,7 @@ impl Client {
         loop {
             attempt += 1;
             let resp = self
-                .http
+                .http()?
                 .get(&url)
                 .map_err(|e| DcfcError::Network(e.to_string()))?
                 .query(query)

@@ -95,6 +95,8 @@ impl Tool for ProposeCarCommand {
     }
     fn call<'a>(&'a self, ctx: &'a ToolCtx, input: Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
+            // Ultra Secure Mode / the Vehicle Controls switch: no car proposal is created at all.
+            crate::control::check_runtime().map_err(|b| ToolError::Failed(b.message().to_string()))?;
             let i: In = parse(input)?;
             let name = CommandName::parse(&i.command)
                 .filter(|c| self.allowed.contains(c))

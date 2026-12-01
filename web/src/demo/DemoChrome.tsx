@@ -152,6 +152,14 @@ export function DemoControls() {
             <Switch checked={st.control} onCheckedChange={(on) => change({ type: 'control', on })} aria-label="Car controls" />
           </label>
 
+          <label className="flex items-center justify-between gap-3">
+            <span>
+              <span className="block text-[13px] font-semibold">Lock Ultra Secure Mode</span>
+              <span className="block text-[12px] text-subtle">As if APERTURE_ULTRA_SECURE=on. See Settings → Privacy &amp; Security.</span>
+            </span>
+            <Switch checked={st.ultraLocked} onCheckedChange={(on) => change({ type: 'ultraLocked', on })} aria-label="Lock Ultra Secure Mode" />
+          </label>
+
           <Section title="Sign-in" hint="How Aperture is protected. Any password works.">
             <Chips label="Auth mode" value={st.auth} options={DEMO_AUTH_MODES} onChange={(auth) => change({ type: 'auth', auth })} />
           </Section>

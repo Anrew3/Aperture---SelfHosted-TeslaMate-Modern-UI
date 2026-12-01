@@ -411,8 +411,16 @@ pub async fn gather(st: &AppState, car_id: i64) -> Inputs {
     Inputs { settings, departure, live, capacity, geofence, rates, last_session_kw: last_kw }
 }
 
-/// Automation availability (car control compiled in, on, and the three commands allowlisted).
+/// Automation availability: configured (see [`automation_configured`]) and vehicle controls
+/// not blocked at run time (Ultra Secure Mode / the Vehicle Controls switch).
 pub fn automation_available(st: &AppState) -> Result<(), AppError> {
+    automation_configured(st)?;
+    crate::control::check_runtime()
+        .map_err(|b| AppError::new(axum::http::StatusCode::CONFLICT, "vehicle_controls_blocked", b.message()))
+}
+
+/// Automation is configured: car control compiled in, on, and the three commands allowlisted.
+pub fn automation_configured(st: &AppState) -> Result<(), AppError> {
     #[cfg(feature = "car-control")]
     if let Some(cc) = &st.control {
         let missing: Vec<&str> =

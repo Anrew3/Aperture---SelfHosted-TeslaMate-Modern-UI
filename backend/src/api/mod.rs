@@ -116,6 +116,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let protected = Router::new()
         .route("/api/v1/settings", get(misc::get_settings).put(misc::put_settings))
+        .route("/api/v1/security", get(misc::get_security).put(misc::put_security))
         .route("/api/v1/map/config", get(misc::map_config))
         .route("/api/v1/cars", get(cars::list))
         .route("/api/v1/cars/{id}/state", get(cars::state))

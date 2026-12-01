@@ -47,7 +47,7 @@ function FsdPage() {
             </>
           }
           action={
-            <Link to="/settings" hash="tesla" className="mt-2 text-[15px] text-link hover:underline">
+            <Link to="/settings/$section" params={{ section: 'tesla' }} className="mt-2 text-[15px] text-link hover:underline">
               Set up the Tesla connection
             </Link>
           }

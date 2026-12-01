@@ -27,11 +27,11 @@ describe('demo controls state', () => {
   })
 
   it('defaults to a live car with controls, no auth and no expiry', () => {
-    expect(readDemoState(s)).toEqual({ phase: 'live', control: true, auth: 'none', expired: false })
+    expect(readDemoState(s)).toEqual({ phase: 'live', control: true, auth: 'none', expired: false, ultraLocked: false })
   })
 
   it('falls back to defaults when storage is unavailable', () => {
-    expect(readDemoState(null)).toEqual({ phase: 'live', control: true, auth: 'none', expired: false })
+    expect(readDemoState(null)).toEqual({ phase: 'live', control: true, auth: 'none', expired: false, ultraLocked: false })
     expect(applyDemoChange({ type: 'phase', phase: 'charging' }, null).phase).toBe('live')
   })
 
@@ -78,7 +78,7 @@ describe('demo controls state', () => {
     s.setItem('other.key', 'kept')
     const clean = resetDemoSession(s, 'https://example.test/aperture/drives/1?mockPhase=charging&x=1#top')
     expect(clean).toBe('/aperture/drives/1?x=1#top')
-    expect(readDemoState(s)).toEqual({ phase: 'charging', control: true, auth: 'none', expired: false })
+    expect(readDemoState(s)).toEqual({ phase: 'charging', control: true, auth: 'none', expired: false, ultraLocked: false })
     expect(s.getItem('aperture.theme')).toBeNull()
     expect(s.getItem('other.key')).toBe('kept')
   })
