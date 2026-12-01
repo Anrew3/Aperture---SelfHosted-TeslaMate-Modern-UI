@@ -93,4 +93,4 @@ cd backend && scripts/test-db.sh up                        # throwaway seeded Po
 APERTURE_AUTH=none DATABASE_URL=postgres://... cargo run   # backend
 ```
 
-Docs: [github.com/ApertureEV/docs](https://github.com/ApertureEV/docs) · License: [MIT](LICENSE)
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · Docs: [github.com/ApertureEV/docs](https://github.com/ApertureEV/docs) · License: [MIT](LICENSE)
