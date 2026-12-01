@@ -3,11 +3,13 @@
 // refetches. Nothing is kept beyond this tab, and a reload starts the demo over.
 import type { AuthMode } from '@/api/types'
 
-export type DemoPhase = 'live' | 'charging' | 'driving' | 'navigating' | 'asleep'
+/** The demo opens parked at Home and charging; only driving/navigating move the car. */
+export type DemoPhase = 'charging' | 'done' | 'driving' | 'navigating' | 'asleep'
+export const DEFAULT_PHASE: DemoPhase = 'charging'
 
 export const DEMO_PHASES: { value: DemoPhase; label: string }[] = [
-  { value: 'live', label: 'Live' },
   { value: 'charging', label: 'Charging' },
+  { value: 'done', label: 'Charged' },
   { value: 'driving', label: 'Driving' },
   { value: 'navigating', label: 'Navigating' },
   { value: 'asleep', label: 'Asleep' },
@@ -80,7 +82,7 @@ export function readDemoState(s: Store | null = session()): DemoState {
   const phase = get(s, KEYS.phase)
   const auth = get(s, KEYS.auth)
   return {
-    phase: DEMO_PHASES.some((p) => p.value === phase) ? (phase as DemoPhase) : 'live',
+    phase: DEMO_PHASES.some((p) => p.value === phase) ? (phase as DemoPhase) : DEFAULT_PHASE,
     control: get(s, KEYS.control) !== 'off' && get(s, KEYS.control) !== 'notcompiled',
     auth: DEMO_AUTH_MODES.some((m) => m.value === auth) ? (auth as AuthMode) : 'none',
     expired: get(s, KEYS.expire) === '1',
@@ -101,7 +103,7 @@ const SSO: AuthMode[] = ['cloudflare_access', 'pangolin', 'proxy_header']
 export function applyDemoChange(change: DemoChange, s: Store | null = session()): DemoState {
   switch (change.type) {
     case 'phase':
-      put(s, KEYS.phase, change.phase === 'live' ? null : change.phase)
+      put(s, KEYS.phase, change.phase === DEFAULT_PHASE ? null : change.phase)
       break
     case 'control':
       put(s, KEYS.control, change.on ? 'on' : 'off')

@@ -662,70 +662,68 @@ export const commandLog: CommandLogEntry[] = [
 ]
 
 // ---------------------------------------------------------------- live state simulation
-// A deterministic loop driven by wall-clock ticks (2 s), so GET /state and SSE agree:
-// home charging (SoC 58→80 %) → complete → drive to Palo Alto → parked/asleep → drive home → repeat.
+// Driven by wall-clock ticks (2 s), so GET /state and SSE agree. The default scenario is the car
+// PARKED at Home, plugged in and charging at ~11 kW AC: SoC rises in real time (about 1 % every
+// 4 minutes) and time-to-full counts down; at the limit it stays plugged in, complete.
+// Nothing moves unless the demo controls (or `?mockPhase=`) pick another phase:
+//   charging (default) | done | driving | navigating | asleep
 export const TICK_MS = 2000
 const T0 = NOW
-const P_CHARGE = 110
-const P_DONE = 15
-const P_DRIVE = 90
-const P_PARK = 30
-const CYCLE = P_CHARGE + P_DONE + P_DRIVE + P_PARK + P_DRIVE
-const START_OFFSET = 28 // start mid-charge so the dashboard shows charging first
+const P_DRIVE = 90 // ticks for one Home → Palo Alto drive (3 min, then it starts over)
+const P_PARK_WAKE = 13 // ticks parked before the car falls asleep
+
+/** Home charging session: started before the page loaded, at 48 %, towards the 80 % limit. */
+const HOME_SESSION = { startSoc: 48, limit: 80, startedAt: NOW - 52 * 60_000, kw: 11 }
 
 const outPath = densify(routeWaypoints(LOCS.home, LOCS.paloalto, mulberry32(99)), mulberry32(100))
-function alongRoute(frac: number, reverse: boolean): { lat: number; lon: number; heading: number } {
-  const f = reverse ? 1 - frac : frac
+function alongRoute(frac: number): { lat: number; lon: number; heading: number } {
   const { pts, cum } = outPath
   const total = cum[cum.length - 1]
-  const d = Math.max(0, Math.min(total, f * total))
+  const d = Math.max(0, Math.min(total, frac * total))
   let j = 0
   while (j < cum.length - 2 && cum[j + 1] < d) j++
   const segF = (d - cum[j]) / (cum[j + 1] - cum[j] || 1)
   const lat = pts[j][0] + (pts[j + 1][0] - pts[j][0]) * segF
   const lon = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * segF
-  let dy = pts[j + 1][0] - pts[j][0]
-  let dx = (pts[j + 1][1] - pts[j][1]) * Math.cos((lat * Math.PI) / 180)
-  if (reverse) {
-    dy = -dy
-    dx = -dx
-  }
+  const dy = pts[j + 1][0] - pts[j][0]
+  const dx = (pts[j + 1][1] - pts[j][1]) * Math.cos((lat * Math.PI) / 180)
   const heading = (Math.round((Math.atan2(dx, dy) * 180) / Math.PI) + 360) % 360
   return { lat, lon, heading }
 }
 const ROUTE_KM = round(outPath.cum[outPath.cum.length - 1] * 1.15, 1)
 
+export type MockPhase = 'charging' | 'done' | 'driving' | 'navigating' | 'asleep'
+const PHASES: MockPhase[] = ['charging', 'done', 'driving', 'navigating', 'asleep']
+
 /**
- * Mock-only: pin the simulated car to one phase for demos/screenshots with
+ * Mock-only: the simulated car's phase, from the demo controls or
  * `?mockPhase=charging|done|driving|navigating|asleep` (remembered for the tab session).
  * `driving` is a drive without a route in the nav; `navigating` has a destination and ETA.
  */
-const PHASE_TICKS: Record<string, number> = {
-  charging: 60,
-  done: P_CHARGE + 5,
-  driving: P_CHARGE + P_DONE + 40,
-  navigating: P_CHARGE + P_DONE + 40,
-  asleep: P_CHARGE + P_DONE + P_DRIVE + 20,
-}
-function pinnedPhase(): string | null {
+export function mockPhase(): MockPhase {
   try {
     const q = new URL(window.location.href).searchParams.get('mockPhase')
     if (q !== null) window.sessionStorage.setItem('aperture.mockPhase', q)
     const v = window.sessionStorage.getItem('aperture.mockPhase')
-    return v && v in PHASE_TICKS ? v : null
+    return PHASES.includes(v as MockPhase) ? (v as MockPhase) : 'charging'
   } catch {
-    return null
+    return 'charging'
   }
 }
 
+/** The default home session at `now` (also used by the smart-charge mock). */
+export function homeCharge(now = Date.now()): { soc: number; kw: number; done: boolean; startSoc: number; limit: number; startedAt: number; doneAt: number } {
+  const { startSoc, limit, startedAt, kw } = HOME_SESSION
+  const hours = Math.max(0, now - startedAt) / 3_600_000
+  const soc = Math.min(limit, startSoc + ((hours * kw) / CAPACITY_KWH) * 100)
+  const doneAt = startedAt + (((limit - startSoc) / 100) * CAPACITY_KWH * 3_600_000) / kw
+  return { soc, kw, done: soc >= limit, startSoc, limit, startedAt, doneAt }
+}
+
 export function liveStateAt(now = Date.now()): LiveState {
-  const phase = pinnedPhase()
-  const pin = phase ? PHASE_TICKS[phase] : null
-  const tickAbs = pin != null ? pin : Math.floor((now - T0) / TICK_MS) + START_OFFSET
-  const cycleIdx = Math.floor(tickAbs / CYCLE)
-  const tick = tickAbs % CYCLE
-  const r = mulberry32(tickAbs * 31 + 7)
-  const phaseStart = (startTick: number) => new Date(T0 + (cycleIdx * CYCLE + startTick - START_OFFSET) * TICK_MS).toISOString()
+  const phase = mockPhase()
+  const clock = Math.max(0, Math.floor((now - T0) / TICK_MS))
+  const r = mulberry32(clock * 31 + 7)
   const home = LOCS.home
   const pa = LOCS.paloalto
   const tempOut = round(outsideTempAt(now, r), 1)
@@ -746,54 +744,58 @@ export function liveStateAt(now = Date.now()): LiveState {
     active_route_km_to_arrival: null, active_route_energy_at_arrival: null, active_route_traffic_minutes_delay: null, center_display_state: null,
   }
   let soc: number
-  if (tick < P_CHARGE) {
-    soc = 58 + (22 * tick) / P_CHARGE
-    const power = round(11 + between(r, -0.35, 0.25), 2)
+  const hc = homeCharge(now)
+  if (phase === 'charging' && !hc.done) {
+    soc = hc.soc
+    const power = round(hc.kw + between(r, -0.35, 0.25), 2)
     Object.assign(st, {
-      state: 'charging', since: phaseStart(0), plugged_in: true, charge_port_door_open: true,
-      charge_energy_added: round(((soc - 58) / 100) * CAPACITY_KWH, 2), charger_power: power, charger_voltage: Math.round(240 + between(r, -2, 2)),
+      state: 'charging', since: new Date(hc.startedAt).toISOString(), plugged_in: true, charge_port_door_open: true,
+      charge_energy_added: round(((soc - hc.startSoc) / 100) * CAPACITY_KWH, 2), charger_power: power, charger_voltage: Math.round(240 + between(r, -2, 2)),
       charger_actual_current: 46 + Math.round(between(r, 0, 2)), charger_phases: 1,
-      time_to_full_charge: round((((80 - soc) / 100) * CAPACITY_KWH) / power, 2),
-      sentry_mode: false,
+      time_to_full_charge: round(Math.max(0, hc.doneAt - now) / 3_600_000, 2),
     })
-  } else if (tick < P_CHARGE + P_DONE) {
-    soc = 80
-    Object.assign(st, { state: 'online', since: phaseStart(P_CHARGE), plugged_in: true, charge_port_door_open: true, charge_energy_added: 16.5, time_to_full_charge: 0, is_climate_on: true, is_preconditioning: true, inside_temp: 20.5, is_user_present: tick > P_CHARGE + P_DONE - 5, locked: tick <= P_CHARGE + P_DONE - 5 })
-  } else if (tick < P_CHARGE + P_DONE + P_DRIVE || tick >= P_CHARGE + P_DONE + P_DRIVE + P_PARK) {
-    const back = tick >= P_CHARGE + P_DONE + P_DRIVE + P_PARK
-    const t0 = back ? P_CHARGE + P_DONE + P_DRIVE + P_PARK : P_CHARGE + P_DONE
-    const frac = (tick - t0) / P_DRIVE
-    const pos = alongRoute(frac, back)
-    soc = back ? 69 - 11 * frac : 80 - 11 * frac
+  } else if (phase === 'charging' || phase === 'done') {
+    soc = hc.limit
+    Object.assign(st, {
+      state: 'online', since: new Date(phase === 'done' ? now - 9 * 60_000 : hc.doneAt).toISOString(), plugged_in: true, charge_port_door_open: true,
+      charge_energy_added: round(((hc.limit - hc.startSoc) / 100) * CAPACITY_KWH, 2), time_to_full_charge: 0,
+    })
+  } else if (phase === 'driving' || phase === 'navigating') {
+    // Only these phases move the car: Home → Palo Alto in 3 minutes, then it starts over.
+    const t = clock % P_DRIVE
+    const frac = t / P_DRIVE
+    const pos = alongRoute(frac)
+    soc = 80 - 11 * frac
     const speed = Math.round(frac < 0.08 || frac > 0.93 ? between(r, 20, 45) : between(r, 88, 112))
     const minutes = Math.max(1, Math.round((1 - frac) * 42))
     const trafficDelay = Math.round(3 * (1 - frac))
     Object.assign(st, {
-      state: 'driving', since: phaseStart(t0), shift_state: 'D', speed, power: Math.round(speed * 0.16 + between(r, -12, 20)),
+      state: 'driving', since: new Date(now - (t + 1) * TICK_MS).toISOString(), shift_state: 'D', speed, power: Math.round(speed * 0.16 + between(r, -12, 20)),
       latitude: round(pos.lat, 6), longitude: round(pos.lon, 6), heading: pos.heading, elevation: Math.round(elevationAt(pos.lat, pos.lon)),
       geofence: null, is_user_present: true, locked: true, is_climate_on: true, inside_temp: 21,
-      active_route_destination: back ? 'Home' : 'Palo Alto',
-      active_route_minutes_to_arrival: minutes + trafficDelay,
-      active_route_km_to_arrival: round(ROUTE_KM * (1 - frac), 1),
-      active_route_miles_to_arrival: round((ROUTE_KM * (1 - frac)) / 1.609344, 1),
-      active_route_energy_at_arrival: back ? 58 : 69,
-      active_route_traffic_minutes_delay: trafficDelay,
-      odometer: round(odometerKm() + ROUTE_KM * (back ? 1 + frac : frac), 1),
+      odometer: round(odometerKm() + ROUTE_KM * frac, 1),
     })
+    if (phase === 'navigating')
+      Object.assign(st, {
+        active_route_destination: 'Palo Alto',
+        active_route_minutes_to_arrival: minutes + trafficDelay,
+        active_route_km_to_arrival: round(ROUTE_KM * (1 - frac), 1),
+        active_route_miles_to_arrival: round((ROUTE_KM * (1 - frac)) / 1.609344, 1),
+        active_route_energy_at_arrival: 69,
+        active_route_traffic_minutes_delay: trafficDelay,
+      })
   } else {
-    const t0 = P_CHARGE + P_DONE + P_DRIVE
+    // Asleep: parked in Palo Alto after the drive.
     soc = 69
-    const asleep = tick - t0 > 12
     Object.assign(st, {
-      state: asleep ? 'asleep' : 'online', since: phaseStart(asleep ? t0 + 13 : t0), latitude: pa.lat, longitude: pa.lon, heading: 210,
-      elevation: Math.round(elevationAt(pa.lat, pa.lon)), geofence: 'Supercharger Palo Alto', sentry_mode: !asleep,
+      state: 'asleep', since: new Date(now - (20 + P_PARK_WAKE) * 60_000).toISOString(), latitude: pa.lat, longitude: pa.lon, heading: 210,
+      elevation: Math.round(elevationAt(pa.lat, pa.lon)), geofence: 'Supercharger Palo Alto', sentry_mode: false,
       odometer: round(odometerKm() + ROUTE_KM, 1), inside_temp: round(tempOut + 2, 1),
       scheduled_charging_start_time: (() => {
         const d = new Date(now)
         d.setHours(23, 30, 0, 0)
         return d.toISOString()
       })(),
-      trunk_open: tick - t0 === 4 || tick - t0 === 5,
     })
   }
   st.battery_level = Math.round(soc)
@@ -801,13 +803,6 @@ export function liveStateAt(now = Date.now()): LiveState {
   st.rated_battery_range_km = round(soc * RANGE_PER_PCT, 1)
   st.ideal_battery_range_km = round(soc * RANGE_PER_PCT * 1.04, 1)
   st.est_battery_range_km = round(soc * RANGE_PER_PCT * 0.86, 1)
-  // A pinned phase has a synthetic start; keep "since" in the past.
-  if (pin != null && st.since && Date.parse(st.since) > now) st.since = new Date(now - 25 * 60_000).toISOString()
-  if (phase === 'driving')
-    Object.assign(st, {
-      active_route_destination: null, active_route_minutes_to_arrival: null, active_route_miles_to_arrival: null,
-      active_route_km_to_arrival: null, active_route_energy_at_arrival: null, active_route_traffic_minutes_delay: null,
-    })
   if (now < controlOverride.until) Object.assign(st, controlOverride.patch)
   return st
 }
