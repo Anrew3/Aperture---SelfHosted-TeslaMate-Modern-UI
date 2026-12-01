@@ -73,6 +73,7 @@ impl Default for Sender {
 /// only connects to RFC 1918 / ULA addresses. Until then: no redirects, no proxy,
 /// short timeouts; the save-time rule in `secrets_file::validate_notify_url`
 /// already refuses public targets.
+// TODO(egress-guard): once feat/egress-guard lands, return `egress::internal(Purpose::Notifications)` here.
 pub fn notify_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))

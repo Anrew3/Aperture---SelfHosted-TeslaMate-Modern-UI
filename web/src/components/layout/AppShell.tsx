@@ -18,7 +18,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className={cn('sticky top-0 z-30 h-[52px] border-b border-line', navGlass)}>
+      <header data-noprint className={cn('sticky top-0 z-30 h-[52px] border-b border-line', navGlass)}>
         <div className="mx-auto grid h-full max-w-[1200px] grid-cols-[1fr_auto] items-center md:grid-cols-[1fr_auto_1fr] gap-4 px-5">
           <div className="min-w-0">
             <CarSelector />
@@ -60,7 +60,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Phone tab bar */}
       <nav className={cn('pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-line md:hidden', navGlass)} aria-label="Main">
-        <div className="grid grid-cols-6">
+        <div className="grid grid-cols-7">
           {NAV.map((n) => {
             const active = isActive(n.to)
             return (
