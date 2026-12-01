@@ -45,8 +45,13 @@ services:
       - APERTURE_CF_TEAM_DOMAIN=${APERTURE_CF_TEAM_DOMAIN}   # your-team.cloudflareaccess.com
       - APERTURE_CF_AUD=${APERTURE_CF_AUD}                   # Application Audience (AUD) Tag
       # - APERTURE_ALLOWED_USERS=you@example.com             (second check on top of the Access policy)
+      # - APERTURE_DCFC_API_KEY=${APERTURE_DCFC_API_KEY}     (optional; read-only in Settings when set here)
     volumes:
       - ./tiles:/data/tiles:ro                   # optional offline basemap: basemap.pmtiles
+      # DCFC Tracker key entered in Settings → ./aperture/state/secrets.env (mode 0600). This folder holds
+      # secrets: keep it out of git and back it up privately. Make it writable for uid 65532 first:
+      #   mkdir -p aperture/state && sudo chown 65532:65532 aperture/state
+      - ./aperture/state:/data/state
     networks:
       - aperture-edge
       - teslamate                                # reaches `database`, `mosquitto` and the internet (JWKS)

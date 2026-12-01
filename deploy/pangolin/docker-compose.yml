@@ -48,12 +48,17 @@ services:
       # - APERTURE_PROXY_SECRET_HEADER=X-Aperture-Proxy-Secret   (default)
       # - APERTURE_ALLOWED_USERS=you@example.com
       # - APERTURE_LOGOUT_URL=https://pangolin.example.com/      (where "Sign out" sends the user)
+      # - APERTURE_DCFC_API_KEY=${APERTURE_DCFC_API_KEY}     (optional; read-only in Settings when set here)
     volumes:
       - ./tiles:/data/tiles:ro                   # optional offline basemap: basemap.pmtiles
+      # DCFC Tracker key entered in Settings → ./aperture/state/secrets.env (mode 0600). This folder holds
+      # secrets: keep it out of git and back it up privately. Make it writable for uid 65532 first:
+      #   mkdir -p aperture/state && sudo chown 65532:65532 aperture/state
+      - ./aperture/state:/data/state
     networks:
       aperture-edge:
         ipv4_address: 172.31.250.3
-      teslamate:                                 # reaches `database` and `mosquitto`
+      teslamate:                                 # reaches `database`, `mosquitto` (and dcfctracker.com if a key is set)
 
 networks:
   # Private network holding only newt and Aperture.
