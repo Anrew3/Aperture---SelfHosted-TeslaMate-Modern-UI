@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CheckCircle2, Clock, Navigation, PlugZap, TrafficCone, TriangleAlert, Zap } from 'lucide-react'
 import type { Car, DeparturePlan, LiveState } from '@/api/types'
-import { useDeparture, useUpdateDeparture } from '@/api/queries'
+import { useCarControl, useDeparture, useUpdateDeparture } from '@/api/queries'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,8 @@ import { browserTimezone, readiness, WEEKDAYS } from '@/lib/departure'
 import { preferredRangeKm, type Units } from '@/lib/units'
 import { cn } from '@/lib/utils'
 import { CountdownRing } from './CountdownRing'
+import { useCommandFlow } from '@/components/control/CommandSheet'
+import { departureCommandParams, departureNeedsSync } from '@/lib/carControl'
 
 type Tab = 'now' | 'plan'
 
@@ -134,6 +136,10 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
   const save = useUpdateDeparture(car?.id)
   const now = useNow(1000)
   const [draft, setDraft] = useState<DeparturePlan | null>(null)
+  // Car control: only when the server has it enabled and allows set_scheduled_departure.
+  const cc = useCarControl()
+  const canDepart = cc.enabled && cc.commands.includes('set_scheduled_departure')
+  const departure = useCommandFlow(car?.id, car?.name ?? undefined)
 
   const plan = draft ?? q.data
   const r = useMemo(() => (plan ? readiness(plan, state, car?.battery_capacity_kwh, new Date(now)) : null), [plan, state, car?.battery_capacity_kwh, now])
@@ -240,6 +246,24 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
             </div>
           ) : null}
         </div>
+        {canDepart ? (
+          <div className="space-y-3 border-t border-line pt-4 sm:col-span-2" data-departure-control>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="dep-precondition" className="text-sm">
+                <span className="font-medium">Precondition before departure</span>
+                <span className="block text-xs text-subtle">Warm or cool the cabin and battery by {plan.time}</span>
+              </label>
+              <Switch id="dep-precondition" checked={plan.precondition} onCheckedChange={(v) => update({ precondition: v })} />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="dep-charge-ready" className="text-sm">
+                <span className="font-medium">Start charging so it’s ready</span>
+                <span className="block text-xs text-subtle">The car schedules charging to finish by {plan.time}</span>
+              </label>
+              <Switch id="dep-charge-ready" checked={plan.charge_ready} onCheckedChange={(v) => update({ charge_ready: v })} />
+            </div>
+          </div>
+        ) : null}
         <div className="flex items-center justify-between gap-3 sm:col-span-2">
           <span className="text-xs text-subtle">
             {plan.days.length ? '' : 'Next occurrence only · '}Capacity {car?.battery_capacity_kwh ? fmt.kwh(car.battery_capacity_kwh, 0) : 'unknown'} · {fmt.dist(state ? preferredRangeKm(state, units.preferredRange) : null, units)} now
@@ -249,7 +273,19 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
             disabled={!dirty || save.isPending}
             onClick={() => {
               const { car_id: _c, ...rest } = plan
-              save.mutate({ ...rest, timezone: browserTimezone() }, { onSuccess: () => setDraft(null) })
+              const before = q.data
+              save.mutate(
+                { ...rest, timezone: browserTimezone() },
+                {
+                  onSuccess: (saved) => {
+                    setDraft(null)
+                    // Saving never commands the car; offer to send it, behind a confirmation.
+                    if (canDepart && departureNeedsSync(before, saved)) {
+                      departure.request({ command: 'set_scheduled_departure', params: departureCommandParams(saved) })
+                    }
+                  },
+                },
+              )
             }}
           >
             {save.isPending ? 'Saving…' : dirty ? 'Save plan' : 'Saved'}
@@ -257,6 +293,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
         </div>
         {save.isError ? <div className="text-xs text-danger sm:col-span-2">{(save.error as Error).message}</div> : null}
       </div>
+      {departure.sheet}
     </div>
   )
 }

@@ -20,6 +20,8 @@ pub struct Health {
     teslamate_schema_version: Option<String>,
     version: &'static str,
     egress: crate::egress::EgressStatus,
+    car_control: &'static str,
+    car_control_reason: Option<&'static str>,
 }
 
 pub async fn health(State(st): State<AppState>) -> Json<Health> {
@@ -44,7 +46,10 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
     };
     let mqtt = st.live.is_connected();
     let mqtt_ok = mqtt || !st.live.is_enabled();
+    let cc = crate::control::status(&st.cfg);
     Json(Health {
+        car_control: cc.status,
+        car_control_reason: cc.reason,
         status: if db_ok && mqtt_ok { "ok" } else { "degraded" },
         db: db_ok,
         mqtt,
@@ -58,6 +63,9 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
 pub struct Settings {
     teslamate: TeslaMateSettings,
     app: AppSettings,
+    car_control: &'static str,
+    car_control_reason: Option<&'static str>,
+    car_commands: Vec<&'static str>,
 }
 
 async fn settings(st: &AppState) -> Settings {
@@ -68,7 +76,14 @@ async fn settings(st: &AppState) -> Settings {
         }),
         None => TeslaMateSettings::default(),
     };
-    Settings { teslamate, app: AppSettings::load(&st.kv).await }
+    let cc = crate::control::status(&st.cfg);
+    Settings {
+        teslamate,
+        app: AppSettings::load(&st.kv).await,
+        car_control: cc.status,
+        car_control_reason: cc.reason,
+        car_commands: cc.commands,
+    }
 }
 
 pub async fn get_settings(State(st): State<AppState>) -> Json<Settings> {

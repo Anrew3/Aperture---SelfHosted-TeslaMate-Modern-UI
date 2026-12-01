@@ -38,6 +38,40 @@ impl AuthMode {
     }
 }
 
+/// Why car control is off (`Health.car_control_reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisabledReason {
+    /// `APERTURE_CAR_CONTROL` is unset or `off` (the default).
+    Environment,
+    /// The binary was built without the `car-control` Cargo feature.
+    NotCompiled,
+}
+
+impl DisabledReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DisabledReason::Environment => "disabled by environment",
+            DisabledReason::NotCompiled => "not compiled in",
+        }
+    }
+}
+
+/// Car commands through TeslaMateApi: the runtime kill switch. `Enabled` only
+/// exists in builds with the `car-control` feature, so a default build cannot
+/// even represent an enabled state.
+#[derive(Clone, Debug)]
+pub enum CarControlConfig {
+    Disabled(DisabledReason),
+    #[cfg(feature = "car-control")]
+    Enabled(crate::control::TeslaMateApiConfig),
+}
+
+impl CarControlConfig {
+    pub fn is_enabled(&self) -> bool {
+        !matches!(self, CarControlConfig::Disabled(_))
+    }
+}
+
 #[derive(Clone)]
 pub struct MqttConfig {
     pub host: String,
@@ -84,6 +118,8 @@ pub struct Config {
     pub state_dir: PathBuf,
     /// `APERTURE_DCFC_API_KEY` from the real process env (beats `secrets.env`).
     pub dcfc_api_key: Option<crate::secrets_file::Secret>,
+    /// Car control kill switch (`APERTURE_CAR_CONTROL`, default off).
+    pub car_control: CarControlConfig,
 }
 
 impl fmt::Debug for Config {
@@ -104,6 +140,7 @@ impl fmt::Debug for Config {
             .field("no_migrate", &self.no_migrate)
             .field("state_dir", &self.state_dir)
             .field("dcfc_api_key", &self.dcfc_api_key.as_ref().map(|_| "<redacted>"))
+            .field("car_control", &self.car_control)
             .finish()
     }
 }
@@ -240,6 +277,8 @@ impl Config {
             None => None,
         };
 
+        let car_control = car_control_config(&get)?;
+
         match auth {
             AuthMode::None if !bind.ip().is_loopback() => {
                 bail!("APERTURE_AUTH=none is only allowed when APERTURE_BIND is a loopback address")
@@ -283,6 +322,7 @@ impl Config {
             no_migrate,
             state_dir,
             dcfc_api_key,
+            car_control,
         })
     }
 
@@ -293,6 +333,27 @@ impl Config {
             None => "teslamate/cars/".to_string(),
         }
     }
+}
+
+/// Reads the kill switch first. Only when it is `on` **and** the `car-control`
+/// feature is compiled in are any TeslaMateApi variables read at all.
+fn car_control_config(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<CarControlConfig> {
+    let on = match get("APERTURE_CAR_CONTROL") {
+        Some(v) => match v.to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => true,
+            "0" | "false" | "no" | "off" => false,
+            _ => bail!("APERTURE_CAR_CONTROL must be on or off (got {v:?})"),
+        },
+        None => false,
+    };
+    if !on {
+        return Ok(CarControlConfig::Disabled(DisabledReason::Environment));
+    }
+    #[cfg(feature = "car-control")]
+    let cc = crate::control::TeslaMateApiConfig::from_lookup(get).map(CarControlConfig::Enabled);
+    #[cfg(not(feature = "car-control"))]
+    let cc = Ok(CarControlConfig::Disabled(DisabledReason::NotCompiled));
+    cc
 }
 
 fn header_name(var: &str, v: &str) -> anyhow::Result<HeaderName> {
@@ -532,6 +593,68 @@ mod tests {
         assert_eq!(c.state_dir, PathBuf::from("/tmp/s"));
         assert!(!format!("{c:?}").contains("dcfc_test_xxxxxxxxxxxx"));
         assert!(cfg(&[("APERTURE_DCFC_API_KEY", "not-a-key")]).is_err());
+    }
+
+    /// Records every env var name the config asks for.
+    fn cfg_recording(pairs: &[(&str, &str)]) -> (anyhow::Result<Config>, Vec<String>) {
+        let m: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let r = Config::from_lookup(|k| {
+            asked.borrow_mut().push(k.to_string());
+            m.get(k).cloned()
+        });
+        (r, asked.into_inner())
+    }
+
+    const TMA_ENV: &[(&str, &str)] = &[
+        ("TESLAMATEAPI_URL", "http://teslamateapi:8080"),
+        ("TESLAMATEAPI_TOKEN", "test-token-not-real"),
+        ("APERTURE_CAR_COMMANDS", "charge_start"),
+    ];
+
+    #[test]
+    fn car_control_off_by_default_and_never_reads_teslamateapi_env() {
+        for off in [None, Some("off"), Some("false"), Some("0")] {
+            let mut env = TMA_ENV.to_vec();
+            if let Some(v) = off {
+                env.push(("APERTURE_CAR_CONTROL", v));
+            }
+            let (c, asked) = cfg_recording(&env);
+            let c = c.unwrap();
+            assert!(matches!(c.car_control, CarControlConfig::Disabled(DisabledReason::Environment)));
+            assert!(!c.car_control.is_enabled());
+            assert!(
+                !asked.iter().any(|k| k.starts_with("TESLAMATEAPI") || k.starts_with("APERTURE_CAR_COMMAND")),
+                "read {asked:?}"
+            );
+        }
+        assert!(cfg(&[("APERTURE_CAR_CONTROL", "maybe")]).is_err());
+    }
+
+    #[cfg(not(feature = "car-control"))]
+    #[test]
+    fn car_control_on_without_feature_is_not_compiled_in() {
+        let mut env = TMA_ENV.to_vec();
+        env.push(("APERTURE_CAR_CONTROL", "on"));
+        let (c, asked) = cfg_recording(&env);
+        let c = c.unwrap();
+        assert!(matches!(c.car_control, CarControlConfig::Disabled(DisabledReason::NotCompiled)));
+        assert!(!asked.iter().any(|k| k.starts_with("TESLAMATEAPI") || k.starts_with("APERTURE_CAR_COMMAND")), "read {asked:?}");
+    }
+
+    #[cfg(feature = "car-control")]
+    #[test]
+    fn car_control_on_reads_teslamateapi_env() {
+        let mut env = TMA_ENV.to_vec();
+        env.push(("APERTURE_CAR_CONTROL", "on"));
+        let (c, asked) = cfg_recording(&env);
+        let c = c.unwrap();
+        assert!(c.car_control.is_enabled());
+        assert!(asked.iter().any(|k| k == "TESLAMATEAPI_URL"));
+        let dbg = format!("{c:?}");
+        assert!(!dbg.contains("test-token-not-real"), "{dbg}");
+        // Enabled without a URL/token refuses to start.
+        assert!(cfg(&[("APERTURE_CAR_CONTROL", "on")]).is_err());
     }
 
     #[test]

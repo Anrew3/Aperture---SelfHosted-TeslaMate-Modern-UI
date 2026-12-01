@@ -10,12 +10,16 @@ RUN pnpm build
 
 # ---- 2. Backend (embeds web/dist) ----------------------------------------
 FROM rust:1-bookworm AS api
+# Read-only by default: the image contains NO car-command code. To build an image that
+# *can* send commands through TeslaMateApi (still off until APERTURE_CAR_CONTROL=on):
+#   docker build --build-arg APERTURE_FEATURES=car-control -t aperture:control .
+ARG APERTURE_FEATURES=""
 WORKDIR /src
 COPY backend/ backend/
 COPY --from=web /src/web/dist web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/backend/target \
-    cd backend && cargo build --release --locked \
+    cd backend && cargo build --release --locked ${APERTURE_FEATURES:+--features "$APERTURE_FEATURES"} \
     && cp target/release/aperture /aperture \
     && mkdir -p /state-empty
 

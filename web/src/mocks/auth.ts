@@ -10,7 +10,7 @@ import type { AuthMode, Me } from '@/api/types'
  */
 const MODES: AuthMode[] = ['cloudflare_access', 'pangolin', 'proxy_header', 'tailscale', 'password', 'none']
 
-function param(name: string, key: string): string | null {
+export function param(name: string, key: string): string | null {
   try {
     const q = new URL(window.location.href).searchParams.get(name)
     if (q !== null) window.sessionStorage.setItem(key, q)

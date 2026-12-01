@@ -28,13 +28,29 @@ pub struct AppState {
     pub secrets: Arc<SecretsFile>,
     /// DCFC Tracker integration (talks to dcfctracker.com only when a key is configured).
     pub dcfc: Arc<Dcfc>,
+    /// Car commands. `Some` only in a `car-control` build with `APERTURE_CAR_CONTROL=on`;
+    /// this is the only TeslaMateApi client in the process.
+    #[cfg(feature = "car-control")]
+    pub control: Option<Arc<crate::control::CarControl>>,
 }
 
 impl AppState {
     pub fn new(cfg: Config, db: Option<PgPool>, live: Arc<LiveHub>, kv: KvStore) -> Self {
         let cf = cfg.cf.clone().map(|c| Arc::new(CfVerifier::new(c)));
         let secrets = Arc::new(SecretsFile::open(&cfg.state_dir));
+        #[cfg(feature = "car-control")]
+        let control = match &cfg.car_control {
+            crate::config::CarControlConfig::Enabled(c) => {
+                // Egress settings are validated at startup (`egress::init_from_env`).
+                Some(Arc::new(
+                    crate::control::CarControl::new(c.clone(), db.clone(), cfg.no_migrate).expect("TeslaMateApi egress client"),
+                ))
+            }
+            crate::config::CarControlConfig::Disabled(_) => None,
+        };
         Self {
+            #[cfg(feature = "car-control")]
+            control,
             cf,
             cfg: Arc::new(cfg),
             db,

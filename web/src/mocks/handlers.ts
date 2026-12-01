@@ -1,12 +1,13 @@
 import { delay, http, HttpResponse, sse } from 'msw'
 import { latLngToCell } from 'h3-js'
 import type {
-  AppSettings, Bucket, CarSummary, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
+  AppSettings, Bucket, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
   DriveSummary, Geofence, GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Page, RecalcResult,
 } from '@/api/types'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
+import { mockCarControl } from './control'
 import {
-  car, charges, chargeDetail, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
+  car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
   haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
 
@@ -351,7 +352,25 @@ function defaultPlan(): DeparturePlan {
     /* ignore */
   }
   // Demo: enabled weekday plan so the planner has something to show.
-  return { car_id: car.id, enabled: true, time: '07:30', days: [1, 2, 3, 4, 5], timezone: tz, target_soc: 90 }
+  return { car_id: car.id, enabled: true, time: '07:30', days: [1, 2, 3, 4, 5], timezone: tz, target_soc: 90, precondition: true, charge_ready: false }
+}
+
+// ---------------------------------------------------------------- car control mock state
+const ALL_KNOWN = new Set<string>([
+  'wake_up', 'charge_start', 'charge_stop', 'set_charge_limit', 'set_charging_amps', 'charge_port_door_open', 'charge_port_door_close',
+  'auto_conditioning_start', 'auto_conditioning_stop', 'set_temps', 'door_lock', 'door_unlock', 'honk_horn', 'flash_lights', 'set_scheduled_departure',
+])
+const lastCommandAt = new Map<number, number>()
+const COMMAND_EFFECT: Partial<Record<CarCommandName, (p: CommandParams) => Partial<LiveState>>> = {
+  door_lock: () => ({ locked: true }),
+  door_unlock: () => ({ locked: false }),
+  auto_conditioning_start: () => ({ is_climate_on: true }),
+  auto_conditioning_stop: () => ({ is_climate_on: false, is_preconditioning: false }),
+  charge_port_door_open: () => ({ charge_port_door_open: true }),
+  charge_port_door_close: () => ({ charge_port_door_open: false }),
+  set_charge_limit: (p) => ({ charge_limit_soc: Number(p.percent) }),
+  set_charging_amps: (p) => ({ charge_current_request: Number(p.charging_amps) }),
+  wake_up: () => ({ state: 'online' }),
 }
 
 // ---------------------------------------------------------------- DCFC mock state
@@ -407,7 +426,8 @@ export const handlers = [
   }),
   http.get(`${API}/health`, async () => {
     await latency()
-    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock' })
+    const cc = mockCarControl()
+    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock', car_control: cc.car_control, car_control_reason: cc.car_control_reason })
   }),
   http.get(`${API}/auth/me`, () => HttpResponse.json(mockMe())),
   http.post(`${API}/auth/login`, async ({ request }) => {
@@ -428,7 +448,7 @@ export const handlers = [
 
   http.get(`${API}/settings`, async () => {
     await latency()
-    return HttpResponse.json(settings)
+    return HttpResponse.json({ ...settings, ...mockCarControl() })
   }),
   http.put(`${API}/settings`, async ({ request }) => {
     const bad = csrf(request)
@@ -440,7 +460,7 @@ export const handlers = [
     if (b.theme !== undefined && !['system', 'dark', 'light'].includes(b.theme)) return err(400, 'validation', 'invalid theme')
     Object.assign(settings.app, b)
     await latency()
-    return HttpResponse.json(settings)
+    return HttpResponse.json({ ...settings, ...mockCarControl() })
   }),
   http.get(`${API}/map/config`, () =>
     HttpResponse.json({
@@ -486,10 +506,47 @@ export const handlers = [
       days: [...new Set(b.days)].sort(),
       timezone: typeof b.timezone === 'string' && b.timezone ? b.timezone : 'UTC',
       target_soc: b.target_soc ?? null,
+      precondition: b.precondition === true,
+      charge_ready: b.charge_ready === true,
     }
     departurePlans.set(car.id, plan)
     await latency()
     return HttpResponse.json(plan)
+  }),
+
+  // ---- Car control: same rules as the backend (404 when disabled, X-Aperture, allowlist, confirm, 3 s/car).
+  http.post(`${API}/cars/:id/commands/:command`, async ({ params, request }) => {
+    const cc = mockCarControl()
+    if (cc.car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
+    const bad = csrf(request) ?? carGuard(params.id)
+    if (bad) return bad
+    const command = String(params.command) as CarCommandName
+    if (!ALL_KNOWN.has(command)) return err(404, 'unknown_command', `unknown command ${command}`)
+    if (!cc.car_commands.includes(command)) return err(403, 'command_not_allowed', `${command} is not in APERTURE_CAR_COMMANDS`)
+    const b = await json<{ confirm?: unknown; params?: CommandParams }>(request)
+    if (b?.confirm !== true) return err(400, 'confirmation_required', 'car commands need an explicit "confirm": true')
+    const p = b.params ?? {}
+    if (command === 'set_charge_limit' && !(Number.isInteger(p.percent) && Number(p.percent) >= 50 && Number(p.percent) <= 100)) return err(400, 'bad_request', 'percent must be an integer 50..100')
+    if (command === 'set_charging_amps' && !(Number.isInteger(p.charging_amps) && Number(p.charging_amps) >= 1 && Number(p.charging_amps) <= 48)) return err(400, 'bad_request', 'charging_amps must be an integer 1..48')
+    const now = Date.now()
+    const last = lastCommandAt.get(car.id) ?? 0
+    if (now - last < 3000) return HttpResponse.json({ error: { code: 'rate_limited', message: 'one command per car every 3 s' } }, { status: 429, headers: { 'Retry-After': '3' } })
+    lastCommandAt.set(car.id, now)
+    await delay(700)
+    const patch = COMMAND_EFFECT[command]?.(p) ?? {}
+    controlOverride.until = Date.now() + 90_000
+    Object.assign(controlOverride.patch, patch)
+    const id = (commandLog[0]?.id ?? 0) + 1
+    const at = new Date().toISOString()
+    const entry: CommandLogEntry = { id, at, car_id: car.id, user: mockMe().user, via: 'ui', command, params: p, result: 'ok', detail: null, duration_ms: 700 }
+    commandLog.unshift(entry)
+    const result: CommandResult = { id, car_id: car.id, command, ok: true, reason: null, at }
+    return HttpResponse.json(result)
+  }),
+  http.get(`${API}/commands/log`, async () => {
+    if (mockCarControl().car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
+    await latency()
+    return HttpResponse.json(commandLog.slice(0, 50))
   }),
 
   sse<{ state: LiveEvent }>(`${API}/stream`, ({ client, request }) => {

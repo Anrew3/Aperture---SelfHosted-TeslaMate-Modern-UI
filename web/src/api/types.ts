@@ -7,6 +7,9 @@ export interface Health {
   mqtt: boolean
   teslamate_schema_version: string | null
   version: string
+  car_control: CarControlStatus
+  /** null when enabled */
+  car_control_reason: CarControlReason | null
 }
 
 export type AuthMode = 'tailscale' | 'password' | 'none' | 'cloudflare_access' | 'pangolin' | 'proxy_header'
@@ -26,6 +29,10 @@ export interface Settings {
     preferred_range: 'ideal' | 'rated'
     language: string
   }
+  car_control: CarControlStatus
+  car_control_reason: CarControlReason | null
+  /** allowlisted commands; [] when disabled */
+  car_commands: CarCommandName[]
   app: AppSettings
 }
 export interface AppSettings {
@@ -60,8 +67,58 @@ export interface DeparturePlan {
   timezone: string
   /** null = use charge_limit_soc */
   target_soc: number | null
+  /** "Precondition before departure" (sent to the car only via a confirmed command) */
+  precondition: boolean
+  /** "Start charging so it's ready" (off-peak charging finished by departure) */
+  charge_ready: boolean
 }
 export type DeparturePlanInput = Omit<DeparturePlan, 'car_id'>
+
+// ---- Car control (optional TeslaMateApi; off by default)
+export type CarControlStatus = 'enabled' | 'disabled'
+export type CarControlReason = 'disabled by environment' | 'not compiled in'
+export type CarCommandName =
+  | 'wake_up'
+  | 'charge_start'
+  | 'charge_stop'
+  | 'set_charge_limit'
+  | 'set_charging_amps'
+  | 'charge_port_door_open'
+  | 'charge_port_door_close'
+  | 'auto_conditioning_start'
+  | 'auto_conditioning_stop'
+  | 'set_temps'
+  | 'door_lock'
+  | 'door_unlock'
+  | 'honk_horn'
+  | 'flash_lights'
+  | 'set_scheduled_departure'
+export type CommandParams = Record<string, number | boolean>
+export interface CarCommandRequest {
+  confirm: true
+  params?: CommandParams
+}
+export interface CommandResult {
+  /** audit log id */
+  id: number
+  car_id: number
+  command: CarCommandName
+  ok: boolean
+  reason: string | null
+  at: ISO
+}
+export interface CommandLogEntry {
+  id: number
+  at: ISO
+  car_id: number
+  user: string | null
+  via: 'ui' | (string & {})
+  command: CarCommandName
+  params: CommandParams
+  result: 'ok' | 'failed' | 'error' | 'pending'
+  detail: string | null
+  duration_ms: number | null
+}
 
 export interface LiveState {
   car_id: number

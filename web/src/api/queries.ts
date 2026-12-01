@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
-import type { AppSettings, Bucket, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
+import type { AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
 
 export const qk = {
   health: ['health'] as const,
@@ -23,6 +23,7 @@ export const qk = {
   dcfc: ['dcfc'] as const,
   dcfcStatus: ['dcfc', 'status'] as const,
   heatmap: (id: number, q: object) => ['car', id, 'heatmap', q] as const,
+  commandLog: ['command-log'] as const,
 }
 
 export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.health, refetchInterval: 60_000 })
@@ -187,3 +188,30 @@ export function usePriceSuggestionAction(id: number) {
     },
   })
 }
+
+// ---------------------------------------------------------------- Car control
+/** Car control as reported by Settings: `enabled` only when the backend was built with it AND it is switched on. */
+export function useCarControl() {
+  const s = useSettings()
+  const enabled = s.data?.car_control === 'enabled'
+  return {
+    enabled,
+    reason: s.data?.car_control_reason ?? null,
+    commands: enabled ? (s.data?.car_commands ?? []) : [],
+    loaded: s.data != null,
+  }
+}
+
+export function useCarCommand(carId: number | undefined) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ command, params }: { command: CarCommandName; params?: CommandParams }) => api.carCommand(carId!, command, params),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: qk.commandLog })
+      qc.invalidateQueries({ queryKey: qk.state(carId ?? 0) })
+    },
+  })
+}
+
+export const useCommandLog = (enabled: boolean) =>
+  useQuery({ queryKey: qk.commandLog, queryFn: () => api.commandLog({ limit: 50 }), enabled, refetchInterval: enabled ? 30_000 : false })

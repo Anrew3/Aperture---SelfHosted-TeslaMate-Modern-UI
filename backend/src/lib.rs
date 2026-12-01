@@ -13,6 +13,7 @@ pub mod api;
 pub mod auth;
 pub mod cf_access;
 pub mod config;
+pub mod control;
 pub mod cost;
 pub mod db;
 pub mod dcfc;

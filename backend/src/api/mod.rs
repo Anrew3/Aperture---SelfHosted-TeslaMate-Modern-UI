@@ -2,6 +2,8 @@
 
 mod cars;
 mod charges;
+#[cfg(feature = "car-control")]
+mod commands;
 mod dcfc;
 mod drives;
 mod geofences;
@@ -131,7 +133,20 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/geofences/{id}", axum::routing::put(geofences::update).delete(geofences::delete))
         .route("/api/v1/geofences/{id}/recalculate-costs", post(geofences::recalculate))
         .route("/api/v1/cars/{id}/heatmap", get(heatmap::heatmap))
-        .route("/api/v1/stream", get(stream::stream))
+        .route("/api/v1/stream", get(stream::stream));
+
+    // Car commands exist only in `car-control` builds, and are only routed when
+    // APERTURE_CAR_CONTROL=on built a client. Otherwise these paths are 404.
+    #[cfg(feature = "car-control")]
+    let protected = if state.control.is_some() {
+        protected
+            .route("/api/v1/cars/{id}/commands/{command}", post(commands::execute))
+            .route("/api/v1/commands/log", get(commands::log))
+    } else {
+        protected
+    };
+
+    let protected = protected
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
 
     let api = public

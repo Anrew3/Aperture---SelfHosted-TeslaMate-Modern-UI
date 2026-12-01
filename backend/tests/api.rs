@@ -445,12 +445,13 @@ async fn app_settings_and_departure() {
     call(&app, Method::PUT, "/api/v1/settings", Some(json!({"currency": "USD", "theme": "system"}))).await;
 
     let d = get(&app, "/api/v1/cars/1/departure").await;
-    assert_eq!(d, json!({"car_id": 1, "enabled": false, "time": "08:00", "days": [1,2,3,4,5], "timezone": "UTC", "target_soc": null}));
+    assert_eq!(d, json!({"car_id": 1, "enabled": false, "time": "08:00", "days": [1,2,3,4,5], "timezone": "UTC", "target_soc": null, "precondition": false, "charge_ready": false}));
     let (st, d) = call(&app, Method::PUT, "/api/v1/cars/1/departure", Some(json!({
-        "enabled": true, "time": "07:15", "days": [5, 1], "timezone": "America/Los_Angeles", "target_soc": 85
+        "enabled": true, "time": "07:15", "days": [5, 1], "timezone": "America/Los_Angeles", "target_soc": 85, "precondition": true
     }))).await;
     assert_eq!(st, StatusCode::OK, "{d}");
     assert_eq!(d["days"], json!([1, 5]));
+    assert_eq!((d["precondition"].as_bool(), d["charge_ready"].as_bool()), (Some(true), Some(false)));
     let app2 = app_with(pool.clone(), &[]).await;
     assert_eq!(get(&app2, "/api/v1/cars/1/departure").await, d);
     let raw: Value = sqlx::query_scalar("SELECT value FROM aperture.settings WHERE key = 'departure:1'").fetch_one(&pool).await.unwrap();
