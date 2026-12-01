@@ -14016,6 +14016,7 @@
           "status",
           "db",
           "mqtt",
+          "teslamate_schema",
           "version",
           "egress",
           "car_control"
@@ -14035,6 +14036,9 @@
               "string",
               "null"
             ]
+          },
+          "teslamate_schema": {
+            "$ref": "#/components/schemas/SchemaStatus"
           },
           "version": {
             "type": "string"
@@ -17687,6 +17691,102 @@
           }
         }
       },
+      "SchemaFeature": {
+        "type": "string",
+        "description": "A part of the UI that depends on TeslaMate's schema.",
+        "enum": [
+          "core",
+          "dashboard",
+          "drives",
+          "charges",
+          "costs",
+          "geofences",
+          "map",
+          "insights"
+        ]
+      },
+      "SchemaProblem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "object",
+          "features"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SchemaProblemKind"
+          },
+          "object": {
+            "type": "string",
+            "description": "`cars`, `positions.elevation`, `billing_type.per_minute`, `earthdistance`, `UPDATE drives`."
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaFeature"
+            }
+          }
+        }
+      },
+      "SchemaProblemKind": {
+        "type": "string",
+        "enum": [
+          "table",
+          "column",
+          "enum_value",
+          "extension",
+          "privilege"
+        ]
+      },
+      "SchemaReport": {
+        "type": "object",
+        "required": [
+          "status",
+          "problems",
+          "affected"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/SchemaStatus"
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "RFC 3339; null until the first check."
+          },
+          "teslamate_schema_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "TeslaMate's latest migration (`schema_migrations`), e.g. `\"20261102130000\"`."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaProblem"
+            }
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaFeature"
+            },
+            "description": "Union of `problems[].features`, sorted."
+          }
+        }
+      },
+      "SchemaStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "mismatch",
+          "unchecked"
+        ]
+      },
       "SecurityEffective": {
         "type": "object",
         "required": [
@@ -17866,7 +17966,8 @@
           "app",
           "car_control",
           "car_commands",
-          "view_only"
+          "view_only",
+          "teslamate_schema"
         ],
         "properties": {
           "teslamate": {
@@ -17895,6 +17996,10 @@
           "view_only": {
             "type": "boolean",
             "description": "View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls."
+          },
+          "teslamate_schema": {
+            "$ref": "#/components/schemas/SchemaReport",
+            "description": "TeslaMate schema check (docs/API.md \"TeslaMate schema check\")."
           }
         }
       },

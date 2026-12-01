@@ -8,6 +8,7 @@ import { ThemeToggle } from './ThemeToggle'
 import { CommandPalette } from './CommandPalette'
 import { AskProvider } from '@/components/ai/ask-context'
 import { AskButton, AskSheet } from '@/components/ai/AskSheet'
+import { SchemaBanner } from './SchemaBanner'
 import { SessionBanner } from './SessionBanner'
 import { UserMenu } from './UserMenu'
 import { UltraSecureShield } from '@/components/settings/SettingsPages'
@@ -62,6 +63,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <SessionBanner />
+      <SchemaBanner />
 
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-5 pb-28 pt-8 md:pb-20 md:pt-12">{children}</main>
 

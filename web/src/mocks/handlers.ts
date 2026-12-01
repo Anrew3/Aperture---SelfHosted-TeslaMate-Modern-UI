@@ -490,7 +490,7 @@ export const handlers = [
   http.get(`${API}/health`, async () => {
     await latency()
     const cc = mockCarControl()
-    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock', egress: egressStatus(cc.car_control === 'enabled'), car_control: cc.car_control, car_control_reason: cc.car_control_reason })
+    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', teslamate_schema: 'ok', version: '0.1.0-mock', egress: egressStatus(cc.car_control === 'enabled'), car_control: cc.car_control, car_control_reason: cc.car_control_reason })
   }),
   http.get(`${API}/auth/me`, () => HttpResponse.json(mockMe())),
   http.post(`${API}/auth/login`, async ({ request }) => {

@@ -19,6 +19,7 @@ pub struct Health {
     db: bool,
     mqtt: bool,
     teslamate_schema_version: Option<String>,
+    teslamate_schema: crate::db::schema_check::SchemaStatus,
     version: &'static str,
     #[schema(value_type = super::openapi::EgressStatusSchema)]
     egress: crate::egress::EgressStatus,
@@ -58,6 +59,7 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
         db: db_ok,
         mqtt,
         teslamate_schema_version: schema,
+        teslamate_schema: st.schema.report().await.status,
         version: env!("CARGO_PKG_VERSION"),
         egress: crate::egress::status(&st),
     })
@@ -75,6 +77,8 @@ pub struct Settings {
     car_commands: Vec<&'static str>,
     /// View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls.
     view_only: bool,
+    /// TeslaMate schema check (docs/API.md "TeslaMate schema check").
+    teslamate_schema: crate::db::schema_check::SchemaReport,
 }
 
 async fn settings(st: &AppState) -> Settings {
@@ -93,6 +97,7 @@ async fn settings(st: &AppState) -> Settings {
         car_control_reason: cc.reason,
         car_commands: cc.commands,
         view_only: crate::ultra_secure::view_only_active(&st.cfg, &st.kv).await,
+        teslamate_schema: st.schema.report().await,
     }
 }
 

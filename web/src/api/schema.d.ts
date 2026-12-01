@@ -2373,6 +2373,7 @@ export interface components {
             db: boolean;
             mqtt: boolean;
             teslamate_schema_version?: string | null;
+            teslamate_schema: components["schemas"]["SchemaStatus"];
             version: string;
             egress: components["schemas"]["EgressStatus"];
             car_control: string;
@@ -3378,6 +3379,34 @@ export interface components {
             fuel: components["schemas"]["FuelUsed"];
             settings: components["schemas"]["InsightSettings"];
         };
+        /**
+         * @description A part of the UI that depends on TeslaMate's schema.
+         * @enum {string}
+         */
+        SchemaFeature: "core" | "dashboard" | "drives" | "charges" | "costs" | "geofences" | "map" | "insights";
+        SchemaProblem: {
+            kind: components["schemas"]["SchemaProblemKind"];
+            /** @description `cars`, `positions.elevation`, `billing_type.per_minute`, `earthdistance`, `UPDATE drives`. */
+            object: string;
+            features: components["schemas"]["SchemaFeature"][];
+        };
+        /** @enum {string} */
+        SchemaProblemKind: "table" | "column" | "enum_value" | "extension" | "privilege";
+        SchemaReport: {
+            status: components["schemas"]["SchemaStatus"];
+            /**
+             * Format: date-time
+             * @description RFC 3339; null until the first check.
+             */
+            checked_at?: string | null;
+            /** @description TeslaMate's latest migration (`schema_migrations`), e.g. `"20261102130000"`. */
+            teslamate_schema_version?: string | null;
+            problems: components["schemas"]["SchemaProblem"][];
+            /** @description Union of `problems[].features`, sorted. */
+            affected: components["schemas"]["SchemaFeature"][];
+        };
+        /** @enum {string} */
+        SchemaStatus: "ok" | "mismatch" | "unchecked";
         SecurityEffective: {
             internet: boolean;
             vehicle_controls: boolean;
@@ -3444,6 +3473,8 @@ export interface components {
             car_commands: components["schemas"]["CarCommandName"][];
             /** @description View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls. */
             view_only: boolean;
+            /** @description TeslaMate schema check (docs/API.md "TeslaMate schema check"). */
+            teslamate_schema: components["schemas"]["SchemaReport"];
         };
         SlowSession: {
             /** Format: int64 */

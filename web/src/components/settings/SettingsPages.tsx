@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } from 'react'
 import { Hexagon, LogOut, NavArrowLeft, Search, ShieldCheck, Xmark } from 'iconoir-react'
 import { api } from '@/api/client'
+import { FEATURE_LABEL, featureList } from '@/components/layout/SchemaBanner'
 import { useHealth, useMe, useSecurity, useSettings, useUpdateSettings } from '@/api/queries'
 import type { AppSettings } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -505,12 +506,14 @@ function AboutPage() {
             </SettingsRow>
             <SettingsRow label="Database">{d ? ok(d.db) : null}</SettingsRow>
             <SettingsRow label="MQTT">{d ? ok(d.mqtt) : null}</SettingsRow>
-            <SettingsRow label="TeslaMate schema">
+            <SettingsRow sid="about.schema" label="TeslaMate schema">
               <span className="font-mono text-[13px] text-muted">{d?.teslamate_schema_version ?? '—'}</span>
+              {d?.teslamate_schema === 'mismatch' ? <span className="ml-2 text-[15px] text-warn">Changed</span> : null}
             </SettingsRow>
           </>
         )}
       </SettingsGroup>
+      <SchemaProblems />
       <SettingsGroup footer="Compare the egress fingerprint with the release notes to check your build.">
         <SettingsRow sid="about.fingerprint" label="Egress fingerprint" stack hint={<span className="break-all font-mono text-[12px]">{d?.egress?.fingerprint ?? '—'}</span>} />
       </SettingsGroup>
@@ -520,6 +523,24 @@ function AboutPage() {
         <NavRow sid="about.github" href={REPO_URL} icon="plug" tone="muted" label="GitHub" detail="ApertureEV/aperture" />
       </SettingsGroup>
     </>
+  )
+}
+
+/** What the TeslaMate schema check found missing (only when it found something). */
+function SchemaProblems() {
+  const r = useSettings().data?.teslamate_schema
+  if (r?.status !== 'mismatch') return null
+  return (
+    <SettingsGroup
+      title="TeslaMate schema"
+      footer={`${featureList(r.affected)} may not load. A TeslaMate update probably changed its database; update Aperture, or check the database user's permissions for “privilege” items.`}
+    >
+      {r.problems.map((p) => (
+        <SettingsRow key={`${p.kind}:${p.object}`} label={p.object} hint={p.features.map((f) => FEATURE_LABEL[f]).join(', ')}>
+          <span className="text-[13px] text-muted">{p.kind === 'enum_value' ? 'enum value' : p.kind} missing</span>
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
   )
 }
 

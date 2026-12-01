@@ -23,6 +23,7 @@ async fn main() -> anyhow::Result<()> {
         None | Some("serve") => {}
         Some("keygen") => return keygen(),
         Some("rekey") => return rekey(&args[1..]).await,
+        Some("schema-check") => return schema_check().await,
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             return Ok(());
@@ -121,6 +122,9 @@ async fn main() -> anyhow::Result<()> {
         // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
     }
+    // TeslaMate schema check: at startup, then periodically (reported in Settings → About).
+    let check_writes = !state.cfg.view_only;
+    let schema_task = tokio::spawn(aperture::db::schema_check::run_background(pool.clone(), state.schema.clone(), check_writes));
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
     let fuel_task = tokio::spawn(aperture::fuel::run_background(state.clone()));
     // Notifications: watches live state; sends only when enabled and a URL is configured.
@@ -141,6 +145,7 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
 
+    schema_task.abort();
     dcfc_task.abort();
     fuel_task.abort();
     notify_task.abort();
@@ -162,6 +167,8 @@ async fn main() -> anyhow::Result<()> {
 }
 
 const USAGE: &str = "usage: aperture [serve]
+       aperture schema-check                 check TeslaMate's database has every table/column Aperture needs
+                                             (exit 0 ok, 1 mismatch, 2 unreachable)
        aperture keygen                       print a new age master key (identity) to stdout
        aperture rekey --new-key-file PATH    re-encrypt secrets.age and the encrypted DB fields to a new master key
                                              (stop the server first; the current key is read from APERTURE_MASTER_KEY_FILE)";
@@ -215,6 +222,34 @@ async fn rekey(args: &[String]) -> anyhow::Result<()> {
     eprintln!("secrets.age: {}", if rewrote { "re-encrypted" } else { "nothing to do" });
     eprintln!("done. Now replace the master key file with {} and restart Aperture.", new_path.display());
     Ok(())
+}
+
+/// `aperture schema-check`: the startup schema check, once, on stdout.
+async fn schema_check() -> anyhow::Result<()> {
+    let cfg = Config::from_env()?;
+    let Some(opts) = cfg.db.clone() else { anyhow::bail!("no database configured (DATABASE_URL or DATABASE_HOST)") };
+    let pool = match PgPoolOptions::new().max_connections(1).acquire_timeout(Duration::from_secs(10)).connect_with(opts).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("database not reachable: {e}");
+            std::process::exit(2);
+        }
+    };
+    let r = aperture::db::schema_check::check(&pool, !cfg.view_only).await;
+    pool.close().await;
+    match r {
+        Ok(r) => {
+            print!("{}", aperture::db::schema_check::render(&r));
+            if r.status != aperture::db::schema_check::SchemaStatus::Ok {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("schema check failed: {e}");
+            std::process::exit(2);
+        }
+    }
 }
 
 async fn shutdown() {

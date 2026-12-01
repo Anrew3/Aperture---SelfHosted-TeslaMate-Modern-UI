@@ -102,6 +102,8 @@ export interface Settings {
   /** View-only mode (Settings or APERTURE_VIEW_ONLY): every mutating endpoint answers 403 view_only */
   view_only: boolean
   app: AppSettings
+  /** TeslaMate schema check (docs/API.md "TeslaMate schema check") */
+  teslamate_schema: Schemas['SchemaReport']
 }
 export interface AppSettings {
   currency: string

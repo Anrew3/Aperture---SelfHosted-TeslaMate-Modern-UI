@@ -39,6 +39,7 @@ type ISO = string;
 
 interface Health {
   status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string;
+  teslamate_schema: SchemaStatus /* details (authenticated): Settings.teslamate_schema */;
   egress: EgressStatus;
   car_control: CarControlStatus; car_control_reason: CarControlReason | null /* null when enabled */;
 }
@@ -71,6 +72,17 @@ interface Settings {
   car_control: CarControlStatus; car_control_reason: CarControlReason | null;
   car_commands: CarCommandName[] /* allowlisted commands; [] when disabled */;
   view_only: boolean /* View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls */;
+  teslamate_schema: SchemaReport;
+}
+// TeslaMate schema check (see "TeslaMate schema check" below). "degraded" is not used: any problem is "mismatch".
+type SchemaStatus = "ok" | "mismatch" | "unchecked" /* no database yet */;
+type SchemaFeature = "core" | "dashboard" | "drives" | "charges" | "costs" | "geofences" | "map" | "insights";
+interface SchemaReport {
+  status: SchemaStatus; checked_at: string | null /* RFC 3339 */; teslamate_schema_version: string | null;
+  problems: { kind: "table" | "column" | "enum_value" | "extension" | "privilege";
+              object: string /* "positions.elevation", "billing_type.per_minute", "earthdistance", "UPDATE drives" */;
+              features: SchemaFeature[] }[];
+  affected: SchemaFeature[] /* sorted union of problems[].features */;
 }
 interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_default_resolution: number /* 6..11, default 9 */; theme: "system" | "dark" | "light" /* default "light" */ }
 
@@ -1049,7 +1061,7 @@ interface CommandLogEntry {
   - Background job (every 5 min, and right after a schedule is enabled): finished sessions in geofences with an enabled
     schedule, `cost IS NULL`, ending after `enabled_at`. Older sessions are priced only through `recalculate-costs`.
   - DCFC Tracker skips sessions in geofences with an enabled schedule.
-- Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
+- Error codes: `schema_mismatch` (503, see "TeslaMate schema check"), `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
 - Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, opt-in `api.eia.gov` / `www.ecb.europa.eu` (fuel prices / exchange rates), the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, the selected Tesla Fleet provider (see "Tesla Fleet connection"), HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
@@ -1335,6 +1347,25 @@ started, `automation.available` is false and the UI shows nothing of it). A Rust
   settings edited, resume).
 - Unplugging, leaving the geofence, editing the departure plan, or pausing resets the state machine; pausing sends
   nothing (the car keeps doing what it does). Without car control the plan is advisory only.
+
+## TeslaMate schema check
+
+Aperture's SQL is checked at runtime, so a TeslaMate migration that drops or renames something Aperture uses must not
+turn into silent 500s. `backend/src/db/schema_check.rs` lists every TeslaMate table and column Aperture reads or writes,
+the enum labels it casts to (`billing_type`, `preferred_range`, `unit_of_length`, `unit_of_temperature`,
+`states_status`), the extensions it calls (`cube`, `earthdistance`), and the table privileges it needs (`SELECT` on every
+table; `INSERT/UPDATE/DELETE geofences`, `UPDATE drives`, `UPDATE charging_processes` unless View-only mode is on).
+- When: at startup (in the background, never blocking startup), every 60 s until the database answers, then every
+  30 min, and ~5 s after any query fails with an undefined table/column/function/type error.
+- Result: `Settings.teslamate_schema` (full `SchemaReport`) and `Health.teslamate_schema` (status only; Health needs no
+  auth). The server logs one line whenever the set of problems changes.
+- Errors: a query that hits SQLSTATE `42P01`, `42703`, `42883` or `42704` returns **503 `schema_mismatch`**
+  ("TeslaMate's database is missing something Aperture needs. See Settings → About."), not `db_error`.
+- UI: when `status === "mismatch"`, a banner names the affected features and links to Settings → About, which lists
+  every problem.
+- CLI: `aperture schema-check` (same `DATABASE_*` env as the server) prints the report and exits 0 when it is `ok`,
+  1 on a mismatch, 2 when the database is unreachable. CI runs it against a database migrated by the real TeslaMate image.
+- There is no supported-version range: Aperture checks the shape it needs, not TeslaMate's version number.
 
 ## Car control (TeslaMateApi, optional)
 

@@ -52,6 +52,8 @@ pub struct AppState {
     /// Optional Tesla Fleet connection (Supercharger bills, FSD miles); talks only to the
     /// provider selected in settings, through the egress guard.
     pub fleet: Arc<crate::fleet::Fleet>,
+    /// Latest TeslaMate schema check (`db::schema_check`).
+    pub schema: Arc<crate::db::schema_check::SchemaWatch>,
 }
 
 impl AppState {
@@ -94,6 +96,7 @@ impl AppState {
             tariffs: Arc::new(crate::tariff::store::Tariffs::new()),
             vehicle: Arc::new(Vehicle::default()),
             fleet: Arc::new(crate::fleet::Fleet::default()),
+            schema: Arc::default(),
         }
     }
 
