@@ -19,6 +19,8 @@ import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 import { DcfcSection } from '@/components/settings/DcfcSection'
 import { CarControlSection } from '@/components/settings/CarControlSection'
+import { InsightsSection } from '@/components/settings/InsightsSection'
+import { NotificationsSection } from '@/components/settings/NotificationsSection'
 
 export const Route = createFileRoute('/settings')({ component: SettingsPage })
 
@@ -176,6 +178,8 @@ function SettingsPage() {
         </CardBody>
       </Card>
 
+      <InsightsSection />
+      <NotificationsSection />
       <DcfcSection />
 
       <CarControlSection />

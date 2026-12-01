@@ -1,7 +1,10 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
-import type { AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
+import type {
+  AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric, InsightSettings,
+  NotificationSettingsInput,
+} from './types'
 
 export const qk = {
   health: ['health'] as const,
@@ -24,6 +27,15 @@ export const qk = {
   dcfcStatus: ['dcfc', 'status'] as const,
   heatmap: (id: number, q: object) => ['car', id, 'heatmap', q] as const,
   commandLog: ['command-log'] as const,
+  insightSettings: ['insight-settings'] as const,
+  battery: (id: number) => ['car', id, 'insights', 'battery'] as const,
+  vampire: (id: number, q: object) => ['car', id, 'insights', 'vampire', q] as const,
+  energy: (id: number, q: object) => ['car', id, 'insights', 'energy', q] as const,
+  savings: (id: number, q: object) => ['car', id, 'insights', 'savings', q] as const,
+  recap: (id: number, q: object) => ['car', id, 'insights', 'recap', q] as const,
+  trips: (id: number, q: object) => ['car', id, 'trips', q] as const,
+  trip: (id: number) => ['trip', id] as const,
+  notifications: ['notifications'] as const,
 }
 
 export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.health, refetchInterval: 60_000 })
@@ -171,6 +183,48 @@ export const useTestDcfc = () => {
 export function useSyncDcfc() {
   const qc = useQueryClient()
   return useMutation({ mutationFn: api.syncDcfc, onSuccess: (data) => qc.setQueryData(qk.dcfcStatus, data) })
+}
+
+// ---------------------------------------------------------------- Insights pack
+// Trips, recap and savings depend on InsightSettings, so saving them invalidates every car/trip query.
+export const useInsightSettings = () => useQuery({ queryKey: qk.insightSettings, queryFn: api.insightSettings, staleTime: 5 * 60_000 })
+export function useUpdateInsightSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (s: Partial<InsightSettings>) => api.updateInsightSettings(s),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.insightSettings, data)
+      qc.invalidateQueries({ queryKey: ['car'] })
+      qc.invalidateQueries({ queryKey: ['trip'] })
+    },
+  })
+}
+export const useBatteryHealth = (id: number | undefined) =>
+  useQuery({ queryKey: qk.battery(id ?? 0), queryFn: () => api.battery(id!), enabled: id != null, staleTime: 5 * 60_000 })
+export const useVampire = (id: number | undefined, q: RangeQuery) =>
+  useQuery({ queryKey: qk.vampire(id ?? 0, q), queryFn: () => api.vampire(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useEnergyBreakdown = (id: number | undefined, q: RangeQuery) =>
+  useQuery({ queryKey: qk.energy(id ?? 0, q), queryFn: () => api.energyBreakdown(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useSavings = (id: number | undefined, q: RangeQuery) =>
+  useQuery({ queryKey: qk.savings(id ?? 0, q), queryFn: () => api.savings(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useRecap = (id: number | undefined, q: { year: number } | { month: string }) =>
+  useQuery({ queryKey: qk.recap(id ?? 0, q), queryFn: () => api.recap(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useTrips = (id: number | undefined, q: RangeQuery) =>
+  useQuery({ queryKey: qk.trips(id ?? 0, q), queryFn: () => api.trips(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useTrip = (id: number) => useQuery({ queryKey: qk.trip(id), queryFn: () => api.trip(id) })
+
+// ---------------------------------------------------------------- Notifications (opt-in egress)
+export const useNotifications = () => useQuery({ queryKey: qk.notifications, queryFn: api.notifications })
+export function useUpdateNotifications() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: NotificationSettingsInput) => api.updateNotifications(body),
+    onSuccess: (data) => qc.setQueryData(qk.notifications, data),
+  })
+}
+export function useTestNotifications() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: api.testNotifications, onSettled: () => qc.invalidateQueries({ queryKey: qk.notifications }) })
 }
 
 export const usePriceSuggestion = (id: number, enabled: boolean) =>

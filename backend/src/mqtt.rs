@@ -108,6 +108,7 @@ live_state! {
     active_route_km_to_arrival: num,
     active_route_energy_at_arrival: num,
     active_route_traffic_minutes_delay: num,
+    center_display_state: num,
 }
 
 fn is_null(p: &str) -> bool {

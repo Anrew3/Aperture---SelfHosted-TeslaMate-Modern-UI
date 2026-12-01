@@ -96,6 +96,7 @@ interface LiveState {
   active_route_miles_to_arrival: number | null /* TeslaMate publishes miles; backend ALSO sets km below */;
   active_route_km_to_arrival: number | null;
   active_route_energy_at_arrival: number | null /* % SoC */; active_route_traffic_minutes_delay: number | null;
+  center_display_state: number | null /* TeslaMate `center_display_state` topic; 7 = Sentry Mode alert shown */;
 }
 
 interface CarSummary {
@@ -208,6 +209,128 @@ interface DcfcStatus {
   pending: number /* suggestions waiting for accept/reject */;
   quota: { limit: number | null; remaining: number | null; reset_at: ISO | null; plan: string | null; updated_at: ISO | null } | null;
 }
+
+// ---- Insights pack (PLAN.md §5c). Computed from TeslaMate's tables only; no egress.
+// Every computation is a plain Rust service function in backend/src/insights/ (reusable by the AI agent / MCP tools).
+interface InsightSettings {               // aperture.settings key `insights`
+  trip_gap_hours: number;                 // 0.5..48, default 4: consecutive drives closer than this form one trip
+  trip_min_km: number;                    // 10..5000, default 150: a trip needs distance > this OR a DC charge
+  grid_co2_g_per_kwh: number;             // 0..2000, default 400: grid carbon intensity at the wall
+  petrol_l_per_100km: number;             // 1..40, default 8: comparison petrol car
+  petrol_price_per_l: number;             // 0..20, default 1.8 (app currency per litre)
+}
+// PUT body: Partial<InsightSettings>. Static settings only; no external price/CO₂ API.
+
+// Battery health: for each finished charge with end SoC ≥ 50 %, rated range at 100 % =
+// end_rated_range_km / SoC × 100 (SoC = the last sample's usable_battery_level, else end_battery_level);
+// capacity = range_at_100 × cars.efficiency. Median per calendar month (UTC).
+interface BatteryMonth { month: ISO; capacity_kwh: number; range_at_100_km: number; samples: number }
+interface BatteryHealth {
+  car_id: number; samples: number;
+  baseline_capacity_kwh: number | null;   // "new": highest monthly median among the first 3 months with data
+  baseline_range_at_100_km: number | null;
+  current_capacity_kwh: number | null;    // median of the samples in the last 3 months with data
+  current_range_at_100_km: number | null;
+  health_pct: number | null;              // current / baseline × 100 (≤ 100)
+  degradation_pct: number | null;         // 100 − health_pct
+  months: BatteryMonth[];                 // oldest first
+  points: [number, number][];             // [unix_ms, capacity_kwh] per charge, ≤ 1000 (downsampled)
+}
+
+// Vampire drain: idle periods are gaps ≥ 1 h between the end of one drive/charge and the start of the next.
+interface IdlePeriod {
+  start: ISO; end: ISO; hours: number;
+  start_soc: number | null; end_soc: number | null; soc_lost: number | null;
+  start_range_km: number | null; end_range_km: number | null; range_lost_km: number | null; // rated range
+  energy_kwh: number | null;              // range_lost_km × cars.efficiency
+  asleep_pct: number | null;              // share of the period asleep per TeslaMate `states`, 0..100
+  per_day_km: number | null; per_day_pct: number | null; per_day_kwh: number | null;
+}
+interface VampireDrain {
+  car_id: number; min_hours: number /* 1 */;
+  totals: {
+    periods: number; hours: number; range_lost_km: number; soc_lost: number; energy_kwh: number;
+    per_day_km: number | null; per_day_pct: number | null; per_day_kwh: number | null; asleep_pct: number | null;
+  };
+  rates: { asleep_w: number | null; awake_w: number | null }; // fitted mean drain power asleep vs awake (sentry, climate)
+  periods: IdlePeriod[];                  // newest first, ≤ 200
+}
+// Energy breakdown: driving, charging losses and standby
+interface EnergyBreakdown {
+  car_id: number; from: ISO | null; to: ISO | null;
+  charged_kwh: number;        // from chargers: Σ energy_used (energy_added when unknown)
+  added_kwh: number;          // into the battery: Σ energy_added
+  charging_loss_kwh: number;  // charged − added (≥ 0)
+  driving_kwh: number;        // Σ drive energy
+  idle_kwh: number;           // Σ idle-period energy (periods that lost range only)
+  idle_awake_kwh: number;     // estimate of idle_kwh spent awake (sentry, climate, online), from VampireDrain.rates
+  idle_asleep_kwh: number;
+  other_kwh: number;          // added − driving − idle: short stops, net SoC change, rounding (may be negative)
+}
+
+// CO₂ and savings vs a petrol car (petrol: 2.31 kg CO₂ per litre, tank-to-wheel)
+interface Savings {
+  car_id: number; from: ISO | null; to: ISO | null;
+  distance_km: number;
+  ev_kwh: number;              // from the grid (EnergyBreakdown.charged_kwh)
+  ev_cost: number | null;      // Σ known session costs
+  uncosted_kwh: number;        // grid kWh of sessions without a cost
+  petrol_litres: number; petrol_cost: number;
+  saved: number | null;        // petrol_cost − ev_cost
+  ev_co2_kg: number; petrol_co2_kg: number; co2_saved_kg: number;
+  settings: InsightSettings;
+}
+
+// Trips: consecutive drives with gaps < trip_gap_hours; qualifies with a DC charge or distance > trip_min_km.
+// Charges that start inside the trip window belong to it. `id` is the first drive's id.
+interface TripSummary {
+  id: number; car_id: number; start_date: ISO; end_date: ISO;
+  duration_min: number; driving_min: number; charging_min: number;
+  start: Place; end: Place; farthest: Place /* drive end farthest from the start */;
+  distance_km: number; energy_kwh: number; efficiency_wh_km: number | null;
+  charged_kwh: number; cost: number | null /* Σ known charge costs */;
+  drives: number; charging_stops: number; dc_stops: number;
+  start_battery_level: number | null; end_battery_level: number | null;
+  drive_ids: number[]; charge_ids: number[];
+}
+type TripLeg = { kind: "drive"; drive: DriveSummary } | { kind: "charge"; charge: ChargeSummary };
+interface TripDetail extends TripSummary {
+  legs: TripLeg[];             // chronological
+  path: PathPoint[];           // all drives combined, ≤ 3000 pts (streamed + strided)
+}
+
+// Monthly report / yearly "Wrapped"
+interface Recap {
+  car_id: number; period: "month" | "year"; label: string /* "2026-11" | "2026" */; from: ISO; to: ISO;
+  distance_km: number; drives: number; driving_min: number; days_driven: number;
+  energy_kwh: number; efficiency_wh_km: number | null;
+  charged_kwh: number; added_kwh: number; charging_sessions: number; ac_kwh: number; dc_kwh: number;
+  cost: number | null; cost_per_100km: number | null;
+  idle_kwh: number;
+  savings: Savings;
+  top_places: { name: string; geofence_id: number | null; visits: number }[]; // ≤ 5, by drive arrivals
+  longest_trip: TripSummary | null; longest_drive: DriveSummary | null;
+  most_efficient_drive: DriveSummary | null;   // lowest Wh/km among drives ≥ 10 km
+  buckets: { start: ISO; distance_km: number; energy_kwh: number; cost: number | null }[]; // days (month) or months (year)
+}
+
+// ---- Notifications (opt-in egress, PLAN.md §5c)
+type NotifyEvent = "charge_complete" | "plugged_not_charging" | "unplugged_below" | "sentry_triggered" | "update_available";
+interface NotificationSettings {
+  enabled: boolean; provider: "ntfy" | "webhook";
+  events: Record<NotifyEvent, boolean>;   // default all true
+  unplugged_below_pct: number;            // 5..95, default 50
+  target: {
+    configured: boolean; source: "env" | "settings" | null;
+    host: string | null;                  // host only; the path (ntfy topic) and query are never returned
+    writable: boolean; state_dir: string;
+  };
+  token: { configured: boolean; source: "env" | "settings" | null; last4: string | null };
+  last_sent: ISO | null; last_error: string | null;
+}
+// PUT body (all optional): { enabled, provider, events: Partial<Record<NotifyEvent, boolean>>, unplugged_below_pct,
+//   url /* write-only */, clear_url: true, token /* write-only */, clear_token: true }
+interface NotificationTestResult { ok: true; status: number /* upstream HTTP status */ }
 ```
 
 // ---- Car control (optional, off by default; see "Car control" below)
@@ -276,6 +399,18 @@ interface CommandLogEntry {
 | POST | `/api/v1/geofences/:id/recalculate-costs` | `RecalcResult` | body `{dry_run: boolean, only_empty: boolean}` |
 | POST | `/api/v1/cars/:id/commands/:command` | `CommandResult` | **only registered when car control is enabled** (else 404). Body `CarCommandRequest`. See "Car control" |
 | GET | `/api/v1/commands/log` | `CommandLogEntry[]` | newest first, `?limit=` (default 50, max 500), `?car_id=`; only registered when car control is enabled |
+| GET | `/api/v1/insights/settings` | `InsightSettings` | |
+| PUT | `/api/v1/insights/settings` | `InsightSettings` | body `Partial<InsightSettings>`; 400 on out-of-range values |
+| GET | `/api/v1/cars/:id/insights/battery` | `BatteryHealth` | |
+| GET | `/api/v1/cars/:id/insights/vampire` | `VampireDrain` | `from,to` (periods starting in the window) |
+| GET | `/api/v1/cars/:id/insights/energy` | `EnergyBreakdown` | `from,to` |
+| GET | `/api/v1/cars/:id/insights/savings` | `Savings` | `from,to` |
+| GET | `/api/v1/cars/:id/insights/recap` | `Recap` | exactly one of `year=YYYY` or `month=YYYY-MM` (UTC) |
+| GET | `/api/v1/cars/:id/trips` | `{ items: TripSummary[] }` | `from,to`; newest first (no pagination: trips are few) |
+| GET | `/api/v1/trips/:id` | `TripDetail` | `id` = first drive id; 404 when that drive does not start a trip |
+| GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
+| PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `set_via_env` |
+| POST | `/api/v1/integrations/notifications/test` | `NotificationTestResult` | sends one test message; 400 `notify_not_configured`, 502 `notify_failed` |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
 | GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
 | GET | `/*` | SPA | `index.html` fallback for client routes |
@@ -311,6 +446,35 @@ interface CommandLogEntry {
     currency USD; otherwise suggestions only.
   - Background job: every 15 min when enabled and configured (≤ 25 sessions/run, sequential, single in-flight request, stops when
     < 100 requests remain today), nightly retry (03:00 UTC) of sessions that found no price (≤ 5 attempts). 429 honours `Retry-After`.
+
+- Insights (PLAN.md §5c):
+  - Read-only, computed in Rust from `drives`, `charging_processes`, `charges` (last sample per session via the
+    `(charging_process_id, date)` index), `states` and, for a trip path only, `positions` by `drive_id` (indexed, streamed,
+    strided to ≤ 3000 points). No full scans of `positions`.
+  - Drive energy is `(start − end rated range) × cars.efficiency`, like `DriveSummary.energy_kwh`.
+  - Trip ids are the first drive's id; changing `trip_gap_hours` / `trip_min_km` can change which trips exist.
+- Notifications (opt-in, **private network only**):
+  - Owner rule: ntfy/webhook targets are services on the private Docker network, never the public internet. The only
+    outbound internet traffic in the app is the DCFC API and the AI provider API.
+  - Target URL: env `APERTURE_NOTIFY_URL` (source `env`) beats `$APERTURE_STATE_DIR/secrets.env` key `APERTURE_NOTIFY_URL`
+    (source `settings`); optional token `APERTURE_NOTIFY_TOKEN` likewise (sent as `Authorization: Bearer …`). Neither is ever
+    stored in the database, returned (only the URL host and the token's last 4), or logged. URLs are `http://` or
+    `https://`, ≤ 512 chars, no user-info, whitespace, quotes, `$`, `\` or backticks.
+  - Save-time egress check: `egress::validate_internal_url(Purpose::Notifications, url)` — the URL must resolve from
+    Aperture's container to a private Docker-network address (e.g. `http://ntfy/aperture`), else PUT → 400
+    `egress_blocked`. Every send uses `egress::internal(Purpose::Notifications)`, which re-checks resolved addresses at
+    connect time (so env / `secrets.env` values are covered too). While a URL is configured, `Health.egress.internal`
+    lists `notifications`.
+  - Only the backend calls the configured URL (the browser never does), only when `enabled` and a URL is set (the test
+    button needs a URL, not `enabled`); no redirects, no proxy (5 s connect / 10 s total timeout). `ntfy`: `POST <url>` with the message
+    as the body and `Title`, `Tags`, `Priority` headers. `webhook`: `POST <url>` with JSON
+    `{event, car_id, car_name, title, message, at}`.
+  - Events come from the MQTT live state machine (per car, each at most once per occurrence, 10 min cooldown):
+    `charge_complete` (state leaves `charging` while still plugged in and SoC ≥ limit − 1),
+    `plugged_not_charging` (plugged in, not charging, below limit − 1, no scheduled charge start ahead, for 10 min),
+    `unplugged_below` (parked, unplugged, SoC < `unplugged_below_pct`, for 30 min), `sentry_triggered` (`sentry_mode`
+    on and `center_display_state` turns 7; a heuristic, TeslaMate has no explicit alarm topic), `update_available`
+    (`update_available` turns true; once per `update_version`).
 
 ## Car control (TeslaMateApi, optional)
 

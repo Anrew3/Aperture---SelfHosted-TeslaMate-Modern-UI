@@ -8,7 +8,9 @@ mod dcfc;
 mod drives;
 mod geofences;
 mod heatmap;
+mod insights;
 mod misc;
+mod notify;
 mod stream;
 
 use axum::{
@@ -133,6 +135,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/geofences/{id}", axum::routing::put(geofences::update).delete(geofences::delete))
         .route("/api/v1/geofences/{id}/recalculate-costs", post(geofences::recalculate))
         .route("/api/v1/cars/{id}/heatmap", get(heatmap::heatmap))
+        .route("/api/v1/insights/settings", get(insights::get_settings).put(insights::put_settings))
+        .route("/api/v1/cars/{id}/insights/battery", get(insights::battery))
+        .route("/api/v1/cars/{id}/insights/vampire", get(insights::vampire))
+        .route("/api/v1/cars/{id}/insights/energy", get(insights::energy))
+        .route("/api/v1/cars/{id}/insights/savings", get(insights::savings))
+        .route("/api/v1/cars/{id}/insights/recap", get(insights::recap))
+        .route("/api/v1/cars/{id}/trips", get(insights::trips))
+        .route("/api/v1/trips/{id}", get(insights::trip))
+        .route("/api/v1/integrations/notifications", get(notify::get_settings).put(notify::put_settings))
+        .route("/api/v1/integrations/notifications/test", post(notify::test))
         .route("/api/v1/stream", get(stream::stream));
 
     // Car commands exist only in `car-control` builds, and are only routed when

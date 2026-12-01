@@ -11,6 +11,7 @@ use crate::{
     dcfc::{Dcfc, client::DEFAULT_BASE_URL},
     error::AppError,
     mqtt::LiveHub,
+    notify::Notifier,
     secrets_file::SecretsFile,
     settings::KvStore,
 };
@@ -32,6 +33,8 @@ pub struct AppState {
     /// this is the only TeslaMateApi client in the process.
     #[cfg(feature = "car-control")]
     pub control: Option<Arc<crate::control::CarControl>>,
+    /// Notifications (POSTs only to the configured URL, only when enabled).
+    pub notify: Arc<Notifier>,
 }
 
 impl AppState {
@@ -59,6 +62,7 @@ impl AppState {
             login_limiter: Arc::new(LoginLimiter::default()),
             secrets,
             dcfc: Arc::new(Dcfc::new(DEFAULT_BASE_URL)),
+            notify: Arc::new(Notifier::new()),
         }
     }
 

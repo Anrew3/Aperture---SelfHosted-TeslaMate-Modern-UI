@@ -59,11 +59,14 @@ async fn main() -> anyhow::Result<()> {
     let bind = cfg.bind;
     let state = AppState::new(cfg, pool.clone(), live, kv);
     aperture::egress::log_startup(&state);
+    aperture::notify::log_egress_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
     }
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
+    // Notifications: watches live state; sends only when enabled and a URL is configured.
+    let notify_task = tokio::spawn(aperture::notify::run_background(state.clone()));
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
     tracing::info!("listening on http://{bind}");
@@ -73,6 +76,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
 
     dcfc_task.abort();
+    notify_task.abort();
     if let Some(t) = mqtt_task {
         t.abort();
     }

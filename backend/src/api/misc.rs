@@ -55,7 +55,7 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
         mqtt,
         teslamate_schema_version: schema,
         version: env!("CARGO_PKG_VERSION"),
-        egress: crate::egress::status(&st),
+        egress: crate::notify::with_egress_status(&st, crate::egress::status(&st)),
     })
 }
 

@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as GeofencesRouteImport } from './routes/geofences'
+import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -18,6 +19,12 @@ import { Route as ChargingIndexRouteImport } from './routes/charging/index'
 import { Route as ChargingIdRouteImport } from './routes/charging/$id'
 import { Route as DrivesIndexRouteImport } from './routes/drives/index'
 import { Route as DrivesIdRouteImport } from './routes/drives/$id'
+import { Route as InsightsIndexRouteImport } from './routes/insights/index'
+import { Route as InsightsEnergyRouteImport } from './routes/insights/energy'
+import { Route as InsightsReportRouteImport } from './routes/insights/report'
+import { Route as InsightsWrappedRouteImport } from './routes/insights/wrapped'
+import { Route as InsightsTripsIndexRouteImport } from './routes/insights/trips/index'
+import { Route as InsightsTripsIdRouteImport } from './routes/insights/trips/$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -27,6 +34,11 @@ const IndexRoute = IndexRouteImport.update({
 const GeofencesRoute = GeofencesRouteImport.update({
   id: '/geofences',
   path: '/geofences',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InsightsRoute = InsightsRouteImport.update({
+  id: '/insights',
+  path: '/insights',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -64,17 +76,54 @@ const DrivesIdRoute = DrivesIdRouteImport.update({
   path: '/drives/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InsightsIndexRoute = InsightsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => InsightsRoute,
+} as any)
+const InsightsEnergyRoute = InsightsEnergyRouteImport.update({
+  id: '/energy',
+  path: '/energy',
+  getParentRoute: () => InsightsRoute,
+} as any)
+const InsightsReportRoute = InsightsReportRouteImport.update({
+  id: '/report',
+  path: '/report',
+  getParentRoute: () => InsightsRoute,
+} as any)
+const InsightsWrappedRoute = InsightsWrappedRouteImport.update({
+  id: '/wrapped',
+  path: '/wrapped',
+  getParentRoute: () => InsightsRoute,
+} as any)
+const InsightsTripsIndexRoute = InsightsTripsIndexRouteImport.update({
+  id: '/trips/',
+  path: '/trips/',
+  getParentRoute: () => InsightsRoute,
+} as any)
+const InsightsTripsIdRoute = InsightsTripsIdRouteImport.update({
+  id: '/trips/$id',
+  path: '/trips/$id',
+  getParentRoute: () => InsightsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/geofences': typeof GeofencesRoute
+  '/insights': typeof InsightsRouteWithChildren
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
+  '/insights/energy': typeof InsightsEnergyRoute
+  '/insights/report': typeof InsightsReportRoute
+  '/insights/wrapped': typeof InsightsWrappedRoute
   '/charging/': typeof ChargingIndexRoute
   '/drives/': typeof DrivesIndexRoute
+  '/insights/': typeof InsightsIndexRoute
+  '/insights/trips/$id': typeof InsightsTripsIdRoute
+  '/insights/trips/': typeof InsightsTripsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -84,33 +133,53 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
+  '/insights/energy': typeof InsightsEnergyRoute
+  '/insights/report': typeof InsightsReportRoute
+  '/insights/wrapped': typeof InsightsWrappedRoute
   '/charging': typeof ChargingIndexRoute
   '/drives': typeof DrivesIndexRoute
+  '/insights': typeof InsightsIndexRoute
+  '/insights/trips/$id': typeof InsightsTripsIdRoute
+  '/insights/trips': typeof InsightsTripsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/geofences': typeof GeofencesRoute
+  '/insights': typeof InsightsRouteWithChildren
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
+  '/insights/energy': typeof InsightsEnergyRoute
+  '/insights/report': typeof InsightsReportRoute
+  '/insights/wrapped': typeof InsightsWrappedRoute
   '/charging/': typeof ChargingIndexRoute
   '/drives/': typeof DrivesIndexRoute
+  '/insights/': typeof InsightsIndexRoute
+  '/insights/trips/$id': typeof InsightsTripsIdRoute
+  '/insights/trips/': typeof InsightsTripsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/geofences'
+    | '/insights'
     | '/login'
     | '/map'
     | '/settings'
     | '/charging/$id'
     | '/drives/$id'
+    | '/insights/energy'
+    | '/insights/report'
+    | '/insights/wrapped'
     | '/charging/'
     | '/drives/'
+    | '/insights/'
+    | '/insights/trips/$id'
+    | '/insights/trips/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -120,24 +189,38 @@ export interface FileRouteTypes {
     | '/settings'
     | '/charging/$id'
     | '/drives/$id'
+    | '/insights/energy'
+    | '/insights/report'
+    | '/insights/wrapped'
     | '/charging'
     | '/drives'
+    | '/insights'
+    | '/insights/trips/$id'
+    | '/insights/trips'
   id:
     | '__root__'
     | '/'
     | '/geofences'
+    | '/insights'
     | '/login'
     | '/map'
     | '/settings'
     | '/charging/$id'
     | '/drives/$id'
+    | '/insights/energy'
+    | '/insights/report'
+    | '/insights/wrapped'
     | '/charging/'
     | '/drives/'
+    | '/insights/'
+    | '/insights/trips/$id'
+    | '/insights/trips/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   GeofencesRoute: typeof GeofencesRoute
+  InsightsRoute: typeof InsightsRouteWithChildren
   LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
   SettingsRoute: typeof SettingsRoute
@@ -161,6 +244,13 @@ declare module '@tanstack/react-router' {
       path: '/geofences'
       fullPath: '/geofences'
       preLoaderRoute: typeof GeofencesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/insights': {
+      id: '/insights'
+      path: '/insights'
+      fullPath: '/insights'
+      preLoaderRoute: typeof InsightsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -212,12 +302,77 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DrivesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/insights/': {
+      id: '/insights/'
+      path: '/'
+      fullPath: '/insights/'
+      preLoaderRoute: typeof InsightsIndexRouteImport
+      parentRoute: typeof InsightsRoute
+    }
+    '/insights/energy': {
+      id: '/insights/energy'
+      path: '/energy'
+      fullPath: '/insights/energy'
+      preLoaderRoute: typeof InsightsEnergyRouteImport
+      parentRoute: typeof InsightsRoute
+    }
+    '/insights/report': {
+      id: '/insights/report'
+      path: '/report'
+      fullPath: '/insights/report'
+      preLoaderRoute: typeof InsightsReportRouteImport
+      parentRoute: typeof InsightsRoute
+    }
+    '/insights/wrapped': {
+      id: '/insights/wrapped'
+      path: '/wrapped'
+      fullPath: '/insights/wrapped'
+      preLoaderRoute: typeof InsightsWrappedRouteImport
+      parentRoute: typeof InsightsRoute
+    }
+    '/insights/trips/': {
+      id: '/insights/trips/'
+      path: '/trips'
+      fullPath: '/insights/trips/'
+      preLoaderRoute: typeof InsightsTripsIndexRouteImport
+      parentRoute: typeof InsightsRoute
+    }
+    '/insights/trips/$id': {
+      id: '/insights/trips/$id'
+      path: '/trips/$id'
+      fullPath: '/insights/trips/$id'
+      preLoaderRoute: typeof InsightsTripsIdRouteImport
+      parentRoute: typeof InsightsRoute
+    }
   }
 }
+
+interface InsightsRouteChildren {
+  InsightsEnergyRoute: typeof InsightsEnergyRoute
+  InsightsReportRoute: typeof InsightsReportRoute
+  InsightsWrappedRoute: typeof InsightsWrappedRoute
+  InsightsIndexRoute: typeof InsightsIndexRoute
+  InsightsTripsIdRoute: typeof InsightsTripsIdRoute
+  InsightsTripsIndexRoute: typeof InsightsTripsIndexRoute
+}
+
+const InsightsRouteChildren: InsightsRouteChildren = {
+  InsightsEnergyRoute: InsightsEnergyRoute,
+  InsightsReportRoute: InsightsReportRoute,
+  InsightsWrappedRoute: InsightsWrappedRoute,
+  InsightsIndexRoute: InsightsIndexRoute,
+  InsightsTripsIdRoute: InsightsTripsIdRoute,
+  InsightsTripsIndexRoute: InsightsTripsIndexRoute,
+}
+
+const InsightsRouteWithChildren = InsightsRoute._addFileChildren(
+  InsightsRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   GeofencesRoute: GeofencesRoute,
+  InsightsRoute: InsightsRouteWithChildren,
   LoginRoute: LoginRoute,
   MapRoute: MapRoute,
   SettingsRoute: SettingsRoute,

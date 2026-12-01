@@ -177,6 +177,8 @@ export interface LiveState {
   active_route_km_to_arrival: number | null
   active_route_energy_at_arrival: number | null
   active_route_traffic_minutes_delay: number | null
+  /** TeslaMate `center_display_state`; 7 = Sentry Mode alert shown */
+  center_display_state: number | null
 }
 
 export interface CarSummary {
@@ -480,4 +482,197 @@ export interface DcfcStatus {
   last_error: string | null
   pending: number
   quota: { limit: number | null; remaining: number | null; reset_at: ISO | null; plan: string | null; updated_at: ISO | null } | null
+}
+
+// ---------------------------------------------------------------- Insights pack (PLAN.md §5c)
+export interface InsightSettings {
+  /** 0.5..48, default 4 */
+  trip_gap_hours: number
+  /** 10..5000, default 150 */
+  trip_min_km: number
+  /** 0..2000, default 400 */
+  grid_co2_g_per_kwh: number
+  /** 1..40, default 8 */
+  petrol_l_per_100km: number
+  /** 0..20, default 1.8 (app currency per litre) */
+  petrol_price_per_l: number
+}
+
+export interface BatteryMonth {
+  month: ISO
+  capacity_kwh: number
+  range_at_100_km: number
+  samples: number
+}
+export interface BatteryHealth {
+  car_id: number
+  samples: number
+  baseline_capacity_kwh: number | null
+  baseline_range_at_100_km: number | null
+  current_capacity_kwh: number | null
+  current_range_at_100_km: number | null
+  health_pct: number | null
+  degradation_pct: number | null
+  months: BatteryMonth[]
+  /** [unix_ms, capacity_kwh] */
+  points: [number, number][]
+}
+
+export interface IdlePeriod {
+  start: ISO
+  end: ISO
+  hours: number
+  start_soc: number | null
+  end_soc: number | null
+  soc_lost: number | null
+  start_range_km: number | null
+  end_range_km: number | null
+  range_lost_km: number | null
+  energy_kwh: number | null
+  asleep_pct: number | null
+  per_day_km: number | null
+  per_day_pct: number | null
+  per_day_kwh: number | null
+}
+export interface VampireDrain {
+  car_id: number
+  min_hours: number
+  totals: {
+    periods: number
+    hours: number
+    range_lost_km: number
+    soc_lost: number
+    energy_kwh: number
+    per_day_km: number | null
+    per_day_pct: number | null
+    per_day_kwh: number | null
+    asleep_pct: number | null
+  }
+  rates: { asleep_w: number | null; awake_w: number | null }
+  periods: IdlePeriod[]
+}
+export interface EnergyBreakdown {
+  car_id: number
+  from: ISO | null
+  to: ISO | null
+  charged_kwh: number
+  added_kwh: number
+  charging_loss_kwh: number
+  driving_kwh: number
+  idle_kwh: number
+  idle_awake_kwh: number
+  idle_asleep_kwh: number
+  other_kwh: number
+}
+export interface Savings {
+  car_id: number
+  from: ISO | null
+  to: ISO | null
+  distance_km: number
+  ev_kwh: number
+  ev_cost: number | null
+  uncosted_kwh: number
+  petrol_litres: number
+  petrol_cost: number
+  saved: number | null
+  ev_co2_kg: number
+  petrol_co2_kg: number
+  co2_saved_kg: number
+  settings: InsightSettings
+}
+
+export interface TripSummary {
+  /** first drive's id */
+  id: number
+  car_id: number
+  start_date: ISO
+  end_date: ISO
+  duration_min: number
+  driving_min: number
+  charging_min: number
+  start: Place
+  end: Place
+  farthest: Place
+  distance_km: number
+  energy_kwh: number
+  efficiency_wh_km: number | null
+  charged_kwh: number
+  cost: number | null
+  drives: number
+  charging_stops: number
+  dc_stops: number
+  start_battery_level: number | null
+  end_battery_level: number | null
+  drive_ids: number[]
+  charge_ids: number[]
+}
+export type TripLeg = { kind: 'drive'; drive: DriveSummary } | { kind: 'charge'; charge: ChargeSummary }
+export interface TripDetail extends TripSummary {
+  legs: TripLeg[]
+  path: PathPoint[]
+}
+
+export interface Recap {
+  car_id: number
+  period: 'month' | 'year'
+  label: string
+  from: ISO
+  to: ISO
+  distance_km: number
+  drives: number
+  driving_min: number
+  days_driven: number
+  energy_kwh: number
+  efficiency_wh_km: number | null
+  charged_kwh: number
+  added_kwh: number
+  charging_sessions: number
+  ac_kwh: number
+  dc_kwh: number
+  cost: number | null
+  cost_per_100km: number | null
+  idle_kwh: number
+  savings: Savings
+  top_places: { name: string; geofence_id: number | null; visits: number }[]
+  longest_trip: TripSummary | null
+  longest_drive: DriveSummary | null
+  most_efficient_drive: DriveSummary | null
+  buckets: { start: ISO; distance_km: number; energy_kwh: number; cost: number | null }[]
+}
+
+// ---------------------------------------------------------------- Notifications (opt-in egress)
+export type NotifyEvent = 'charge_complete' | 'plugged_not_charging' | 'unplugged_below' | 'sentry_triggered' | 'update_available'
+export type NotifyProvider = 'ntfy' | 'webhook'
+export interface NotificationSettings {
+  enabled: boolean
+  provider: NotifyProvider
+  events: Record<NotifyEvent, boolean>
+  unplugged_below_pct: number
+  target: {
+    configured: boolean
+    source: 'env' | 'settings' | null
+    /** host only; never the path (ntfy topic) or query */
+    host: string | null
+    writable: boolean
+    state_dir: string
+  }
+  token: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null }
+  last_sent: ISO | null
+  last_error: string | null
+}
+export interface NotificationSettingsInput {
+  enabled?: boolean
+  provider?: NotifyProvider
+  events?: Partial<Record<NotifyEvent, boolean>>
+  unplugged_below_pct?: number
+  /** write-only */
+  url?: string
+  clear_url?: true
+  /** write-only */
+  token?: string
+  clear_token?: true
+}
+export interface NotificationTestResult {
+  ok: true
+  status: number
 }
