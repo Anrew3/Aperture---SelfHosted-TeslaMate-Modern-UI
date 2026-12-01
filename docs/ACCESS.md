@@ -143,7 +143,7 @@ in your Cloudflare team, not just Aperture.
   docs say a tunnel doesn't validate tokens by itself.
 - **Defence in depth:** keep `APERTURE_ALLOWED_USERS` set to your own email(s), so a too-broad proxy policy still can't
   reach your car's data.
-- The `none` mode stays loopback-only and `tailscale` stays loopback-only unless `APERTURE_ALLOW_NON_LOOPBACK` is set.
+- The `none` mode stays loopback-only and `tailscale` stays loopback-only unless `APERTURE_TRUSTED_PROXIES` names the tailscale sidecar (the header is then accepted only from that peer; see `deploy/hardened/`) or `APERTURE_ALLOW_NON_LOOPBACK` is set.
   The SSO modes bind `0.0.0.0` inside the container on purpose and rely on the checks above instead.
 - Mutating requests still require `X-Aperture: 1` (CSRF), and the CSP stays `'self'`. SSO adds no third-party origins
   to the browser.

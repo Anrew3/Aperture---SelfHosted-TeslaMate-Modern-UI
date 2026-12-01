@@ -107,6 +107,9 @@ pub struct Config {
     pub cookie_secure: bool,
     /// `pangolin` / `proxy_header` modes.
     pub proxy: Option<ProxyAuthConfig>,
+    /// `tailscale` mode: `APERTURE_TRUSTED_PROXIES`. When set, `Tailscale-User-Login` is accepted only from
+    /// these socket peers (the tailscale sidecar), which allows a non-loopback bind.
+    pub tailscale_trusted: Vec<proxy_auth::Cidr>,
     /// `cloudflare_access` mode.
     pub cf: Option<CfAccessConfig>,
     /// Where the UI sends the user to sign out of the proxy's SSO (`Me.logout_url`).
@@ -138,6 +141,7 @@ impl fmt::Debug for Config {
             .field("session_secret", &self.session_secret.as_ref().map(|_| "<redacted>"))
             .field("cookie_secure", &self.cookie_secure)
             .field("proxy", &self.proxy)
+            .field("tailscale_trusted", &self.tailscale_trusted)
             .field("cf", &self.cf)
             .field("logout_url", &self.logout_url)
             .field("tiles_dir", &self.tiles_dir)
@@ -262,6 +266,16 @@ impl Config {
             AuthMode::Pangolin | AuthMode::ProxyHeader => Some(proxy_config(auth, &get)?),
             _ => None,
         };
+        let tailscale_trusted = match (auth, get("APERTURE_TRUSTED_PROXIES")) {
+            (AuthMode::Tailscale, Some(v)) => {
+                let list = proxy_auth::parse_cidr_list(&v).map_err(|e| anyhow::anyhow!("APERTURE_TRUSTED_PROXIES: {e}"))?;
+                if list.iter().any(|c| c.prefix() == 0) {
+                    bail!("APERTURE_TRUSTED_PROXIES must not contain a /0 network in tailscale mode");
+                }
+                list
+            }
+            _ => Vec::new(),
+        };
         let cf = match auth {
             AuthMode::CloudflareAccess => Some(cf_config(&get)?),
             _ => None,
@@ -305,11 +319,11 @@ impl Config {
             AuthMode::None if !bind.ip().is_loopback() => {
                 bail!("APERTURE_AUTH=none is only allowed when APERTURE_BIND is a loopback address")
             }
-            AuthMode::Tailscale if !bind.ip().is_loopback() && !allow_non_loopback => {
+            AuthMode::Tailscale if !bind.ip().is_loopback() && !allow_non_loopback && tailscale_trusted.is_empty() => {
                 bail!(
                     "APERTURE_AUTH=tailscale trusts the Tailscale-User-Login header, so APERTURE_BIND \
-                     must be loopback (set APERTURE_ALLOW_NON_LOOPBACK=true only if a trusted proxy \
-                     is the sole client)"
+                     must be loopback, or APERTURE_TRUSTED_PROXIES must name the tailscale sidecar's \
+                     address (APERTURE_ALLOW_NON_LOOPBACK=true only if a trusted proxy is the sole client)"
                 )
             }
             AuthMode::Password => {
@@ -338,6 +352,7 @@ impl Config {
             session_secret,
             cookie_secure,
             proxy,
+            tailscale_trusted,
             cf,
             logout_url,
             tiles_dir,
@@ -479,6 +494,19 @@ mod tests {
         assert!(c.cookie_secure);
         assert!(c.db.is_none());
         assert_eq!(c.tiles_dir, PathBuf::from("/data/tiles"));
+    }
+
+    #[test]
+    fn tailscale_non_loopback_needs_trusted_proxy() {
+        let bind = ("APERTURE_BIND", "0.0.0.0:8080");
+        assert!(cfg(&[bind]).is_err());
+        let c = cfg(&[bind, ("APERTURE_TRUSTED_PROXIES", "172.31.251.10/32")]).unwrap();
+        assert_eq!(c.tailscale_trusted.len(), 1);
+        assert!(cfg(&[bind, ("APERTURE_TRUSTED_PROXIES", "0.0.0.0/0")]).is_err());
+        assert!(cfg(&[bind, ("APERTURE_TRUSTED_PROXIES", "not-an-ip")]).is_err());
+        // Loopback default without the option still works; other modes ignore it here.
+        assert!(cfg(&[]).unwrap().tailscale_trusted.is_empty());
+        assert!(cfg(&[bind, ("APERTURE_ALLOW_NON_LOOPBACK", "true")]).unwrap().tailscale_trusted.is_empty());
     }
 
     #[test]

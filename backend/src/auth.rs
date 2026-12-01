@@ -61,6 +61,10 @@ pub fn authenticate(cfg: &Config, headers: &HeaderMap, peer: Option<IpAddr>, now
     match cfg.auth {
         AuthMode::None => Ok(AuthUser(None)),
         AuthMode::Tailscale => {
+            if !cfg.tailscale_trusted.is_empty() && !peer.is_some_and(|ip| proxy_auth::ip_trusted(&cfg.tailscale_trusted, ip)) {
+                tracing::warn!(peer = ?peer, "Tailscale identity header from an untrusted peer rejected");
+                return Err(AppError::unauthorized("request did not come through the trusted proxy"));
+            }
             let login = headers
                 .get(TAILSCALE_HEADER)
                 .and_then(|v| v.to_str().ok())
@@ -108,7 +112,10 @@ pub async fn identify(st: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) 
     };
     res.map_err(|e| {
         if e.status == StatusCode::UNAUTHORIZED && st.cfg.auth != AuthMode::Password {
-            let trusted = st.cfg.proxy.as_ref().map(|p| p.trusted.as_slice()).unwrap_or_default();
+            let trusted = match &st.cfg.proxy {
+                Some(p) => p.trusted.as_slice(),
+                None => st.cfg.tailscale_trusted.as_slice(),
+            };
             tracing::debug!(client = ?proxy_auth::client_ip(trusted, headers, peer), reason = %e.message, "unauthenticated request");
         }
         e.with_auth_mode(st.cfg.auth.as_str())
@@ -286,6 +293,22 @@ mod tests {
         assert_eq!(e.code, "unauthorized");
         let u = authenticate(&c, &headers(&[("Tailscale-User-Login", "alice@example.com")]), None, 0).unwrap();
         assert_eq!(u.0.as_deref(), Some("alice@example.com"));
+    }
+
+    #[test]
+    fn tailscale_trusted_proxy_peer() {
+        let c = cfg(&[("APERTURE_BIND", "0.0.0.0:8080"), ("APERTURE_TRUSTED_PROXIES", "172.31.251.10/32")]);
+        let h = headers(&[("Tailscale-User-Login", "alice@example.com")]);
+        let ts: IpAddr = "172.31.251.10".parse().unwrap();
+        let other: IpAddr = "172.31.251.20".parse().unwrap();
+        assert_eq!(authenticate(&c, &h, Some(ts), 0).unwrap().0.as_deref(), Some("alice@example.com"));
+        let mapped: IpAddr = "::ffff:172.31.251.10".parse().unwrap();
+        assert!(authenticate(&c, &h, Some(mapped), 0).is_ok());
+        // Same header from any other container on the network, or with no peer info: rejected.
+        assert_eq!(authenticate(&c, &h, Some(other), 0).unwrap_err().status, StatusCode::UNAUTHORIZED);
+        assert_eq!(authenticate(&c, &h, None, 0).unwrap_err().status, StatusCode::UNAUTHORIZED);
+        // Trusted peer still needs the header.
+        assert!(authenticate(&c, &HeaderMap::new(), Some(ts), 0).is_err());
     }
 
     #[test]

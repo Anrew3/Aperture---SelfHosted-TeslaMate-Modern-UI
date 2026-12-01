@@ -424,7 +424,7 @@ interface CommandLogEntry {
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
-- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). `APERTURE_ALLOW_NON_LOOPBACK=1` is required for tailscale auth on a non-loopback bind (`none` always needs loopback).
+- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). Tailscale auth on a non-loopback bind needs `APERTURE_TRUSTED_PROXIES` (the tailscale sidecar's address; the header is then accepted only from that socket peer) or `APERTURE_ALLOW_NON_LOOPBACK=1` (`none` always needs loopback).
   `cloudflare_access`, `pangolin` and `proxy_header` bind non-loopback by design and are protected as described below.
 - Cache headers: `/api/*` → `no-store` (SSE: `no-cache`); `index.html` / SPA fallback → `no-store`;
   hashed `/assets/*` → `public, max-age=31536000, immutable`; `/tiles/*` → `private, max-age=3600, no-transform`
@@ -521,7 +521,7 @@ When enabled:
 
 | `auth_mode` | Who authenticates | How Aperture verifies | `logout_url` |
 |---|---|---|---|
-| `tailscale` | tailnet identity | `Tailscale-User-Login` from `tailscale serve`, loopback bind only | `null` |
+| `tailscale` | tailnet identity | `Tailscale-User-Login` from `tailscale serve`: loopback bind, or only from a socket peer in `APERTURE_TRUSTED_PROXIES` (sidecar on its own IP, `deploy/hardened/`) | `null` |
 | `password` | Aperture | argon2 password → signed cookie | `null` (use `POST /auth/logout`) |
 | `none` | nobody (dev) | loopback bind only | `null` |
 | `cloudflare_access` | Cloudflare Access SSO | RS256 JWT from `Cf-Access-Jwt-Assertion` (or the `CF_Authorization` cookie), verified on **every** request against the team JWKS: `aud` ∋ `APERTURE_CF_AUD`, `iss` = `https://$APERTURE_CF_TEAM_DOMAIN`, `exp`/`nbf` ±30 s, `type` = `app`, `email` required. `Cf-Access-Authenticated-User-Email` is ignored. | `/cdn-cgi/access/logout` |
