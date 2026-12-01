@@ -24,7 +24,8 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http_body_util::BodyExt;
-use rsa::{Pkcs1v15Sign, RsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
+use getrandom::SysRng;
+use rsa::{Pkcs1v15Sign, PrivateKey, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
@@ -81,11 +82,11 @@ fn assert_401(r: &Resp, mode: &str) {
 
 struct Key {
     kid: &'static str,
-    key: RsaPrivateKey,
+    key: PrivateKey,
 }
 
 static KEYS: LazyLock<(Key, Key)> = LazyLock::new(|| {
-    let gen_key = || RsaPrivateKey::new(&mut OsRng, 2048).expect("rsa keygen");
+    let gen_key = || PrivateKey::new(&mut SysRng, 2048).expect("rsa keygen");
     (Key { kid: "kid-a", key: gen_key() }, Key { kid: "kid-b", key: gen_key() })
 });
 
@@ -93,8 +94,8 @@ fn jwk(k: &Key) -> Value {
     let p = k.key.to_public_key();
     json!({
         "kid": k.kid, "kty": "RSA", "alg": "RS256", "use": "sig",
-        "n": URL_SAFE_NO_PAD.encode(p.n().to_bytes_be()),
-        "e": URL_SAFE_NO_PAD.encode(p.e().to_bytes_be()),
+        "n": URL_SAFE_NO_PAD.encode(p.n().as_ref().to_be_bytes_trimmed_vartime()),
+        "e": URL_SAFE_NO_PAD.encode(p.e().to_be_bytes_trimmed_vartime()),
     })
 }
 
@@ -102,7 +103,7 @@ fn jwk(k: &Key) -> Value {
 const SHA256_PREFIX: [u8; 19] =
     [0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20];
 
-fn sign_with(k: &RsaPrivateKey, header: Value, claims: Value) -> String {
+fn sign_with(k: &PrivateKey, header: Value, claims: Value) -> String {
     let input = format!(
         "{}.{}",
         URL_SAFE_NO_PAD.encode(header.to_string()),

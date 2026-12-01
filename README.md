@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://apertureev.github.io/aperture/"><img alt="Live demo" src="https://img.shields.io/badge/Live_demo-try_it_in_your_browser-0071e3"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/ApertureEV/aperture"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/ApertureEV/aperture/badge"></a>
 </p>
 
 # Aperture
@@ -122,4 +123,11 @@ cosign verify ghcr.io/apertureev/aperture:<version> \
   --certificate-identity-regexp '^https://github.com/ApertureEV/aperture/.github/workflows/release.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+Each image also carries a SLSA build provenance attestation (which workflow, commit and runner built it).
+Verify it with the GitHub CLI:
+```sh
+gh attestation verify oci://ghcr.io/apertureev/aperture:<version> --repo ApertureEV/aperture
+```
+Security policy and how to report a vulnerability: [SECURITY.md](SECURITY.md).
+
 Documentation: https://github.com/ApertureEV/docs
