@@ -205,11 +205,9 @@ impl Registry {
         self.tools.get(name).map(|t| t.label()).unwrap_or("Tool")
     }
 
-    /// Anthropic `tools` array (strict tool use).
-    pub fn anthropic_definitions(&self) -> Vec<Value> {
-        self.iter()
-            .map(|t| json!({"name": t.name(), "description": t.description(), "input_schema": t.input_schema(), "strict": true}))
-            .collect()
+    /// Tool definitions for providers, sorted by name.
+    pub fn specs(&self) -> Vec<super::providers::ToolSpec> {
+        self.iter().map(|t| super::providers::ToolSpec { name: t.name(), description: t.description(), schema: t.input_schema() }).collect()
     }
 
     pub async fn call(&self, ctx: &ToolCtx, name: &str, input: Value) -> Result<ToolOutput, ToolError> {
@@ -321,10 +319,10 @@ mod tests {
             let is_proposal = t.name().starts_with("propose_") || t.name() == "accept_dcfc_suggestion";
             assert_eq!(t.kind() == ToolKind::Proposal, is_proposal, "{}", t.name());
         }
-        let defs = r.anthropic_definitions();
-        assert!(defs.iter().all(|d| d["strict"] == true));
         // deterministic: same bytes every time
-        assert_eq!(serde_json::to_string(&defs).unwrap(), serde_json::to_string(&Registry::build(RegistryOptions::default()).anthropic_definitions()).unwrap());
+        let a: Vec<String> = r.specs().iter().map(|s| format!("{}{}{}", s.name, s.description, s.schema)).collect();
+        let b: Vec<String> = Registry::build(RegistryOptions::default()).specs().iter().map(|s| format!("{}{}{}", s.name, s.description, s.schema)).collect();
+        assert_eq!(a, b);
     }
 
     #[test]

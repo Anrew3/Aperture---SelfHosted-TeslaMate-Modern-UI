@@ -676,3 +676,144 @@ export interface NotificationTestResult {
   ok: true
   status: number
 }
+
+// ---- "Ask Aperture" AI assistant + MCP server (docs/API.md). Money in USD.
+export type AiModel = 'claude-opus-5-5' | 'claude-sonnet-5-5' | 'claude-haiku-5-5'
+export type AiEffort = 'low' | 'medium' | 'high'
+export interface AiModelInfo {
+  id: AiModel
+  label: string
+  input_usd_per_mtok: number
+  output_usd_per_mtok: number
+}
+export interface AiUsage {
+  /** "2026-11" (UTC) */
+  month: string
+  spent_usd: number
+  cap_usd: number
+  remaining_usd: number
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+}
+export interface AiSettings {
+  enabled: boolean
+  model: AiModel
+  effort: AiEffort
+  monthly_cap_usd: number
+  share_precise_locations: boolean
+  mcp_enabled: boolean
+  key: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null; writable: boolean; state_dir: string }
+  usage: AiUsage
+  models: AiModelInfo[]
+}
+export interface AiSettingsInput {
+  enabled?: boolean
+  model?: AiModel
+  effort?: AiEffort
+  monthly_cap_usd?: number
+  share_precise_locations?: boolean
+  mcp_enabled?: boolean
+  /** write-only */
+  api_key?: string
+  clear_key?: true
+}
+
+export interface AiConversation {
+  id: string
+  title: string
+  car_id: number | null
+  model: string
+  spent_usd: number
+  created_at: ISO
+  updated_at: ISO
+}
+export interface AiToolActivity {
+  id: string
+  name: string
+  label: string
+  /** null while running */
+  ok: boolean | null
+}
+export type AiStopReason = 'end_turn' | 'max_tokens' | 'iteration_limit' | 'spend_cap' | null
+export interface AiMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  tools: AiToolActivity[]
+  proposals: AiProposal[]
+  created_at: ISO
+  stop_reason: AiStopReason
+}
+export interface AiConversationDetail {
+  conversation: AiConversation
+  messages: AiMessage[]
+}
+
+export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'dcfc_accept' | 'departure_plan'
+export type AiProposalStatus = 'pending' | 'applied' | 'dismissed' | 'undone' | 'expired'
+export interface AiProposal {
+  id: string
+  kind: AiProposalKind
+  status: AiProposalStatus
+  title: string
+  summary: string
+  reason: string | null
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  target: { type: 'charge' | 'geofence' | 'car'; id: number | null }
+  undoable: boolean
+  source: 'chat' | 'mcp'
+  source_label: string
+  conversation_id: string | null
+  error: string | null
+  created_at: ISO
+  applied_at: ISO | null
+  expires_at: ISO
+}
+export interface AiAuditEntry {
+  id: number
+  at: ISO
+  actor: string | null
+  action: 'propose' | 'apply' | 'undo' | 'dismiss'
+  proposal_id: string | null
+  kind: string | null
+  summary: string | null
+}
+
+export interface McpClient {
+  id: string
+  name: string
+  token_prefix: string
+  created_at: ISO
+  last_used_at: ISO | null
+  revoked_at: ISO | null
+}
+export interface McpClientCreated {
+  client: McpClient
+  /** shown once */
+  token: string
+}
+
+export interface AiChatRequest {
+  conversation_id?: string | null
+  message: string
+  car_id?: number | null
+  timezone?: string | null
+}
+export type AiChatEvent =
+  | { type: 'conversation'; conversation_id: string; turn_id: string }
+  | { type: 'text'; delta: string }
+  | { type: 'tool'; id: string; name: string; label: string; status: 'running' | 'ok' | 'error' }
+  | { type: 'proposal'; proposal: AiProposal }
+  | { type: 'notice'; code: 'fallback' | 'max_tokens' | 'iteration_limit'; message: string }
+  | {
+      type: 'done'
+      stop_reason: AiStopReason
+      cost_usd: number
+      month_spent_usd: number
+      usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }
+    }
+  | { type: 'error'; code: string; message: string }

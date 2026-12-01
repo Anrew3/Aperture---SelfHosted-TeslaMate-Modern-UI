@@ -1,6 +1,6 @@
-//! `/api/v1/ai/*`: Ask Aperture settings, chat (SSE), conversations,
-//! proposals (apply / dismiss / undo), audit log and MCP clients.
-//! The Anthropic key is write-only: no response ever contains it.
+//! `/api/v1/ai/*`: Ion settings, chat (SSE), conversations, proposals
+//! (apply / dismiss / undo), audit log and MCP clients.
+//! Provider API keys are write-only: no response ever contains them.
 
 use std::{convert::Infallible, time::Duration};
 
@@ -19,16 +19,16 @@ use tokio_stream::{StreamExt, wrappers::UnboundedReceiverStream};
 use super::{ApiJson, ApiQuery};
 use crate::{
     ai::{
-        self, agent,
-        mcp,
-        proposals,
-        settings::{AiSettings, AiSettingsPatch, Model},
+        self, agent, mcp, proposals,
+        providers::{self, ModelInfo, ProviderId},
+        settings::{AiSettings, AiSettingsPatch},
         store,
     },
     auth::AuthUser,
     dcfc::KeySource,
+    egress::{self, AiProvider, Purpose},
     error::{ApiResult, AppError},
-    secrets_file::{ANTHROPIC_API_KEY, SecretsError},
+    secrets_file::SecretsError,
     state::AppState,
 };
 
@@ -39,30 +39,43 @@ pub struct KeyView {
     configured: bool,
     source: Option<KeySource>,
     last4: Option<String>,
-    writable: bool,
-    state_dir: String,
 }
 
 #[derive(Serialize)]
-pub struct ModelInfo {
-    id: &'static str,
+pub struct ProviderView {
+    id: ProviderId,
     label: &'static str,
-    input_usd_per_mtok: f64,
-    output_usd_per_mtok: f64,
+    /// Fixed host (cloud providers); `null` for Local.
+    host: Option<&'static str>,
+    key_required: bool,
+    key: KeyView,
+    /// The model Ion uses with this provider.
+    model: String,
+    /// Curated models with prices (empty for Local).
+    models: &'static [ModelInfo],
+    /// Whether `model`'s price is known (else the spend cap cannot count it).
+    priced: bool,
 }
 
 #[derive(Serialize)]
 pub struct AiView {
-    #[serde(flatten)]
-    settings: AiSettings,
-    key: KeyView,
+    enabled: bool,
+    provider: ProviderId,
+    model: String,
+    local_url: Option<String>,
+    effort: ai::settings::Effort,
+    monthly_cap_usd: f64,
+    share_precise_locations: bool,
+    mcp_enabled: bool,
+    providers: Vec<ProviderView>,
+    /// Keys can be saved from Settings (state dir writable).
+    keys_writable: bool,
+    state_dir: String,
     usage: store::MonthUsage,
-    models: Vec<ModelInfo>,
 }
 
 async fn view(st: &AppState) -> ApiResult<AiView> {
     let s = AiSettings::load(&st.kv).await;
-    let key = ai::resolve_key(&st.cfg, &st.secrets);
     let secrets = st.secrets.clone();
     let writable = tokio::task::spawn_blocking(move || secrets.is_writable()).await.unwrap_or(false);
     let usage = match &st.db {
@@ -71,23 +84,36 @@ async fn view(st: &AppState) -> ApiResult<AiView> {
         }
         _ => store::MonthUsage { month: store::month_of(chrono::Utc::now()), cap_usd: s.monthly_cap_usd, remaining_usd: s.monthly_cap_usd, ..Default::default() },
     };
+    let providers = ProviderId::ALL
+        .iter()
+        .map(|&p| {
+            let key = ai::resolve_key(&st.cfg, &st.secrets, p);
+            let model = s.model_for(p);
+            ProviderView {
+                id: p,
+                label: p.label(),
+                host: p.egress().host(),
+                key_required: p.key_required(),
+                key: KeyView { configured: key.is_some(), source: key.as_ref().map(|k| k.1), last4: key.as_ref().map(|k| k.0.last4()) },
+                priced: providers::price_of(p, &model).is_some(),
+                model,
+                models: providers::curated(p),
+            }
+        })
+        .collect();
     Ok(AiView {
-        settings: s,
-        key: KeyView {
-            configured: key.is_some(),
-            source: key.as_ref().map(|k| k.1),
-            last4: key.as_ref().map(|k| k.0.last4()),
-            writable,
-            state_dir: st.cfg.state_dir.display().to_string(),
-        },
+        enabled: s.enabled,
+        provider: s.provider,
+        model: s.model(),
+        local_url: s.local_url.clone(),
+        effort: s.effort,
+        monthly_cap_usd: s.monthly_cap_usd,
+        share_precise_locations: s.share_precise_locations,
+        mcp_enabled: s.mcp_enabled,
+        providers,
+        keys_writable: writable,
+        state_dir: st.cfg.state_dir.display().to_string(),
         usage,
-        models: Model::ALL
-            .iter()
-            .map(|m| {
-                let p = ai::settings::price_of(m.id());
-                ModelInfo { id: m.id(), label: m.label(), input_usd_per_mtok: p.input, output_usd_per_mtok: p.output }
-            })
-            .collect(),
     })
 }
 
@@ -99,17 +125,19 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSett
     AiSettings::validate(&p).map_err(AppError::bad_request)?;
     let clear = p.clear_key == Some(true);
     let mut s = AiSettings::load(&st.kv).await;
+    let key_provider = p.provider.unwrap_or(s.provider);
+    if let Some(u) = p.local_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        // The local model server must be on the internal network (egress policy).
+        egress::validate_internal_url(Purpose::AiProvider(AiProvider::Local), u).await?;
+    }
     if p.api_key.is_some() || clear {
-        if st.cfg.anthropic_api_key.is_some() {
-            return Err(AppError::new(
-                StatusCode::CONFLICT,
-                "key_set_via_env",
-                "The API key is set via the APERTURE_ANTHROPIC_API_KEY environment variable",
-            ));
+        let var = key_provider.key_var();
+        if st.cfg.ai_keys.contains_key(var) {
+            return Err(AppError::new(StatusCode::CONFLICT, "key_set_via_env", format!("The API key is set via the {var} environment variable")));
         }
         let value = p.api_key.as_deref().map(str::trim).map(str::to_string);
         let secrets = st.secrets.clone();
-        let res = tokio::task::spawn_blocking(move || secrets.set(ANTHROPIC_API_KEY, value.as_deref()))
+        let res = tokio::task::spawn_blocking(move || secrets.set(var, value.as_deref()))
             .await
             .map_err(|_| AppError::internal("internal error"))?;
         match res {
@@ -118,18 +146,16 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSett
                 return Err(AppError::new(
                     StatusCode::CONFLICT,
                     "state_not_writable",
-                    format!(
-                        "Mount a volume at {} to save keys from Settings, or set APERTURE_ANTHROPIC_API_KEY",
-                        st.cfg.state_dir.display()
-                    ),
+                    format!("Mount a volume at {} to save keys from Settings, or set {var}", st.cfg.state_dir.display()),
                 ));
             }
             Err(SecretsError::Invalid(m)) => return Err(AppError::bad_request(m)),
         }
-        tracing::info!(action = if clear { "cleared" } else { "saved" }, "Anthropic API key updated in secrets.env");
+        tracing::info!(provider = key_provider.as_str(), action = if clear { "cleared" } else { "saved" }, "AI provider key updated in secrets.env");
     }
     s.apply(&p);
     s.save(&st.kv).await;
+    ai::sync_egress(&s);
     Ok(Json(view(&st).await?))
 }
 

@@ -1,4 +1,4 @@
-//! The Ask Aperture agent loop: a manual tool-use loop over the Messages API.
+//! Ion's agent loop: a manual tool-use loop over the selected provider.
 //!
 //! Per user message: up to [`MAX_ITERATIONS`] model calls; the month-to-date
 //! spend is checked before every call; all tool results of one assistant turn
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{
-    anthropic::{self, Delta, MessagesRequest, Usage},
+    providers::{ChatRequest, Delta, ProviderId, Usage},
     privacy::Privacy,
     random_id,
     settings::AiSettings,
@@ -33,7 +33,7 @@ pub const MAX_MESSAGE_CHARS: usize = 4000;
 /// Static system prompt. Never put the time, car state or anything per-request
 /// here: it is the cached prefix (with the tool list). Volatile context goes in
 /// the user turn.
-pub const SYSTEM_PROMPT: &str = "You are Aperture, the assistant inside a self-hosted TeslaMate dashboard. You help one \
+pub const SYSTEM_PROMPT: &str = "You are Ion, the assistant inside Aperture, a self-hosted TeslaMate dashboard. You help one \
 car owner understand their driving, charging and costs, using the tools to read their data.
 
 How to work:
@@ -96,7 +96,7 @@ pub struct Prepared {
     pub turn_id: String,
     pub message: String,
     pub history: Vec<Value>,
-    pub key: Secret,
+    pub key: Option<Secret>,
     pub settings: AiSettings,
     pub car: Option<i64>,
     pub timezone: Option<String>,
@@ -109,11 +109,20 @@ fn err(status: StatusCode, code: &'static str, msg: &str) -> AppError {
 pub async fn prepare(st: &AppState, input: ChatInput) -> Result<Prepared, AppError> {
     let settings = AiSettings::load(&st.kv).await;
     if !settings.enabled {
-        return Err(err(StatusCode::CONFLICT, "ai_disabled", "Ask Aperture is turned off in Settings"));
+        return Err(err(StatusCode::CONFLICT, "ai_disabled", "Ion is turned off in Settings"));
     }
-    let Some((key, _)) = super::resolve_key(&st.cfg, &st.secrets) else {
-        return Err(err(StatusCode::BAD_REQUEST, "ai_not_configured", "No Anthropic API key is configured"));
-    };
+    let provider = settings.provider;
+    let key = super::resolve_key(&st.cfg, &st.secrets, provider).map(|k| k.0);
+    if key.is_none() && provider.key_required() {
+        return Err(AppError::new(
+            StatusCode::BAD_REQUEST,
+            "ai_not_configured",
+            format!("No {} API key is configured", provider.label()),
+        ));
+    }
+    if provider == ProviderId::Local && settings.local_url.is_none() {
+        return Err(err(StatusCode::BAD_REQUEST, "ai_not_configured", "No local model server URL is configured"));
+    }
     let message = input.message.trim().to_string();
     if message.is_empty() || message.chars().count() > MAX_MESSAGE_CHARS {
         return Err(AppError::bad_request("message must be 1..4000 characters"));
@@ -135,7 +144,7 @@ pub async fn prepare(st: &AppState, input: ChatInput) -> Result<Prepared, AppErr
         None => {
             let id = random_id("conv", 12);
             let title: String = message.chars().take(60).collect();
-            store::create_conversation(pool, &id, &title, input.car_id, settings.model.id()).await?;
+            store::create_conversation(pool, &id, &title, input.car_id, &settings.model()).await?;
             (id, Vec::new(), input.car_id)
         }
     };
@@ -249,7 +258,9 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
         call_id: None,
         currency: currency.clone(),
     };
-    let tools = st.ai.registry.anthropic_definitions();
+    let tools = st.ai.registry.specs();
+    let provider = st.ai.provider(&p.settings);
+    let pid = p.settings.provider;
     let context = context_block(&st, p.car, p.timezone.as_deref(), privacy, &currency).await;
     let user = json!({"role": "user", "content": [{"type": "text", "text": context}, {"type": "text", "text": p.message}]});
     if let Err(e) = store::append_message(&pool, &p.conversation_id, &p.turn_id, "user", &user["content"], Some(&json!({"text": p.message}))).await {
@@ -262,7 +273,7 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
     messages.push(user);
     let mut turn_cost = 0.0;
     let mut turn_usage = Usage::default();
-    let model = p.settings.model;
+    let model = p.settings.model();
 
     for iteration in 0..MAX_ITERATIONS {
         let month = match store::month_usage(&pool, p.settings.monthly_cap_usd).await {
@@ -277,39 +288,29 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
             send(&tx, ChatEvent::Done { stop_reason: "spend_cap", cost_usd: round4(turn_cost), month_spent_usd: month.spent_usd, usage: turn_usage });
             return;
         }
-        let body = anthropic::build_body(&MessagesRequest {
-            model,
-            effort: p.settings.effort,
-            system: SYSTEM_PROMPT,
-            tools: &tools,
-            messages: &messages,
-        });
+        let req = ChatRequest { model: &model, effort: p.settings.effort, system: SYSTEM_PROMPT, tools: &tools, messages: &messages };
         let tx2 = tx.clone();
         let registry = &st.ai.registry;
-        let result = st
-            .ai
-            .client
-            .stream(&p.key, model, &body, |d| match d {
-                Delta::Text(t) => send(&tx2, ChatEvent::Text { delta: t }),
-                Delta::ToolStart { id, name } => {
-                    let label = registry.label(&name).to_string();
-                    send(&tx2, ChatEvent::Tool { id, name, label, status: "running" })
-                }
-                Delta::Fallback => send(
-                    &tx2,
-                    ChatEvent::Notice { code: "fallback", message: "Another Claude model continued this answer.".into() },
-                ),
-            })
-            .await;
+        let on_delta = move |d: Delta| match d {
+            Delta::Text(t) => send(&tx2, ChatEvent::Text { delta: t }),
+            Delta::ToolStart { id, name } => {
+                let label = registry.label(&name).to_string();
+                send(&tx2, ChatEvent::Tool { id, name, label, status: "running" })
+            }
+            Delta::Fallback => send(&tx2, ChatEvent::Notice { code: "fallback", message: "Another model continued this answer.".into() }),
+        };
+        let result = provider.send(p.key.as_ref(), &req, &on_delta).await;
         let fin = match result {
             Ok(f) => f,
-            Err(e) => return fail(&st, &p, &tx, e.code(), e.message()).await,
+            Err(e) => return fail(&st, &p, &tx, e.code(), e.message(pid)).await,
         };
-        let cost = fin.cost_usd();
+        let priced = fin.cost_usd(pid);
+        let cost = priced.unwrap_or(0.0);
         let usage = fin.total_usage();
         turn_cost += cost;
         turn_usage.add(&usage);
         tracing::info!(
+            provider = pid.as_str(),
             model = %fin.model,
             iteration,
             stop_reason = fin.stop_reason.as_deref().unwrap_or(""),
@@ -318,12 +319,13 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
             cache_read_input_tokens = usage.cache_read_input_tokens,
             cache_creation_input_tokens = usage.cache_creation_input_tokens,
             cost_usd = cost,
+            priced = priced.is_some(),
             "AI call"
         );
-        if let Err(e) = store::record_usage(&pool, Some(&p.conversation_id), &fin.model, &usage, cost).await {
+        if let Err(e) = store::record_usage(&pool, Some(&p.conversation_id), pid, &fin.model, &usage, priced).await {
             tracing::warn!(error = %e, "could not record AI usage");
         }
-        let _ = store::touch_conversation(&pool, &p.conversation_id, model.id(), cost).await;
+        let _ = store::touch_conversation(&pool, &p.conversation_id, &model, cost).await;
 
         let stop = fin.stop_reason.clone().unwrap_or_default();
         let content = echo_content(&fin.content);

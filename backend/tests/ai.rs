@@ -1,11 +1,11 @@
-//! Ask Aperture + MCP integration tests: a local axum mock of the Anthropic
-//! Messages API (scripted SSE streams: tool_use, refusal, max_tokens, errors)
-//! against the throwaway Postgres (`scripts/test-db.sh up`). Skipped unless
-//! `TEST_DATABASE_URL` is set. The real Anthropic API is never called; the
-//! only key used is the obvious fake below.
-//!
-//! These live inside the crate because the AI client's base URL can only be
-//! changed through a `#[cfg(test)]` seam (production always uses api.anthropic.com).
+//! Ion (AI assistant) + MCP integration tests. Local axum mocks of every
+//! provider API (Anthropic Messages, OpenAI Responses, Gemini
+//! streamGenerateContent, an OpenAI-compatible local server) return scripted
+//! SSE streams (tool calls, refusal, max_tokens, errors), against the
+//! throwaway Postgres (`scripts/test-db.sh up`). Skipped unless
+//! `TEST_DATABASE_URL` is set. No real provider is ever called; the only keys
+//! used are the obvious fakes below.
+#![allow(clippy::disallowed_methods)] // test-only HTTP client for the MCP endpoint
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -14,10 +14,23 @@ use std::{
     sync::{Arc, Mutex as StdMutex, OnceLock},
 };
 
+use aperture::{
+    AppState,
+    ai::{
+        agent::{MAX_ITERATIONS, SYSTEM_PROMPT},
+        privacy::Privacy,
+        providers::SseParser,
+        tools::{Origin, ToolCtx, ToolError},
+    },
+    build_router,
+    config::Config,
+    mqtt::LiveHub,
+    settings::KvStore,
+};
 use axum::{
     Json, Router,
     body::Body,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, Method, Request, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
@@ -28,15 +41,11 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::Mutex;
 use tower::ServiceExt;
 
-use super::{
-    agent::{MAX_ITERATIONS, SYSTEM_PROMPT},
-    privacy::Privacy,
-    tools::{Origin, ToolCtx},
-};
-use crate::{AppState, build_router, config::Config, mqtt::LiveHub, settings::KvStore};
-
 static LOCK: Mutex<()> = Mutex::const_new(());
 const KEY: &str = "sk-ant-test-xxxxxxxxxxxxxxxxxxxx";
+const OKEY: &str = "sk-test-openai-xxxxxxxxxxxxxxxx";
+const GKEY: &str = "test-gemini-key-xxxxxxxxxxxxxxxx";
+const ALL_KEYS: [&str; 3] = [KEY, OKEY, GKEY];
 /// Seeded DC session without a cost (tests/fixtures/seed.sql).
 const CHARGE: i64 = 5;
 
@@ -72,58 +81,107 @@ fn logs() -> Arc<StdMutex<Vec<u8>>> {
     .clone()
 }
 
+fn log_text() -> String {
+    String::from_utf8_lossy(&logs().lock().unwrap()).to_string()
+}
+
 fn assert_key_not_logged() {
-    let l = logs();
-    let text = String::from_utf8_lossy(&l.lock().unwrap()).to_string();
-    assert!(!text.contains(KEY), "the API key leaked into the logs");
+    let text = log_text();
+    for k in ALL_KEYS {
+        assert!(!text.contains(k), "an API key leaked into the logs");
+    }
     assert!(!text.contains("sk-ant-test"), "a key prefix leaked into the logs");
 }
 
-// ------------------------------------------------------------------ mock Anthropic
+// ------------------------------------------------------------------ provider mocks
 
 enum Script {
+    /// `(event, data)` frames (Anthropic, OpenAI Responses).
     Sse(Vec<(&'static str, Value)>),
+    /// `data:`-only frames (Gemini, Chat Completions); strings are sent verbatim.
+    Data(Vec<Value>),
     Status(u16, Value),
 }
 
 #[derive(Default)]
 struct Mock {
     script: StdMutex<VecDeque<Script>>,
-    requests: StdMutex<Vec<(HeaderMap, Value)>>,
+    /// `(route, headers, body)` per request.
+    requests: StdMutex<Vec<(String, HeaderMap, Value)>>,
 }
 
 impl Mock {
     fn push(&self, s: Script) {
         self.script.lock().unwrap().push_back(s);
     }
-    fn requests(&self) -> Vec<(HeaderMap, Value)> {
+    fn requests(&self) -> Vec<(String, HeaderMap, Value)> {
         self.requests.lock().unwrap().clone()
     }
 }
 
-async fn messages(State(m): State<Arc<Mock>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    m.requests.lock().unwrap().push((headers.clone(), body));
-    if headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(KEY) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}))).into_response();
-    }
+fn reply(m: &Mock) -> Response {
     let Some(s) = m.script.lock().unwrap().pop_front() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "script exhausted"}}))).into_response();
     };
+    let mut out = String::new();
     match s {
-        Script::Status(code, v) => (StatusCode::from_u16(code).unwrap(), [("retry-after", "0")], Json(v)).into_response(),
+        Script::Status(code, v) => return (StatusCode::from_u16(code).unwrap(), [("retry-after", "0")], Json(v)).into_response(),
         Script::Sse(events) => {
-            let mut out = String::new();
             for (e, d) in events {
                 out.push_str(&format!("event: {e}\ndata: {d}\n\n"));
             }
-            ([("content-type", "text/event-stream")], out).into_response()
+        }
+        Script::Data(frames) => {
+            for d in frames {
+                let s = d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string());
+                out.push_str(&format!("data: {s}\n\n"));
+            }
         }
     }
+    ([("content-type", "text/event-stream")], out).into_response()
+}
+
+fn deny(code: u16) -> Response {
+    (StatusCode::from_u16(code).unwrap(), Json(json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid key", "code": code}}))).into_response()
+}
+
+async fn anthropic(State(m): State<Arc<Mock>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    m.requests.lock().unwrap().push(("anthropic".into(), h.clone(), b));
+    if h.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(KEY) {
+        return deny(401);
+    }
+    reply(&m)
+}
+
+async fn openai(State(m): State<Arc<Mock>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    m.requests.lock().unwrap().push(("openai".into(), h.clone(), b));
+    if h.get("authorization").and_then(|v| v.to_str().ok()) != Some(&format!("Bearer {OKEY}")) {
+        return deny(401);
+    }
+    reply(&m)
+}
+
+async fn gemini(State(m): State<Arc<Mock>>, Path(rest): Path<String>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    m.requests.lock().unwrap().push((format!("gemini:{rest}"), h.clone(), b));
+    if h.get("x-goog-api-key").and_then(|v| v.to_str().ok()) != Some(GKEY) {
+        return deny(403);
+    }
+    reply(&m)
+}
+
+async fn local(State(m): State<Arc<Mock>>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    m.requests.lock().unwrap().push(("local".into(), h, b));
+    reply(&m)
 }
 
 async fn start_mock() -> (String, Arc<Mock>) {
     let m = Arc::new(Mock::default());
-    let app = Router::new().route("/v1/messages", post(messages)).with_state(m.clone());
+    let app = Router::new()
+        .route("/v1/messages", post(anthropic))
+        .route("/v1/responses", post(openai))
+        .route("/v1beta/models/{rest}", post(gemini))
+        .route("/v1/chat/completions", post(local))
+        .with_state(m.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
@@ -145,7 +203,7 @@ fn stop(reason: &str, out: u64, details: Value) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// thinking block + text + parallel tool calls, stop_reason tool_use.
+/// Anthropic: thinking block + text + parallel tool calls, stop_reason tool_use.
 fn tool_turn(calls: &[(&str, &str, Value)], u: Value) -> Script {
     let mut ev = vec![
         start(u),
@@ -193,21 +251,28 @@ async fn pool() -> Option<PgPool> {
 struct TestApp {
     router: Router,
     st: AppState,
+    base: String,
     _dir: tempfile::TempDir,
 }
 
 async fn app(pool: &PgPool, base: &str) -> TestApp {
     logs();
+    // The mocks are plain http on loopback; let egress clients reach them (debug builds only).
+    aperture::egress::testing::allow_loopback();
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("secrets.env"), format!("APERTURE_ANTHROPIC_API_KEY={KEY}\n")).unwrap();
+    std::fs::write(
+        dir.path().join("secrets.env"),
+        format!("APERTURE_ANTHROPIC_API_KEY={KEY}\nAPERTURE_OPENAI_API_KEY={OKEY}\nAPERTURE_GEMINI_API_KEY={GKEY}\n"),
+    )
+    .unwrap();
     let mut m: HashMap<String, String> = HashMap::new();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.path().display().to_string());
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     let kv = KvStore::init(Some(pool.clone()), false).await;
-    let st = AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_ai_base_url(base);
-    TestApp { router: build_router(st.clone()), st, _dir: dir }
+    let st = AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_ai_test_base_urls(base, base, base);
+    TestApp { router: build_router(st.clone()), st, base: base.to_string(), _dir: dir }
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value, String) {
@@ -229,7 +294,7 @@ async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (
 /// Posts a chat message and returns the parsed SSE events `(event, data)`.
 async fn chat(app: &Router, body: Value) -> (StatusCode, Vec<(String, Value)>, String) {
     let (s, _, raw) = call(app, Method::POST, "/api/v1/ai/chat", Some(body)).await;
-    let mut p = super::anthropic::SseParser::default();
+    let mut p = SseParser::default();
     let ev = p.push(&raw).into_iter().map(|(e, d)| (e, serde_json::from_str(&d).unwrap_or(Value::Null))).collect();
     (s, ev, raw)
 }
@@ -300,15 +365,26 @@ async fn settings_and_key_handling() {
     let (s, v, raw) = call(&a.router, Method::GET, "/api/v1/ai/settings", None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["enabled"], false);
+    assert_eq!(v["provider"], "anthropic");
     assert_eq!(v["model"], "claude-opus-5-5");
     assert_eq!(v["effort"], "medium");
     assert_eq!(v["share_precise_locations"], false);
     assert_eq!(v["mcp_enabled"], false);
-    assert_eq!(v["key"]["configured"], true);
-    assert_eq!(v["key"]["source"], "settings");
-    assert_eq!(v["key"]["last4"], "xxxx");
-    assert_eq!(v["models"].as_array().unwrap().len(), 3);
-    assert!(!raw.contains(KEY));
+    let provs = v["providers"].as_array().unwrap();
+    let ids: Vec<&str> = provs.iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["anthropic", "openai", "gemini", "local"]);
+    let anth = &provs[0];
+    assert_eq!(anth["key"]["configured"], true);
+    assert_eq!(anth["key"]["source"], "settings");
+    assert_eq!(anth["key"]["last4"], "xxxx");
+    assert_eq!(anth["host"], "api.anthropic.com");
+    let models: Vec<&str> = anth["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(models, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
+    assert_eq!(provs[3]["key_required"], false);
+    assert_eq!(provs[3]["priced"], false, "local models have no known price");
+    for k in ALL_KEYS {
+        assert!(!raw.contains(k));
+    }
 
     // disabled → JSON 409 before any upstream call
     let (s, v, _) = call(&a.router, Method::POST, "/api/v1/ai/chat", Some(json!({"message": "hi"}))).await;
@@ -319,26 +395,159 @@ async fn settings_and_key_handling() {
         let (s, _, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"api_key": bad}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad:?}");
     }
+    let (s, _, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"provider": "openai", "api_key": "not-an-openai-key-xxxxxxxx"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     let req = Request::put("/api/v1/ai/settings").header("content-type", "application/json").body(Body::from("{}")).unwrap();
     assert_eq!(a.router.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
     let other = "sk-ant-test-yyyyyyyyyyyyyyyyzzzz";
     let (s, v, raw) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"api_key": other, "model": "claude-sonnet-5-5", "monthly_cap_usd": 5}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["key"]["last4"], "zzzz");
+    assert_eq!(v["providers"][0]["key"]["last4"], "zzzz");
     assert_eq!(v["model"], "claude-sonnet-5-5");
     assert!(!raw.contains(other));
-    let (_, v, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"clear_key": true}))).await;
-    assert_eq!(v["key"]["configured"], false);
+    // a custom model id is accepted (price unknown)
+    let (_, v, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"provider": "gemini", "model": "gemini-custom-tuned"}))).await;
+    assert_eq!((v["provider"].as_str(), v["model"].as_str(), v["providers"][2]["priced"].as_bool()), (Some("gemini"), Some("gemini-custom-tuned"), Some(false)));
+    assert_eq!(v["providers"][0]["model"], "claude-sonnet-5-5", "models are per provider");
+    let (_, v, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"provider": "anthropic", "clear_key": true}))).await;
+    assert_eq!(v["providers"][0]["key"]["configured"], false);
+    assert_eq!(v["providers"][1]["key"]["configured"], true, "clearing one provider's key keeps the others");
     let (s, v, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"monthly_cap_usd": 5000}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
-    // the DB never stores the key
+    // a public address is never accepted for the local server
+    let (s, v, _) = call(&a.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"local_url": "http://203.0.113.7:11434"}))).await;
+    assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("egress_blocked")), "{v}");
+    // the DB never stores a key
     let stored: String = sqlx::query_scalar("SELECT value::text FROM aperture.settings WHERE key = 'ai'").fetch_one(&pool).await.unwrap();
-    assert!(!stored.contains("sk-ant"));
+    assert!(!stored.contains("sk-"));
     // no key → 400 ai_not_configured, still no upstream call
-    enable(&a, json!({})).await;
+    enable(&a, json!({"provider": "anthropic"})).await;
     let (s, v, _) = call(&a.router, Method::POST, "/api/v1/ai/chat", Some(json!({"message": "hi"}))).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("ai_not_configured")));
     assert!(mock.requests().is_empty(), "no outbound call without a key or while disabled");
+    assert_key_not_logged();
+}
+
+/// Only the selected provider is reachable: OpenAI selected → nothing goes to the
+/// Anthropic route, and the egress guard refuses an Anthropic client outright.
+#[tokio::test]
+async fn openai_provider_tool_loop() {
+    let pool = db_or_skip!();
+    let _g = LOCK.lock().await;
+    reset(&pool).await;
+    let (base, mock) = start_mock().await;
+    let a = app(&pool, &base).await;
+    enable(&a, json!({"provider": "openai", "model": "gpt-6.2-sol", "effort": "high"})).await;
+    assert!(aperture::ai::providers::client_for(aperture::ai::providers::ProviderId::Anthropic).is_err(), "only the selected provider is active");
+
+    let item = |i: u64, it: Value| ("response.output_item.done", json!({"type": "response.output_item.done", "output_index": i, "item": it}));
+    let added = |i: u64, it: Value| ("response.output_item.added", json!({"type": "response.output_item.added", "output_index": i, "item": it}));
+    mock.push(Script::Sse(vec![
+        ("response.created", json!({"type": "response.created", "response": {"status": "in_progress"}})),
+        item(0, json!({"type": "reasoning", "id": "rs_1", "encrypted_content": "enc-1", "summary": []})),
+        added(1, json!({"type": "function_call", "call_id": "call_a", "name": "list_geofences", "arguments": ""})),
+        item(1, json!({"type": "function_call", "call_id": "call_a", "name": "list_geofences", "arguments": "{}"})),
+        added(2, json!({"type": "function_call", "call_id": "call_b", "name": "propose_charge_cost", "arguments": ""})),
+        item(2, json!({"type": "function_call", "call_id": "call_b", "name": "propose_charge_cost", "arguments": format!("{{\"charge_id\":{CHARGE},\"cost\":8.25,\"reason\":\"posted rate\"}}")})),
+        ("response.completed", json!({"type": "response.completed", "response": {"status": "completed", "model": "gpt-6.2-sol", "output": [],
+            "usage": {"input_tokens": 3000, "input_tokens_details": {"cached_tokens": 2000}, "output_tokens": 100}}})),
+    ]));
+    mock.push(Script::Sse(vec![
+        ("response.output_text.delta", json!({"type": "response.output_text.delta", "output_index": 0, "delta": "I proposed 8.25 USD."})),
+        item(0, json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "I proposed 8.25 USD."}]})),
+        ("response.completed", json!({"type": "response.completed", "response": {"status": "completed", "output": [], "usage": {"input_tokens": 3500, "input_tokens_details": {"cached_tokens": 3000}, "output_tokens": 20}}})),
+    ]));
+    let (_, ev, _) = chat(&a.router, json!({"message": "price my last DC session"})).await;
+    assert_eq!(ev.last().unwrap().1["stop_reason"], "end_turn", "{ev:?}");
+    assert!(ev.iter().any(|(e, v)| e == "proposal" && v["proposal"]["kind"] == "charge_cost"));
+    assert_eq!(cost_of(&pool, CHARGE).await, None, "proposals never write");
+    let reqs = mock.requests();
+    assert!(reqs.iter().all(|r| r.0 == "openai"));
+    let (b1, b2) = (&reqs[0].2, &reqs[1].2);
+    assert_eq!(b1["instructions"], SYSTEM_PROMPT);
+    assert_eq!(b1["reasoning"]["effort"], "high");
+    assert_eq!(b1["store"], false);
+    assert!(b1["tools"].as_array().unwrap().iter().all(|t| t["strict"] == true && t["type"] == "function"));
+    let input = b2["input"].as_array().unwrap();
+    // reasoning item passed back, then both calls, then both outputs (in order)
+    let kinds: Vec<&str> = input.iter().map(|i| i["type"].as_str().or(i["role"].as_str()).unwrap()).collect();
+    assert_eq!(kinds, ["user", "reasoning", "function_call", "function_call", "function_call_output", "function_call_output"]);
+    assert_eq!(input[1]["encrypted_content"], "enc-1");
+    assert_eq!(input[4]["call_id"], "call_a");
+    let (cr, priced): (i64, bool) = sqlx::query_as("SELECT sum(cache_read_tokens)::int8, bool_and(priced) FROM aperture.ai_usage WHERE provider = 'openai'").fetch_one(&pool).await.unwrap();
+    assert_eq!((cr, priced), (5000, true));
+    assert_key_not_logged();
+}
+
+#[tokio::test]
+async fn gemini_provider_tool_loop_keeps_thought_signatures() {
+    let pool = db_or_skip!();
+    let _g = LOCK.lock().await;
+    reset(&pool).await;
+    let (base, mock) = start_mock().await;
+    let a = app(&pool, &base).await;
+    enable(&a, json!({"provider": "gemini"})).await;
+    mock.push(Script::Data(vec![
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "Checking."}]}}]}),
+        json!({"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"name": "list_geofences", "args": {}, "id": "fc_1"}, "thoughtSignature": "SIG-1"},
+            {"functionCall": {"name": "list_cars", "args": {}, "id": "fc_2"}}]}, "finishReason": "STOP"}],
+         "usageMetadata": {"promptTokenCount": 2000, "cachedContentTokenCount": 0, "candidatesTokenCount": 30}, "modelVersion": "gemini-3.8-flash"}),
+    ]));
+    mock.push(Script::Data(vec![json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "You have 4 geofences."}]}, "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 2500, "cachedContentTokenCount": 1800, "candidatesTokenCount": 10}})]));
+    let (_, ev, _) = chat(&a.router, json!({"message": "list my places"})).await;
+    assert_eq!(ev.last().unwrap().1["stop_reason"], "end_turn", "{ev:?}");
+    let reqs = mock.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].0, "gemini:gemini-3.8-flash:streamGenerateContent");
+    let b2 = &reqs[1].2;
+    assert_eq!(b2["systemInstruction"]["parts"][0]["text"], SYSTEM_PROMPT);
+    let model_turn = &b2["contents"][1];
+    assert_eq!(model_turn["role"], "model");
+    assert_eq!(model_turn["parts"][1]["thoughtSignature"], "SIG-1", "signature returned on the same part");
+    assert!(model_turn["parts"][2].get("thoughtSignature").is_none());
+    let results = &b2["contents"][2]["parts"];
+    assert_eq!(results.as_array().unwrap().len(), 2, "all function responses in one turn");
+    assert_eq!(results[0]["functionResponse"]["id"], "fc_1");
+    assert_eq!(results[0]["functionResponse"]["name"], "list_geofences");
+    let decl = &reqs[0].2["tools"][0]["functionDeclarations"];
+    assert!(!decl.to_string().contains("additionalProperties"));
+    assert_key_not_logged();
+}
+
+#[tokio::test]
+async fn local_provider_is_unpriced_and_internal_only() {
+    let pool = db_or_skip!();
+    let _g = LOCK.lock().await;
+    reset(&pool).await;
+    let (base, mock) = start_mock().await;
+    let a = app(&pool, &base).await;
+    // the mock runs on loopback, which the test build's egress escape allows
+    enable(&a, json!({"provider": "local", "model": "llama3.1", "local_url": a.base, "monthly_cap_usd": 0.01})).await;
+    let tc = |i: u64, id: &str, name: &str, args: &str| json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": i, "id": id, "type": "function", "function": {"name": name, "arguments": args}}]}}]});
+    mock.push(Script::Data(vec![
+        json!({"model": "llama3.1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "One moment."}}]}),
+        tc(0, "call_1", "list_geofences", "{}"),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 900000, "completion_tokens": 900000}}),
+        json!("[DONE]"),
+    ]));
+    mock.push(Script::Data(vec![
+        json!({"choices": [{"index": 0, "delta": {"content": "Four geofences."}, "finish_reason": "stop"}]}),
+        json!("[DONE]"),
+    ]));
+    let (_, ev, _) = chat(&a.router, json!({"message": "list my places"})).await;
+    assert_eq!(ev.last().unwrap().1["stop_reason"], "end_turn", "unpriced usage never trips the cap: {ev:?}");
+    let reqs = mock.requests();
+    assert!(reqs.iter().all(|r| r.0 == "local"));
+    assert!(reqs[0].1.get("authorization").is_none(), "no key configured for local");
+    assert_eq!(reqs[0].2["messages"][0]["role"], "system");
+    assert!(reqs[0].2["tools"][0]["function"].get("strict").is_none());
+    assert_eq!(reqs[1].2["messages"].as_array().unwrap().last().unwrap()["role"], "tool");
+    let (_, v, _) = call(&a.router, Method::GET, "/api/v1/ai/settings", None).await;
+    assert_eq!(v["usage"]["unpriced_requests"], 2);
+    assert_eq!(v["usage"]["spent_usd"], 0.0);
     assert_key_not_logged();
 }
 
@@ -379,7 +588,7 @@ async fn loop_parallel_tools_request_shape_and_caching() {
 
     let reqs = mock.requests();
     assert_eq!(reqs.len(), 2);
-    for (h, b) in &reqs {
+    for (_, h, b) in &reqs {
         assert_eq!(h["x-api-key"], KEY);
         assert_eq!(h["anthropic-version"], "2026-10-21");
         assert_eq!(h["anthropic-beta"], "server-side-fallback-2026-07-01");
@@ -403,14 +612,14 @@ async fn loop_parallel_tools_request_shape_and_caching() {
         assert_eq!(names, sorted);
         assert!(b["tools"].as_array().unwrap().iter().all(|t| t["strict"] == true && t["input_schema"]["additionalProperties"] == false));
     }
-    assert_eq!(reqs[0].1["tools"], reqs[1].1["tools"], "tool list is deterministic");
+    assert_eq!(reqs[0].2["tools"], reqs[1].2["tools"], "tool list is deterministic");
     // volatile context is in the user turn, not the system prompt
-    let first_user = &reqs[0].1["messages"][0];
+    let first_user = &reqs[0].2["messages"][0];
     assert!(first_user["content"][0]["text"].as_str().unwrap().contains("Current time (UTC)"));
     assert!(first_user["content"][0]["text"].as_str().unwrap().contains("America/Los_Angeles"));
     assert!(!SYSTEM_PROMPT.contains("Current time"));
     // second request: assistant content echoed unchanged (thinking + signature), then ONE user message with all results
-    let msgs = reqs[1].1["messages"].as_array().unwrap();
+    let msgs = reqs[1].2["messages"].as_array().unwrap();
     assert_eq!(msgs.len(), 3);
     assert_eq!(msgs[1]["role"], "assistant");
     assert_eq!(msgs[1]["content"][0], json!({"type": "thinking", "thinking": "", "signature": "sig-abc"}));
@@ -446,9 +655,9 @@ async fn loop_parallel_tools_request_shape_and_caching() {
     mock.push(text_turn("You're welcome.", "end_turn", usage(10, 4500, 0)));
     let (_, ev2, _) = chat(&a.router, json!({"conversation_id": conv_id, "message": "Thanks"})).await;
     assert_eq!(kinds(&ev2).last().map(String::as_str), Some("done"));
-    let r3 = &mock.requests()[2].1;
+    let r3 = &mock.requests()[2].2;
     assert_eq!(r3["messages"].as_array().unwrap().len(), 5);
-    assert_eq!(r3["messages"][1], reqs[1].1["messages"][1], "stored assistant turn replayed unchanged");
+    assert_eq!(r3["messages"][1], reqs[1].2["messages"][1], "stored assistant turn replayed unchanged");
     assert_key_not_logged();
 }
 
@@ -469,7 +678,7 @@ async fn iteration_cap() {
     assert!(ev.iter().any(|(e, v)| e == "notice" && v["code"] == "iteration_limit"));
     assert_eq!(ev.last().unwrap().1["stop_reason"], "iteration_limit");
     // Haiku: no fallback beta / fallbacks field
-    let (h, b) = &mock.requests()[0];
+    let (_, h, b) = &mock.requests()[0];
     assert!(h.get("anthropic-beta").is_none());
     assert!(b.get("fallbacks").is_none());
     assert_eq!(b["model"], "claude-haiku-5-5");
@@ -532,7 +741,7 @@ async fn refusal_max_tokens_and_api_errors() {
     let (_, ev, _) = chat(&a.router, json!({"message": "hi"})).await;
     assert_eq!(ev.last().unwrap().1["code"], "ai_bad_request");
     assert!(ev.last().unwrap().1["message"].as_str().unwrap().contains("bad shape"));
-    a.st.secrets.set(crate::secrets_file::ANTHROPIC_API_KEY, Some("sk-ant-test-wrongwrongwrongwrong")).unwrap();
+    a.st.secrets.set(aperture::secrets_file::ANTHROPIC_API_KEY, Some("sk-ant-test-wrongwrongwrongwrong")).unwrap();
     let (_, ev, raw) = chat(&a.router, json!({"message": "hi"})).await;
     assert_eq!(ev.last().unwrap().1["code"], "ai_invalid_key");
     assert!(!raw.contains("wrongwrong"));
@@ -595,7 +804,7 @@ async fn proposals_never_write_until_apply_and_undo() {
     assert_eq!(proposal["status"], "pending");
     assert_eq!(proposal["after"]["cost"], 12.34);
     assert_eq!(proposal["source_label"], "Ask Aperture");
-    let tool_result = &mock.requests()[1].1["messages"][2]["content"][0]["content"];
+    let tool_result = &mock.requests()[1].2["messages"][2]["content"][0]["content"];
     assert!(tool_result.as_str().unwrap().contains("pending_user_approval"));
     assert_eq!(cost_of(&pool, CHARGE).await, None, "proposing never writes");
     let id = proposal["id"].as_str().unwrap().to_string();
@@ -773,7 +982,7 @@ async fn location_redaction() {
     assert!(!v.to_string().to_lowercase().contains("vin"));
     // strict schemas reject unknown fields from MCP clients
     let e = reg.call(&coarse, "list_geofences", json!({"evil": 1})).await.unwrap_err();
-    assert!(matches!(e, super::tools::ToolError::Invalid(_)));
+    assert!(matches!(e, ToolError::Invalid(_)));
 }
 
 #[tokio::test]

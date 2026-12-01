@@ -58,6 +58,8 @@ async fn main() -> anyhow::Result<()> {
 
     let bind = cfg.bind;
     let state = AppState::new(cfg, pool.clone(), live, kv);
+    // Only the AI provider selected for Ion (if it is enabled) may be contacted.
+    aperture::ai::sync_egress(&aperture::ai::settings::AiSettings::load(&state.kv).await);
     aperture::egress::log_startup(&state);
     aperture::notify::log_egress_startup(&state);
     if let Some(cf) = state.cf.clone() {

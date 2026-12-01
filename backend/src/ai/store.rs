@@ -68,6 +68,8 @@ const DDL: &[&str] = &[
         cache_read_tokens bigint NOT NULL,
         cache_write_tokens bigint NOT NULL,
         cost_usd double precision NOT NULL)",
+    "ALTER TABLE aperture.ai_usage ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic'",
+    "ALTER TABLE aperture.ai_usage ADD COLUMN IF NOT EXISTS priced boolean NOT NULL DEFAULT true",
     "CREATE INDEX IF NOT EXISTS ai_usage_month_idx ON aperture.ai_usage (month)",
     "CREATE TABLE IF NOT EXISTS aperture.mcp_clients (
         id text PRIMARY KEY,
@@ -236,19 +238,21 @@ pub struct MonthUsage {
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
     pub cache_write_tokens: i64,
+    /// Calls whose model has no known price (local / custom models): not counted in `spent_usd`.
+    pub unpriced_requests: i64,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn record_usage(
     pool: &PgPool,
     conversation_id: Option<&str>,
+    provider: super::providers::ProviderId,
     model: &str,
-    u: &super::anthropic::Usage,
-    cost_usd: f64,
+    u: &super::providers::Usage,
+    cost_usd: Option<f64>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO aperture.ai_usage (month, conversation_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO aperture.ai_usage (month, conversation_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, provider, priced) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(month_of(Utc::now()))
     .bind(conversation_id)
@@ -257,7 +261,9 @@ pub async fn record_usage(
     .bind(u.output_tokens as i64)
     .bind(u.cache_read_input_tokens as i64)
     .bind(u.cache_creation_input_tokens as i64)
-    .bind(cost_usd)
+    .bind(cost_usd.unwrap_or(0.0))
+    .bind(provider.as_str())
+    .bind(cost_usd.is_some())
     .execute(pool)
     .await?;
     Ok(())
@@ -268,7 +274,8 @@ pub async fn month_usage(pool: &PgPool, cap_usd: f64) -> Result<MonthUsage, sqlx
     let r = sqlx::query(
         "SELECT count(*)::int8 AS n, COALESCE(sum(cost_usd), 0)::float8 AS cost, COALESCE(sum(input_tokens), 0)::int8 AS i, \
          COALESCE(sum(output_tokens), 0)::int8 AS o, COALESCE(sum(cache_read_tokens), 0)::int8 AS cr, \
-         COALESCE(sum(cache_write_tokens), 0)::int8 AS cw FROM aperture.ai_usage WHERE month = $1",
+         COALESCE(sum(cache_write_tokens), 0)::int8 AS cw, count(*) FILTER (WHERE NOT priced)::int8 AS unpriced \
+         FROM aperture.ai_usage WHERE month = $1",
     )
     .bind(&month)
     .fetch_one(pool)
@@ -284,6 +291,7 @@ pub async fn month_usage(pool: &PgPool, cap_usd: f64) -> Result<MonthUsage, sqlx
         output_tokens: r.try_get("o")?,
         cache_read_tokens: r.try_get("cr")?,
         cache_write_tokens: r.try_get("cw")?,
+        unpriced_requests: r.try_get("unpriced")?,
     })
 }
 

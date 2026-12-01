@@ -1,23 +1,21 @@
-//! "Ask Aperture": an in-app assistant powered by Claude, plus an MCP server
-//! that exposes the same tools (PLAN.md §5c, docs/API.md).
+//! Ion: Aperture's in-app assistant, on the AI provider the user selects
+//! (Anthropic by default, OpenAI, Google Gemini, or a local OpenAI-compatible
+//! server), plus an MCP server that exposes the same tools (PLAN.md §5c, docs/API.md).
 //!
-//! * Egress: only the Rust backend talks to the AI provider
-//!   (`https://api.anthropic.com/v1/messages`), only when the assistant is
-//!   enabled and a key is configured. The address is not configurable.
+//! * Egress: only the Rust backend talks to the selected provider, through the
+//!   egress guard (`egress::external` with the provider's fixed host, or
+//!   `egress::internal` for Local), and only while Ion is enabled.
 //! * Safety: write tools only create proposals; the user applies them.
 //! * Privacy: tool results pass through [`privacy::Privacy`].
 
 pub mod agent;
-pub mod anthropic;
 pub mod mcp;
 pub mod privacy;
 pub mod proposals;
+pub mod providers;
 pub mod settings;
 pub mod store;
 pub mod tools;
-
-#[cfg(test)]
-mod tests;
 
 use std::{
     collections::HashMap,
@@ -33,14 +31,17 @@ use tokio::sync::OnceCell;
 use crate::{
     config::Config,
     dcfc::KeySource,
-    secrets_file::{ANTHROPIC_API_KEY, Secret, SecretsFile},
+    secrets_file::{Secret, SecretsFile},
 };
+use providers::{Provider, ProviderId};
 
 /// How long a verified MCP token is trusted without re-running argon2.
 pub const TOKEN_CACHE_TTL: Duration = Duration::from_secs(300);
 
 pub struct Ai {
-    pub client: anthropic::Client,
+    pub anthropic: providers::anthropic::Client,
+    pub openai: providers::openai::Client,
+    pub gemini: providers::gemini::Client,
     pub registry: tools::Registry,
     schema: OnceCell<bool>,
     /// sha256(token) → (client id, client name, verified at)
@@ -49,23 +50,57 @@ pub struct Ai {
 
 impl std::fmt::Debug for Ai {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Ai").field("client", &self.client).finish_non_exhaustive()
+        f.debug_struct("Ai").finish_non_exhaustive()
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self::with_client(anthropic::Client::new())
+        Self {
+            anthropic: Default::default(),
+            openai: Default::default(),
+            gemini: Default::default(),
+            registry: tools::Registry::build(tools::RegistryOptions::default()),
+            schema: OnceCell::new(),
+            token_cache: Mutex::new(HashMap::new()),
+        }
     }
 }
 
 impl Ai {
-    pub fn with_client(client: anthropic::Client) -> Self {
-        Self {
-            client,
-            registry: tools::Registry::build(tools::RegistryOptions::default()),
-            schema: OnceCell::new(),
-            token_cache: Mutex::new(HashMap::new()),
+    /// Test hook (debug builds only, like `egress::testing`): points the cloud
+    /// providers at local mock servers. Production always uses the fixed hosts.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_test_base_urls(anthropic: &str, openai: &str, gemini: &str) -> Self {
+        let mut a = Self::default();
+        a.anthropic.base = anthropic.trim_end_matches('/').into();
+        a.openai.base = openai.trim_end_matches('/').into();
+        a.gemini.base = gemini.trim_end_matches('/').into();
+        a
+    }
+
+    /// The provider implementation for `settings` (Local is bound to its URL).
+    pub fn provider<'a>(&'a self, settings: &settings::AiSettings) -> Box<dyn Provider + 'a> {
+        struct Ref<'a, P: Provider>(&'a P);
+        impl<P: Provider> Provider for Ref<'_, P> {
+            fn id(&self) -> ProviderId {
+                self.0.id()
+            }
+            fn send<'b>(
+                &'b self,
+                key: Option<&'b Secret>,
+                req: &'b providers::ChatRequest<'b>,
+                on_delta: providers::DeltaFn<'b>,
+            ) -> futures_util::future::BoxFuture<'b, Result<providers::Final, providers::ApiError>> {
+                self.0.send(key, req, on_delta)
+            }
+        }
+        match settings.provider {
+            ProviderId::Anthropic => Box::new(Ref(&self.anthropic)),
+            ProviderId::OpenAi => Box::new(Ref(&self.openai)),
+            ProviderId::Gemini => Box::new(Ref(&self.gemini)),
+            ProviderId::Local => Box::new(providers::local::Local { url: settings.local_url.clone().unwrap_or_default() }),
         }
     }
 
@@ -108,12 +143,18 @@ impl Ai {
     }
 }
 
-/// The effective Anthropic API key: real process env first, then `secrets.env`.
-pub fn resolve_key(cfg: &Config, secrets: &SecretsFile) -> Option<(Secret, KeySource)> {
-    if let Some(k) = &cfg.anthropic_api_key {
+/// A provider's effective API key: real process env first, then `secrets.env`.
+pub fn resolve_key(cfg: &Config, secrets: &SecretsFile, p: ProviderId) -> Option<(Secret, KeySource)> {
+    if let Some(k) = cfg.ai_keys.get(p.key_var()) {
         return Some((k.clone(), KeySource::Env));
     }
-    secrets.get(ANTHROPIC_API_KEY).map(|k| (k, KeySource::Settings))
+    secrets.get(p.key_var()).map(|k| (k, KeySource::Settings))
+}
+
+/// Tells the egress guard which AI provider is active (None while Ion is off).
+/// Called at startup and whenever Ion settings change.
+pub fn sync_egress(s: &settings::AiSettings) {
+    crate::egress::select_ai_provider(s.active_provider().map(ProviderId::egress));
 }
 
 /// `prefix_` + `n` random bytes, base64url.

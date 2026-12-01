@@ -76,10 +76,11 @@ impl AppState {
         self
     }
 
-    /// Test seam: the AI client pointed at a local mock of the Anthropic API.
-    #[cfg(test)]
-    pub fn with_ai_base_url(mut self, url: &str) -> Self {
-        self.ai = Arc::new(Ai::with_client(crate::ai::anthropic::Client::with_base_url(url)));
+    /// Test hook (debug builds only): Ion's cloud providers pointed at local mocks.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_ai_test_base_urls(mut self, anthropic: &str, openai: &str, gemini: &str) -> Self {
+        self.ai = Arc::new(Ai::with_test_base_urls(anthropic, openai, gemini));
         self
     }
 
