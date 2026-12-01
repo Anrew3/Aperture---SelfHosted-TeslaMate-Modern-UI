@@ -5,7 +5,8 @@ name: teslamate-compat
 # no Tesla account, tokens or MQTT involved). Then, against that database:
 #   * the schema is dumped (`pg_dump -s`) and uploaded as an artifact,
 #   * the fixture's tables/columns/enums are diffed against it (scripts/schema-diff.sh),
-#   * the fixture DATA is loaded on top (scripts/test-db.sh seed-only) and `cargo test` runs,
+#   * the fixture DATA is loaded on top (scripts/test-db.sh seed-only, which also creates the empty
+#     `aperture_app` database: Aperture's own tables live there) and `cargo test` runs,
 #   * `aperture schema-check` must find every table/column/enum Aperture needs.
 # Nightly against `latest` catches TeslaMate schema changes before users hit them.
 on:
@@ -124,12 +125,13 @@ jobs:
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         working-directory: backend
         run: scripts/schema-diff.sh "$REAL_URL" "$FIXTURE_URL"
-      # Fixture data on the real schema; teslamate_insights is a copy of the migrated database.
+      # Fixture data on the real schema; teslamate_insights is a copy of the migrated database,
+      # aperture_app an empty database for Aperture's own tables.
       - name: Load the fixture data on top of the real schema
         id: seed
         if: ${{ !cancelled() && steps.migrate.outcome == 'success' }}
         working-directory: backend
-        run: scripts/test-db.sh seed-only "$REAL_URL" | grep '^TEST_DATABASE_URL=' >> "$GITHUB_ENV"
+        run: scripts/test-db.sh seed-only "$REAL_URL" | grep -E '^TEST_(APP_)?DATABASE_URL=' >> "$GITHUB_ENV"
       # Plain rustup (preinstalled on the runner) instead of a third-party toolchain action.
       - name: Toolchain
         if: ${{ !cancelled() }}
