@@ -3,6 +3,7 @@ import type {
   ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
   DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
+  CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
 } from './types'
 
 export const API_BASE = '/api/v1'
@@ -157,6 +158,12 @@ export const api = {
   testDcfc: () => request<DcfcTestResult>('/integrations/dcfc/test', { method: 'POST' }),
   dcfcStatus: () => request<DcfcStatus>('/integrations/dcfc/status'),
   syncDcfc: () => request<DcfcStatus>('/integrations/dcfc/sync', { method: 'POST' }),
+  /** Only works when Settings.car_control === "enabled" (404 otherwise). Always sends confirm: true. */
+  carCommand: (id: number, command: CarCommandName, params?: CommandParams) => {
+    const body: CarCommandRequest = params ? { confirm: true, params } : { confirm: true }
+    return request<CommandResult>(`/cars/${id}/commands/${command}`, { method: 'POST', body })
+  },
+  commandLog: (q?: { limit?: number; car_id?: number }) => request<CommandLogEntry[]>('/commands/log', { query: { ...q } }),
   geofences: () => request<Geofence[]>('/geofences'),
   createGeofence: (g: GeofenceInput) => request<Geofence>('/geofences', { method: 'POST', body: g }),
   updateGeofence: (id: number, g: GeofenceInput) => request<Geofence>(`/geofences/${id}`, { method: 'PUT', body: g }),

@@ -2,7 +2,7 @@
 // Fictional car "Demo" (zeroed VIN) driving around the San Francisco Bay Area.
 import type {
   Car, ChargeDetail, ChargePoint, ChargeSummary, DcfcSettings, DeparturePlan, DriveDetail, DriveSummary, Geofence, LiveState,
-  PathPoint, Place, PriceSuggestion, Settings,
+  PathPoint, Place, PriceSuggestion, Settings, CommandLogEntry,
 } from '@/api/types'
 
 // ---------------------------------------------------------------- PRNG utils
@@ -59,6 +59,10 @@ export const car: Car = {
 export const settings: Settings = {
   teslamate: { unit_of_length: 'km', unit_of_temperature: 'C', preferred_range: 'rated', language: 'en' },
   app: { currency: 'USD', heatmap_default_resolution: 9, theme: 'light' },
+  // Overridden per request by the mock car-control switch (?mockControl=on|off|notcompiled).
+  car_control: 'disabled',
+  car_control_reason: 'disabled by environment',
+  car_commands: [],
 }
 
 // ---------------------------------------------------------------- geofences
@@ -590,6 +594,17 @@ export function chargeDetail(id: number): ChargeDetail | null {
 // ---------------------------------------------------------------- departure
 export const departurePlans = new Map<number, DeparturePlan>()
 
+// ---------------------------------------------------------------- car control (mock only; nothing leaves the browser)
+/** Applied on top of the simulation for a while after a mock command, so toggles visibly react. */
+export const controlOverride: { until: number; patch: Partial<LiveState> } = { until: 0, patch: {} }
+const minsAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
+export const commandLog: CommandLogEntry[] = [
+  { id: 4, at: minsAgo(18), car_id: 1, user: 'demo@example.com', via: 'ui', command: 'auto_conditioning_start', params: {}, result: 'ok', detail: null, duration_ms: 1240 },
+  { id: 3, at: minsAgo(95), car_id: 1, user: 'demo@example.com', via: 'ui', command: 'set_charge_limit', params: { percent: 80 }, result: 'ok', detail: null, duration_ms: 980 },
+  { id: 2, at: minsAgo(60 * 9), car_id: 1, user: 'demo@example.com', via: 'ui', command: 'charge_start', params: {}, result: 'failed', detail: 'vehicle unavailable', duration_ms: 2110 },
+  { id: 1, at: minsAgo(60 * 26), car_id: 1, user: 'demo@example.com', via: 'ui', command: 'door_lock', params: {}, result: 'ok', detail: null, duration_ms: 1530 },
+]
+
 // ---------------------------------------------------------------- live state simulation
 // A deterministic loop driven by wall-clock ticks (2 s), so GET /state and SSE agree:
 // home charging (SoC 58→80 %) → complete → drive to Palo Alto → parked/asleep → drive home → repeat.
@@ -729,5 +744,6 @@ export function liveStateAt(now = Date.now()): LiveState {
   st.est_battery_range_km = round(soc * RANGE_PER_PCT * 0.86, 1)
   // A pinned phase has a synthetic start; keep "since" in the past.
   if (pin != null && st.since && Date.parse(st.since) > now) st.since = new Date(now - 25 * 60_000).toISOString()
+  if (now < controlOverride.until) Object.assign(st, controlOverride.patch)
   return st
 }

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { BatteryCharging, Car as CarIcon, ChevronRight, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
-import { useCarSummary } from '@/api/queries'
+import { useCarControl, useCarSummary } from '@/api/queries'
 import { useApp } from '@/hooks/app'
 import { useLiveState } from '@/hooks/useLiveState'
 import { Reveal } from '@/components/fx/reveal'
@@ -13,6 +13,7 @@ import { SocBar } from '@/components/dashboard/SocBar'
 import { TimeToGoCard } from '@/components/dashboard/TimeToGo'
 import { ChargingCard, TpmsCard, VehicleStatusCard } from '@/components/dashboard/Panels'
 import { MiniMap } from '@/components/dashboard/MiniMap'
+import { ControlsTile } from '@/components/control/ControlsCard'
 import { carSub } from '@/components/layout/CarSelector'
 import { dateTime, duration, fmt, money, num, placeName, relative } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, preferredRangeKm, temperature, tempLabel, type Units } from '@/lib/units'
@@ -34,6 +35,7 @@ function Dashboard() {
   const { car, carId, cars, units } = useApp()
   const { state: s, status, isLoading, error } = useLiveState(carId)
   const summary = useCarSummary(carId)
+  const control = useCarControl()
 
   if (!isLoading && cars.length === 0 && !car) return <EmptyState icon={<CarIcon />} title="No cars found" hint="TeslaMate hasn’t recorded any vehicles yet." />
 
@@ -105,6 +107,16 @@ function Dashboard() {
           <TimeToGoCard state={s} car={car} units={units} />
         </div>
       </section>
+
+      {/* Controls: only when the server has car control enabled */}
+      {control.enabled && control.commands.length > 0 ? (
+        <section>
+          <SectionTitle eyebrow="Remote" title="Controls." />
+          <div data-reveal>
+            <ControlsTile state={s} carId={carId} carName={car?.name ?? s?.display_name ?? undefined} />
+          </div>
+        </section>
+      ) : null}
 
       {/* Last 30 days */}
       <section>

@@ -18,6 +18,7 @@ import { ErrorState } from '@/components/ui/states'
 import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 import { DcfcSection } from '@/components/settings/DcfcSection'
+import { CarControlSection } from '@/components/settings/CarControlSection'
 
 export const Route = createFileRoute('/settings')({ component: SettingsPage })
 
@@ -176,6 +177,8 @@ function SettingsPage() {
       </Card>
 
       <DcfcSection />
+
+      <CarControlSection />
     </Reveal>
   )
 }

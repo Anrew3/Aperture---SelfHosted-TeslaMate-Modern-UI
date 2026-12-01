@@ -34,6 +34,9 @@ describe('units', () => {
     const u = unitsFromSettings({
       teslamate: { unit_of_length: 'mi', unit_of_temperature: 'F', preferred_range: 'ideal', language: 'en' },
       app: { currency: 'EUR', heatmap_default_resolution: 9, theme: 'dark' },
+      car_control: 'disabled',
+      car_control_reason: 'disabled by environment',
+      car_commands: [],
     })
     expect(u).toEqual({ length: 'mi', temp: 'F', preferredRange: 'ideal', currency: 'EUR' })
   })
