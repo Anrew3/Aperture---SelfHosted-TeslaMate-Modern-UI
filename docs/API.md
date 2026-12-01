@@ -329,7 +329,12 @@ When enabled:
 - Env: `TESLAMATEAPI_URL` (e.g. `http://teslamateapi:8080`, required, `http(s)://`), `TESLAMATEAPI_TOKEN` (TeslaMateApi's
   `API_TOKEN`, required, sent as `Authorization: Bearer`; never logged or returned), optional `APERTURE_CAR_COMMANDS`
   (comma list of `CarCommandName`; narrows the allowlist, unknown names refuse startup; default = all of them),
-  optional `APERTURE_CAR_COMMAND_TIMEOUT_SECS` (default 20, 1..120).
+  optional `APERTURE_CAR_COMMAND_TIMEOUT_SECS` (default 15, 1..120).
+- Egress (docs/NETWORK.md): TeslaMateApi is an **internal** service. Calls go only through
+  `egress::internal(Purpose::TeslaMateApi)` (private Docker-network addresses only, enforced in the DNS resolver at
+  connect time; no redirects, no proxies). At startup `TESLAMATEAPI_URL` is validated with
+  `egress::validate_internal_url`: if it does not resolve to an allowed private address, Aperture refuses to start
+  ("car control refused"). The resolver re-checks every address again at connect time.
 - Upstream (TeslaMateApi v1.25): `POST {TESLAMATEAPI_URL}/api/v1/cars/:id/command/:command` with the Tesla JSON body, and
   `POST /api/v1/cars/:id/wake_up`. TeslaMateApi itself must have `ENABLE_COMMANDS=true` and allow the commands
   (`COMMANDS_WAKE`, `COMMANDS_CHARGING`, `COMMANDS_CLIMATE`, `COMMANDS_DOORS`, `COMMANDS_ALERT`, or `COMMANDS_ALL`).
@@ -340,7 +345,7 @@ When enabled:
 - Results: 200 `CommandResult` when the request reached Tesla (`ok: false` + `reason` when the car refused, e.g. asleep);
   502 `teslamateapi_unauthorized` (TeslaMateApi 401: wrong token **or** the command is not in its `COMMANDS_*` allowlist),
   502 `teslamateapi_commands_disabled` (TeslaMateApi 403: `ENABLE_COMMANDS` is not true), 502 `teslamateapi_error`
-  (other failures), 504 `teslamateapi_timeout`.
+  (other failures), 502 `egress_blocked` (address not allowed by the egress policy), 504 `teslamateapi_timeout`.
 - Audit: `aperture.command_log(id, at, car_id, user_name, via, command, params, result, detail, duration_ms)`; in memory
   (last 500) when the database is not writable. Every attempt that passed validation is logged, including failures.
 - UI: shows no controls at all unless `Settings.car_control === "enabled"`, and only allowlisted commands. Every command

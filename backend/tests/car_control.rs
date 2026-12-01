@@ -181,6 +181,8 @@ mod enabled {
     }
 
     async fn mock() -> (String, Arc<Mock>) {
+        // The mock is plain http on loopback; let egress clients reach it (debug builds only).
+        aperture::egress::testing::allow_loopback();
         let m = Arc::new(Mock::default());
         let r = Router::new()
             .route("/api/v1/cars/{id}/command/{cmd}", post(handler))
@@ -364,9 +366,31 @@ mod enabled {
         assert_eq!(log[2]["detail"], "teslamateapi_timeout");
     }
 
+    /// The egress guard: TeslaMateApi must be a private Docker-network service.
+    /// Documentation-range (TEST-NET) addresses: nothing is ever sent.
+    #[tokio::test]
+    async fn public_teslamateapi_is_blocked() {
+        for url in ["http://203.0.113.10:8080", "http://[2001:db8::1]:8080"] {
+            let cfg = enabled_cfg(url, &[], Duration::ZERO);
+            let err = aperture::control::validate_startup(&cfg).await.unwrap_err().to_string();
+            assert!(err.contains("car control refused"), "{err}");
+            let app = app(cfg);
+            let (s, v, _) = cmd(&app, 1, "charge_start", json!({"confirm": true})).await;
+            assert_eq!(s, StatusCode::BAD_GATEWAY, "{v}");
+            assert_eq!(v["error"]["code"], "egress_blocked");
+            let (_, log, _) = call(&app, Method::GET, "/api/v1/commands/log", None, false).await;
+            assert_eq!(log[0]["result"], "error");
+            assert_eq!(log[0]["detail"], "egress_blocked");
+        }
+        // A private address passes the startup check.
+        let ok = enabled_cfg("http://10.0.0.5:8080", &[], Duration::ZERO);
+        aperture::control::validate_startup(&ok).await.unwrap();
+    }
+
     #[tokio::test]
     async fn unreachable_teslamateapi() {
         // Port 9 (discard) on loopback: nothing listens there.
+        aperture::egress::testing::allow_loopback();
         let app = app(enabled_cfg("http://127.0.0.1:9", &[], Duration::ZERO));
         let (s, v, _) = cmd(&app, 1, "honk_horn", json!({"confirm": true})).await;
         assert!(s == StatusCode::BAD_GATEWAY || s == StatusCode::GATEWAY_TIMEOUT, "{s} {v}");
@@ -383,7 +407,7 @@ mod enabled {
         let pool = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect(&db_url).await.unwrap();
         let (url, m) = mock().await;
         let CarControlConfig::Enabled(t) = enabled_cfg(&url, &[], Duration::ZERO).car_control else { panic!() };
-        let cc = CarControl::new(t, Some(pool.clone()), false);
+        let cc = CarControl::new(t, Some(pool.clone()), false).unwrap();
         let car = 900_000 + (std::process::id() as i64 % 10_000);
         let by = ConfirmedBy { user: Some("demo@example.com".into()), via: "ui" };
         cc.execute(car, CarCommand::SetChargeLimit { percent: 70 }, by.clone()).await.unwrap();
@@ -414,7 +438,7 @@ mod enabled {
         let (url, m) = mock().await;
         let cfg = enabled_cfg(&url, &[("APERTURE_CAR_COMMANDS", "set_temps")], Duration::ZERO);
         let CarControlConfig::Enabled(t) = cfg.car_control.clone() else { panic!() };
-        let cc = CarControl::new(t, None, true);
+        let cc = CarControl::new(t, None, true).unwrap();
         let by = ConfirmedBy { user: Some("demo@example.com".into()), via: "agent" };
         let temps = CarCommand::from_params(CommandName::SetTemps, Some(&json!({"driver_temp": 21}))).unwrap();
         let r = cc.execute(7, temps, by.clone()).await.unwrap();

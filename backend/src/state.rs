@@ -41,7 +41,10 @@ impl AppState {
         #[cfg(feature = "car-control")]
         let control = match &cfg.car_control {
             crate::config::CarControlConfig::Enabled(c) => {
-                Some(Arc::new(crate::control::CarControl::new(c.clone(), db.clone(), cfg.no_migrate)))
+                // Egress settings are validated at startup (`egress::init_from_env`).
+                Some(Arc::new(
+                    crate::control::CarControl::new(c.clone(), db.clone(), cfg.no_migrate).expect("TeslaMateApi egress client"),
+                ))
             }
             crate::config::CarControlConfig::Disabled(_) => None,
         };

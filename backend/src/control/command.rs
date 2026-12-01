@@ -275,7 +275,7 @@ impl TeslaMateApiConfig {
             }
         };
         let timeout = match get("APERTURE_CAR_COMMAND_TIMEOUT_SECS") {
-            None => Duration::from_secs(20),
+            None => Duration::from_secs(15),
             Some(v) => match v.parse::<u64>() {
                 Ok(s) if (1..=120).contains(&s) => Duration::from_secs(s),
                 _ => bail!("APERTURE_CAR_COMMAND_TIMEOUT_SECS must be 1..120"),

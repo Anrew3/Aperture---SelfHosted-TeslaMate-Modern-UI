@@ -31,6 +31,8 @@ async fn main() -> anyhow::Result<()> {
     );
 
     aperture::control::log_startup(&cfg);
+    // Car control on: TESLAMATEAPI_URL must be a private Docker-network service.
+    aperture::control::validate_startup(&cfg).await?;
 
     let pool = cfg.db.clone().map(|opts| {
         let opts = opts

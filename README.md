@@ -66,6 +66,8 @@ When on: TeslaMateApi needs `ENABLE_COMMANDS=true` plus its own allowlist (`COMM
 `COMMANDS_DOORS`, `COMMANDS_WAKE`, `COMMANDS_ALERT`). `APERTURE_CAR_COMMANDS=charge_start,charge_stop,…` narrows
 Aperture's side further. Every command needs a confirmation in the UI (unlock and opening the charge port need two),
 is rate-limited to one per car every 3 s, and is recorded in `aperture.command_log` (visible in Settings).
+`TESLAMATEAPI_URL` must be a service on your private Docker network (egress policy, see `docs/NETWORK.md`);
+Aperture refuses to start car control if it points at a public address.
 
 ### Offline maps (optional)
 The app never contacts the internet except the APIs of features you turn on, from the backend only: `dcfctracker.com`

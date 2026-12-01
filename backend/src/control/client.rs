@@ -1,16 +1,25 @@
-//! Minimal TeslaMateApi client: one POST per command, bearer token, no
-//! redirects, hard timeout. The token never appears in a URL, error or log.
-
-use std::time::Duration;
+//! Minimal TeslaMateApi client: one POST per command, bearer token, hard
+//! timeout. The token never appears in a URL, error or log.
+//!
+//! The HTTP client is an [`egress::internal`] client for
+//! [`Purpose::TeslaMateApi`]: private Docker-network addresses only (enforced
+//! in its DNS resolver at connect time), no redirects, no proxies.
 
 use reqwest::StatusCode;
 use serde_json::Value;
 
 use super::command::{CarCommand, TeslaMateApiConfig};
-use crate::secrets_file::Secret;
+use crate::{
+    egress::{self, EgressClient, EgressError, Purpose},
+    secrets_file::Secret,
+};
+
+/// Largest TeslaMateApi response we read (Tesla replies are tiny; wake_up returns the vehicle object).
+const MAX_BODY: usize = 256 * 1024;
 
 pub struct TeslaMateApi {
-    http: reqwest::Client,
+    http: EgressClient,
+    timeout: std::time::Duration,
     base: String,
     token: Secret,
 }
@@ -35,6 +44,8 @@ pub enum UpstreamError {
     /// TeslaMateApi 403: `ENABLE_COMMANDS` is not true.
     CommandsDisabled,
     Timeout,
+    /// The egress policy refused the address (not a private Docker-network service).
+    Blocked,
     /// Connection failure, 5xx without a Tesla answer, unparsable body.
     Other(String),
 }
@@ -47,6 +58,7 @@ impl std::fmt::Display for UpstreamError {
             ),
             UpstreamError::CommandsDisabled => f.write_str("TeslaMateApi has commands disabled (set ENABLE_COMMANDS=true there)"),
             UpstreamError::Timeout => f.write_str("TeslaMateApi did not answer in time"),
+            UpstreamError::Blocked => f.write_str(Purpose::TeslaMateApi.blocked_message()),
             UpstreamError::Other(m) => write!(f, "TeslaMateApi error: {m}"),
         }
     }
@@ -58,6 +70,7 @@ impl UpstreamError {
             UpstreamError::Unauthorized => "teslamateapi_unauthorized",
             UpstreamError::CommandsDisabled => "teslamateapi_commands_disabled",
             UpstreamError::Timeout => "teslamateapi_timeout",
+            UpstreamError::Blocked => "egress_blocked",
             UpstreamError::Other(_) => "teslamateapi_error",
         }
     }
@@ -98,22 +111,18 @@ fn truncate(s: &str) -> String {
 }
 
 impl TeslaMateApi {
-    pub fn new(cfg: &TeslaMateApiConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(5).min(cfg.timeout))
-            .timeout(cfg.timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("aperture/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("reqwest client");
-        Self { http, base: cfg.url.clone(), token: cfg.token.clone() }
+    pub fn new(cfg: &TeslaMateApiConfig) -> Result<Self, EgressError> {
+        Ok(Self { http: egress::internal(Purpose::TeslaMateApi)?, timeout: cfg.timeout, base: cfg.url.clone(), token: cfg.token.clone() })
     }
 
+    /// The only function that talks to TeslaMateApi.
     pub async fn send(&self, car_id: i64, cmd: &CarCommand) -> Result<UpstreamReply, UpstreamError> {
         let (path, body) = cmd.upstream(car_id);
         let resp = self
             .http
-            .post(format!("{}{path}", self.base))
+            .post(&format!("{}{path}", self.base))
+            .map_err(|e| egress_error(&e))?
+            .timeout(self.timeout)
             .bearer_auth(self.token.expose())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
@@ -121,14 +130,25 @@ impl TeslaMateApi {
             .await
             .map_err(|e| net_error(&e))?;
         let status = resp.status();
-        let bytes = resp.bytes().await.map_err(|e| net_error(&e))?;
+        let bytes = egress::read_limited(resp, MAX_BODY).await.map_err(|e| egress_error(&e))?;
         let json: Value = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
         interpret(status, &json)
     }
 }
 
+fn egress_error(e: &EgressError) -> UpstreamError {
+    match e {
+        EgressError::Blocked { .. } => UpstreamError::Blocked,
+        EgressError::Http(h) => net_error(h),
+        EgressError::TooLarge(_) => UpstreamError::Other("response too large".into()),
+        _ => UpstreamError::Other("request failed".into()),
+    }
+}
+
 fn net_error(e: &reqwest::Error) -> UpstreamError {
-    if e.is_timeout() {
+    if egress::is_blocked(e) {
+        UpstreamError::Blocked
+    } else if e.is_timeout() {
         UpstreamError::Timeout
     } else if e.is_connect() {
         UpstreamError::Other("connection failed".into())

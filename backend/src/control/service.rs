@@ -63,14 +63,14 @@ impl std::fmt::Debug for CarControl {
 }
 
 impl CarControl {
-    /// The only place a TeslaMateApi client is built.
-    pub fn new(cfg: TeslaMateApiConfig, pool: Option<PgPool>, no_migrate: bool) -> Self {
-        Self {
-            api: TeslaMateApi::new(&cfg),
+    /// The only place a TeslaMateApi client is built (an `egress::internal` client).
+    pub fn new(cfg: TeslaMateApiConfig, pool: Option<PgPool>, no_migrate: bool) -> Result<Self, crate::egress::EgressError> {
+        Ok(Self {
+            api: TeslaMateApi::new(&cfg)?,
             cfg,
             last: Mutex::new(HashMap::new()),
             log: CommandLogStore::new(pool, no_migrate),
-        }
+        })
     }
 
     pub fn allows(&self, c: CommandName) -> bool {

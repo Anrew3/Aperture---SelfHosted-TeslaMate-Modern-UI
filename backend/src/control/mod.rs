@@ -52,6 +52,24 @@ pub fn status(cfg: &Config) -> Status {
     }
 }
 
+/// Startup check (car control on only): `TESLAMATEAPI_URL` must resolve to a
+/// private Docker-network service under the egress policy
+/// (`egress::validate_internal_url`). Anything else refuses to start, so car
+/// control is never enabled against a public address. The egress client's
+/// resolver re-checks every address again at connect time.
+pub async fn validate_startup(cfg: &Config) -> anyhow::Result<()> {
+    #[cfg(feature = "car-control")]
+    if let CarControlConfig::Enabled(c) = &cfg.car_control {
+        use crate::egress::{Purpose, validate_internal_url};
+        validate_internal_url(Purpose::TeslaMateApi, &c.url)
+            .await
+            .map_err(|e| anyhow::anyhow!("car control refused: TESLAMATEAPI_URL is not allowed by the egress policy: {}", e.message))?;
+    }
+    #[cfg(not(feature = "car-control"))]
+    let _ = cfg;
+    Ok(())
+}
+
 /// One clear startup line either way.
 pub fn log_startup(cfg: &Config) {
     match &cfg.car_control {
