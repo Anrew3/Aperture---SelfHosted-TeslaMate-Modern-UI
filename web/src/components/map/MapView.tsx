@@ -37,7 +37,8 @@ export interface MapViewProps {
 }
 
 /** Default center: overridden by data bounds as soon as available. */
-const DEFAULT_CENTER: [number, number] = [-122.42, 37.77]
+// The Pages demo's dataset (and its basemap extract) is in Austin, TX.
+const DEFAULT_CENTER: [number, number] = import.meta.env.VITE_DEMO === '1' ? [-97.74, 30.27] : [-122.42, 37.77]
 
 export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(
   { className, layers, initialCenter, initialZoom = 11, pitch = 0, interactive = true, controls = true, fitTo, fitPadding = 48, getTooltip, onClick, onLoad, children, showNoTilesHint = true },

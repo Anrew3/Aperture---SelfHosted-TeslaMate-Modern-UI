@@ -24,8 +24,8 @@ describe('range mocks', () => {
     const top = await api.placeSearch(1, '')
     expect(top.length).toBeGreaterThan(0)
     expect(top[0].visits).toBeGreaterThan(0)
-    const work = (await api.placeSearch(1, 'work'))[0]
-    expect(work).toMatchObject({ kind: 'geofence', label: 'Work' })
+    const work = (await api.placeSearch(1, 'ut austin'))[0]
+    expect(work).toMatchObject({ kind: 'geofence', label: 'UT Austin garage' })
     const p = await api.range(1, { geofence_id: work.id, start_soc: 80 })
     expect(p.route.source).toBe('past_drive')
     expect(p.arrival.p10).toBeLessThanOrEqual(p.arrival.p50)

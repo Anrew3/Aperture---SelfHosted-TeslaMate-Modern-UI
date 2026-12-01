@@ -93,7 +93,7 @@ function Report({ r, units, carName, month }: { r: Recap; units: Units; carName:
         <Stat label="CO₂ avoided" value={co2 ? `${num(co2.value, co2.unit === 't' ? 2 : 0)} ${co2.unit}` : '—'} sub={`grid ${num(r.savings.ev_co2_kg)} kg`} />
       </section>
 
-      <div className="grid gap-8 lg:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section className="report-tile" data-reveal>
           <h3 className="mb-2 text-[17px] font-semibold">Day by day</h3>
           {days.length ? (

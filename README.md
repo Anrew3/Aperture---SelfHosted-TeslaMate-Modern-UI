@@ -23,8 +23,9 @@ behind Tailscale, Pangolin or Cloudflare.
 - **Energy heat map**: H3 hexagons showing where the most energy was used, for all drives or the ones you pick
 - **Geofence editor**: draw and resize geofences, set pricing, preview the impact, and recalculate past costs
 
-**[Try the live demo](https://apertureev.github.io/aperture/)**: the whole app running in your browser on sample data
-(a demo car in San Francisco). Nothing leaves your browser, and a reload starts it over.
+**[Try the live demo](https://apertureev.github.io/aperture/)**: the whole app running in your browser on a year of
+realistic sample data (a fictional driver in Austin, TX: commutes to UT, errands, Supercharger road trips). Nothing
+leaves your browser, and a reload starts it over.
 
 See [PLAN.md](PLAN.md) for the architecture and [docs/API.md](docs/API.md) for the API contract.
 
@@ -99,8 +100,19 @@ plain background.
 
 ## Development
 ```sh
-# frontend only, on mock data
-cd web && pnpm install && VITE_MOCK=1 pnpm dev
+# frontend only, on mock data (the Austin demo dataset in web/src/mocks/datasets/)
+cd web && pnpm install && pnpm dev:mock
+
+# optional: the demo's street basemap for the mock maps (Austin z11-14 + central Texas z0-10, ~31 MB;
+# same bboxes as .github/workflows/demo.yml; pmtiles CLI 1.29+ for `merge`)
+B=https://build.protomaps.com/20260811.pmtiles
+pmtiles extract $B region.pmtiles --bbox=-99.2,29.0,-94.9,33.1 --maxzoom=10
+pmtiles extract $B metro.pmtiles --bbox=-98.05,30.05,-97.40,30.65 --minzoom=11 --maxzoom=14
+pmtiles merge region.pmtiles metro.pmtiles basemap.pmtiles
+APERTURE_DEV_PMTILES=$PWD/basemap.pmtiles pnpm dev:mock
+
+# the Pages demo build and its smoke test (every route, tab and demo control at 1440 and 390 px)
+pnpm build:demo && pnpm smoke:demo
 
 # backend against a throwaway seeded Postgres
 cd backend && scripts/test-db.sh up

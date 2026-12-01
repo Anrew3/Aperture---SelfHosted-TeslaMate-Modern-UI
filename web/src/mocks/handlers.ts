@@ -2,7 +2,7 @@ import { bypass, delay, http, HttpResponse, sse } from 'msw'
 import { withBase } from '@/lib/base'
 import { API_BASE } from '@/api/client'
 import { aiEgress, aiHandlers } from './ai'
-import { latLngToCell } from 'h3-js'
+import { cellToLatLng, latLngToCell } from 'h3-js'
 import type {
   AppSettings, Bucket, EgressStatus, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
   DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, SecurityPatch, TariffPreview,
@@ -17,9 +17,10 @@ import { vehicleHandlers, vehicleSettings } from './vehicle'
 import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
 import {
-  car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
-  haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
+  car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, DS, ensureReplay, geofences, allocGeofenceId,
+  haversineKm, liveStateAt, mockPhase, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
+import { monthHeat, monthSpan } from './dataset'
 
 const API = API_BASE
 
@@ -244,8 +245,10 @@ function summary(): CarSummary {
 }
 
 // ---------------------------------------------------------------- heatmap
+// Whole dataset months inside the range come from the precomputed monthly H3 aggregates; partly
+// covered months (and `drive_ids`) are computed from the drives' recorded paths (one month file each).
 const heatCache = new Map<string, Heatmap>()
-function heatmap(url: URL): Heatmap | Response {
+async function heatmap(url: URL): Promise<Heatmap | Response> {
   const resolution = Number(url.searchParams.get('resolution') ?? settings.app.heatmap_default_resolution)
   if (!Number.isInteger(resolution) || resolution < 6 || resolution > 11) return err(400, 'bad_request', 'resolution must be 6..11')
   const metric = url.searchParams.get('metric') === 'efficiency' ? 'efficiency' : 'energy'
@@ -257,34 +260,41 @@ function heatmap(url: URL): Heatmap | Response {
   const ids = idsParam ? new Set(idsParam.split(',').map(Number).filter(Number.isFinite)) : null
   const selected = drives.filter((d) => (ids ? ids.has(d.summary.id) : inRange(d.summary.start_date, r)))
   const cells = new Map<string, HeatCell>()
-  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity
-  for (const d of selected) {
-    const path = drivePath(d.summary.id)
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1]
-      const b = path[i]
-      const dtS = (b[2] - a[2]) / 1000
-      const km = haversineKm(a[0], a[1], b[0], b[1])
-      if (dtS <= 0 || dtS > 60 || km > 2) continue
-      const p = ((a[4] ?? 0) + (b[4] ?? 0)) / 2
-      const kwh = (p * dtS) / 3600
-      const lat = (a[0] + b[0]) / 2
-      const lon = (a[1] + b[1]) / 2
-      const h = latLngToCell(lat, lon, resolution)
-      const c = cells.get(h) ?? { h3: h, kwh: 0, regen_kwh: 0, km: 0, wh_per_km: null, samples: 0 }
-      if (kwh >= 0) c.kwh += kwh
-      else c.regen_kwh += -kwh
-      c.km += km
-      c.samples++
-      cells.set(h, c)
-      if (lon < minLon) minLon = lon
-      if (lon > maxLon) maxLon = lon
-      if (lat < minLat) minLat = lat
-      if (lat > maxLat) maxLat = lat
+  const add = (h: string, kwh: number, regen: number, km: number, n: number) => {
+    const c = cells.get(h) ?? { h3: h, kwh: 0, regen_kwh: 0, km: 0, wh_per_km: null, samples: 0 }
+    c.kwh += kwh
+    c.regen_kwh += regen
+    c.km += km
+    c.samples += n
+    cells.set(h, c)
+  }
+  const fromPaths = async (list: typeof drives) => {
+    for (const d of list) {
+      const path = await drivePath(d.summary.id)
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1]
+        const b = path[i]
+        const dtS = (b[2] - a[2]) / 1000
+        const km = haversineKm(a[0], a[1], b[0], b[1])
+        if (dtS <= 0 || dtS > 60 || km > 2) continue
+        const kwh = ((((a[4] ?? 0) + (b[4] ?? 0)) / 2) * dtS) / 3600
+        add(latLngToCell((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, resolution), Math.max(0, kwh), Math.max(0, -kwh), km, 1)
+      }
+    }
+  }
+  if (ids) await fromPaths(selected)
+  else {
+    for (const month of DS.months) {
+      const span = monthSpan(DS, month)
+      if (span.end <= r.from || span.start >= r.to) continue
+      if (span.start >= r.from && span.end <= r.to) {
+        for (const [h, kwh, regen, km, n] of await monthHeat(DS, resolution, month)) add(h, kwh, regen, km, n)
+      } else await fromPaths(selected.filter((d) => d.month === month))
     }
   }
   let maxKwh = 0
   let maxWh: number | null = null
+  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity
   const out: HeatCell[] = []
   for (const c of cells.values()) {
     c.wh_per_km = c.km > 0.05 ? round(((c.kwh - c.regen_kwh) * 1000) / c.km, 1) : null
@@ -293,6 +303,11 @@ function heatmap(url: URL): Heatmap | Response {
     c.km = round(c.km, 3)
     if (c.kwh > maxKwh) maxKwh = c.kwh
     if (c.wh_per_km != null && (maxWh == null || c.wh_per_km > maxWh)) maxWh = c.wh_per_km
+    const [lat, lon] = cellToLatLng(c.h3)
+    minLon = Math.min(minLon, lon)
+    maxLon = Math.max(maxLon, lon)
+    minLat = Math.min(minLat, lat)
+    maxLat = Math.max(maxLat, lat)
     out.push(c)
   }
   const result: Heatmap = {
@@ -519,10 +534,10 @@ export const handlers = [
     return HttpResponse.json({ ...settings, ...mockCarControl() })
   }),
   http.get(`${API}/map/config`, async () => {
-    // Pages demo: a static Bay Area extract next to the app (added by the demo workflow).
+    // Pages demo: static Austin + central Texas extracts next to the app (added by the demo workflow).
     // Dev: the basemap served by the Vite middleware when APERTURE_DEV_PMTILES is set.
     const url = import.meta.env.VITE_DEMO === '1' ? await demoBasemap() : import.meta.env.VITE_DEV_PMTILES || null
-    return HttpResponse.json({ pmtiles_url: url, attribution: url ? '© OpenStreetMap · Protomaps' : null })
+    return HttpResponse.json({ pmtiles_url: url, attribution: url ? '© OpenStreetMap contributors · Protomaps' : null })
   }),
 
   http.get(`${API}/cars`, async () => {
@@ -531,6 +546,7 @@ export const handlers = [
   }),
   http.get(`${API}/cars/:id/state`, async ({ params }) => {
     await latency()
+    if (mockPhase() === 'driving' || mockPhase() === 'navigating') await ensureReplay()
     return carGuard(params.id) ?? HttpResponse.json(liveStateAt())
   }),
   http.get(`${API}/cars/:id/summary`, async ({ params }) => {
@@ -661,6 +677,7 @@ export const handlers = [
     }
     const send = () => {
       if (!open || request.signal.aborted) return stop()
+      if (mockPhase() === 'driving' || mockPhase() === 'navigating') void ensureReplay()
       try {
         client.send({ event: 'state', data: { type: 'state', car_id: car.id, state: liveStateAt() } })
       } catch {
@@ -694,7 +711,7 @@ export const handlers = [
   }),
   http.get(`${API}/drives/:id`, async ({ params }) => {
     await latency()
-    const d = driveDetail(Number(params.id))
+    const d = await driveDetail(Number(params.id))
     return d ? HttpResponse.json(d) : err(404, 'not_found', 'Drive not found')
   }),
 
@@ -721,7 +738,7 @@ export const handlers = [
   }),
   http.get(`${API}/charges/:id`, async ({ params }) => {
     await latency()
-    const c = chargeDetail(Number(params.id))
+    const c = await chargeDetail(Number(params.id))
     return c ? HttpResponse.json(c) : err(404, 'not_found', 'Charge not found')
   }),
   http.patch(`${API}/charges/:id`, async ({ params, request }) => {
@@ -985,7 +1002,7 @@ export const handlers = [
     const g = carGuard(params.id)
     if (g) return g
     await latency()
-    const res = heatmap(new URL(request.url))
+    const res = await heatmap(new URL(request.url))
     return res instanceof Response ? res : HttpResponse.json(res)
   }),
 

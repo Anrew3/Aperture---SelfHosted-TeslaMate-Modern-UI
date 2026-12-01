@@ -9,6 +9,7 @@ import { useMaybeApp } from '@/hooks/app'
 import { BASE } from '@/lib/base'
 import { session, useSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
+import { DS } from '@/mocks/data'
 import { applyDemoChange, DEMO_AUTH_MODES, DEMO_PHASES, readDemoState, type DemoChange } from './state'
 
 const REPO_URL = 'https://github.com/ApertureEV/aperture'
@@ -43,7 +44,7 @@ export function DemoBanner() {
           <DemoMark className="size-3.5" />
           <span>
             <span className="font-medium">Live demo</span>
-            <span className="text-muted"> · sample data · nothing leaves your browser</span>
+            <span className="text-muted"> · a fictional driver in Austin, TX · nothing leaves your browser</span>
           </span>
         </span>
         <span className="inline-flex items-center gap-3">
@@ -128,7 +129,7 @@ export function DemoControls() {
           sideOffset={10}
           collisionPadding={16}
           data-demo-controls
-          className="z-50 w-[320px] max-w-[calc(100vw-32px)] space-y-4 rounded-[20px] border border-line bg-popover/95 p-4 shadow-pop backdrop-blur-xl"
+          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-[320px] max-w-[calc(100vw-32px)] space-y-4 overflow-y-auto rounded-[20px] border border-line bg-popover/95 p-4 shadow-pop backdrop-blur-xl"
         >
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -177,6 +178,21 @@ export function DemoControls() {
               />
             </Section>
           ) : null}
+
+          <Section title="About the data">
+            <div data-demo-about className="space-y-1.5 text-[12px] leading-[17px] text-muted">
+              <p>
+                {DS?.meta.persona ?? 'A fictional driver in Austin, TX: commutes to UT, errands and Supercharger road trips.'} Home is not a real
+                address. The whole timeline is moved by whole weeks so it ends yesterday; the live car is simulated in real time.
+              </p>
+              <ul className="list-disc space-y-0.5 pl-4">
+                {(DS?.meta.attribution ?? []).map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+                <li>Map and routes © OpenStreetMap contributors</li>
+              </ul>
+            </div>
+          </Section>
 
           <div className="flex flex-wrap gap-2 border-t border-line pt-3">
             <button
