@@ -1,0 +1,214 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+@import 'maplibre-gl/dist/maplibre-gl.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens (v3: Apple Store / Tesla Shop inspired). Light is the default. */
+:root {
+  --bg: #ffffff;
+  --bg-elev: #f5f5f7; /* tiles */
+  --bg-elev-hover: #efeff2;
+  --bg-sunken: #e8e8ed; /* tracks, nested controls on tiles */
+  --bg-inset: #ffffff; /* nested blocks / inputs on tiles */
+  --bg-popover: #ffffff;
+  --bg-nav: rgba(255, 255, 255, 0.72);
+  --fg: #1d1d1f;
+  --fg-muted: #6e6e73;
+  --fg-subtle: #86868b;
+  --border: rgba(0, 0, 0, 0.06);
+  --border-strong: rgba(0, 0, 0, 0.12);
+  --accent: #0071e3;
+  --accent-2: #6e6e73;
+  --accent-fg: #ffffff;
+  --link: #0066cc;
+  --ok: #1d9b4c;
+  --warn: #c76b00;
+  --danger: #d70015;
+  --charge: #1d9b4c;
+  --dc: #c76b00;
+  --regen: #0891b2;
+  --glass: #ffffff;
+  --ring-track: #e8e8ed;
+  --shadow: none;
+  --shadow-pop: 0 4px 12px rgba(0, 0, 0, 0.08);
+  color-scheme: light;
+}
+.dark {
+  --bg: #000000;
+  --bg-elev: #111113;
+  --bg-elev-hover: #17171a;
+  --bg-sunken: #1d1d20;
+  --bg-inset: #000000;
+  --bg-popover: #1c1c1e;
+  --bg-nav: rgba(0, 0, 0, 0.72);
+  --fg: #f5f5f7;
+  --fg-muted: #86868b;
+  --fg-subtle: #6e6e73;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent: #2997ff;
+  --accent-2: #86868b;
+  --accent-fg: #ffffff;
+  --link: #2997ff;
+  --ok: #30d158;
+  --warn: #ff9f0a;
+  --danger: #ff453a;
+  --charge: #30d158;
+  --dc: #ff9f0a;
+  --regen: #64d2ff;
+  --glass: #1c1c1e;
+  --ring-track: #1d1d20;
+  --shadow: none;
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --color-bg: var(--bg);
+  --color-elev: var(--bg-elev);
+  --color-sunken: var(--bg-sunken);
+  --color-fg: var(--fg);
+  --color-muted: var(--fg-muted);
+  --color-subtle: var(--fg-subtle);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-fg: var(--accent-fg);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-charge: var(--charge);
+  --color-dc: var(--dc);
+  --color-regen: var(--regen);
+  --color-glass: var(--glass);
+  --color-elev-hover: var(--bg-elev-hover);
+  --color-inset: var(--bg-inset);
+  --color-popover: var(--bg-popover);
+  --color-nav: var(--bg-nav);
+  --color-link: var(--link);
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem; /* nested tiles */
+  --radius-xl: 1.25rem; /* tiles */
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.5rem;
+  --shadow-pop: var(--shadow-pop);
+  --shadow-card: var(--shadow);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.47;
+    letter-spacing: -0.01em;
+    font-feature-settings: 'tnum';
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  * {
+    border-color: var(--border);
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 30%, transparent);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+@utility glass {
+  background: var(--glass);
+}
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Skeleton shimmer */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--bg-elev) 0%, var(--bg-sunken) 50%, var(--bg-elev) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* MapLibre: quiet attribution & frosted controls */
+.maplibregl-ctrl-attrib {
+  background: var(--glass) !important;
+  border: 1px solid var(--border);
+  color: var(--fg-muted) !important;
+  font-size: 10px !important;
+  border-radius: 999px !important;
+}
+.maplibregl-ctrl-attrib a { color: var(--fg-muted) !important; }
+.maplibregl-canvas:focus { outline: none; }
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+}
+
+/* Car marker: dot with heading cone */
+.ap-car-marker { width: 18px; height: 18px; }
+.ap-car-dot {
+  position: absolute; inset: 2px; border-radius: 999px; background: var(--accent);
+  border: 2.5px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+}
+.ap-car-halo { display: none; }
+.ap-car-cone {
+  position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform-origin: 50% 100%;
+  background: linear-gradient(to top, color-mix(in oklab, var(--accent) 35%, transparent), transparent 85%);
+  clip-path: polygon(50% 100%, 10% 0, 90% 0);
+}
+.maplibregl-ctrl-attrib-button { background-color: transparent !important; filter: opacity(.6); }
+.dark .maplibregl-ctrl-attrib-button { filter: invert(1) opacity(.6); }
+
+/* Live SoC bar sheen (charging only) */
+@keyframes ap-sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+.ap-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: ap-sheen 2.4s ease-in-out infinite;
+}

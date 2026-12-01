@@ -1,0 +1,9 @@
+node_modules
+dist
+*.local
+.env
+.env.*
+!.env.example
+public/fonts/noto
+public/mockServiceWorker.js
+*.pmtiles
