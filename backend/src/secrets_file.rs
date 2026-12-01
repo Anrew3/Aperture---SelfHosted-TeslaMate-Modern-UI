@@ -22,7 +22,14 @@ pub const FILE_NAME: &str = "secrets.env";
 pub const DCFC_API_KEY: &str = "APERTURE_DCFC_API_KEY";
 pub const NOTIFY_URL: &str = "APERTURE_NOTIFY_URL";
 pub const NOTIFY_TOKEN: &str = "APERTURE_NOTIFY_TOKEN";
-const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY, NOTIFY_URL, NOTIFY_TOKEN];
+pub const ANTHROPIC_API_KEY: &str = "APERTURE_ANTHROPIC_API_KEY";
+pub const OPENAI_API_KEY: &str = "APERTURE_OPENAI_API_KEY";
+pub const GEMINI_API_KEY: &str = "APERTURE_GEMINI_API_KEY";
+/// Optional key for a local OpenAI-compatible server.
+pub const LOCAL_AI_API_KEY: &str = "APERTURE_LOCAL_AI_API_KEY";
+/// The AI provider keys (Ion).
+pub const AI_KEYS: [&str; 4] = [ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
+const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
 
 /// A secret string whose `Debug`/`Display` never reveal it.
 #[derive(Clone, PartialEq, Eq)]
@@ -130,11 +137,50 @@ pub fn validate_notify_token(v: &str) -> Result<(), SecretsError> {
     Ok(())
 }
 
+/// Validates an Anthropic API key: `sk-ant-` prefix, `[A-Za-z0-9_-]`, 20..=300 chars.
+pub fn validate_anthropic_key(v: &str) -> Result<(), SecretsError> {
+    if v.contains(['\n', '\r', '\0']) {
+        return Err(SecretsError::Invalid("the API key must be a single line"));
+    }
+    if !v.starts_with("sk-ant-") {
+        return Err(SecretsError::Invalid("an Anthropic API key starts with sk-ant-"));
+    }
+    if !(20..=300).contains(&v.len()) {
+        return Err(SecretsError::Invalid("the API key has an unexpected length"));
+    }
+    if !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(SecretsError::Invalid("the API key contains characters that are not allowed"));
+    }
+    Ok(())
+}
+
+/// Validates an AI provider key for `var` (one of [`AI_KEYS`]).
+pub fn validate_ai_key(var: &str, v: &str) -> Result<(), SecretsError> {
+    if var == ANTHROPIC_API_KEY {
+        return validate_anthropic_key(v);
+    }
+    if v.contains(['\n', '\r', '\0']) {
+        return Err(SecretsError::Invalid("the API key must be a single line"));
+    }
+    if var == OPENAI_API_KEY && !v.starts_with("sk-") {
+        return Err(SecretsError::Invalid("an OpenAI API key starts with sk-"));
+    }
+    let min = if var == LOCAL_AI_API_KEY { 1 } else { 20 };
+    if !(min..=300).contains(&v.len()) {
+        return Err(SecretsError::Invalid("the API key has an unexpected length"));
+    }
+    if !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+        return Err(SecretsError::Invalid("the API key contains characters that are not allowed"));
+    }
+    Ok(())
+}
+
 fn validate_known(key: &str, value: &str) -> Result<(), SecretsError> {
     match key {
         DCFC_API_KEY => validate_dcfc_key(value),
         NOTIFY_URL => validate_notify_url(value),
         NOTIFY_TOKEN => validate_notify_token(value),
+        k if AI_KEYS.contains(&k) => validate_ai_key(k, value),
         _ => Err(SecretsError::Invalid("unknown key")),
     }
 }
@@ -342,6 +388,25 @@ mod tests {
         assert!(validate_dcfc_key("dcfc_test_xxxx\nEVIL=1").is_err());
         assert!(validate_dcfc_key("dcfc_test_xxxx;rm -rf").is_err());
         assert!(validate_dcfc_key(&format!("dcfc_{}", "x".repeat(300))).is_err());
+    }
+
+    #[test]
+    fn anthropic_key_validation() {
+        assert!(validate_anthropic_key("sk-ant-test-xxxxxxxxxxxxxxxx").is_ok());
+        assert!(validate_anthropic_key("sk-test-xxxxxxxxxxxxxxxxxxxx").is_err());
+        assert!(validate_anthropic_key("sk-ant-x").is_err());
+        assert!(validate_anthropic_key("sk-ant-test-xxxx\nEVIL=1xxxxx").is_err());
+        assert!(validate_anthropic_key("sk-ant-test-xxxx xxxxxxxxxxx").is_err());
+    }
+
+    #[test]
+    fn ai_key_validation() {
+        assert!(validate_ai_key(OPENAI_API_KEY, "sk-test-xxxxxxxxxxxxxxxxxxxx").is_ok());
+        assert!(validate_ai_key(OPENAI_API_KEY, "pk-test-xxxxxxxxxxxxxxxxxxxx").is_err());
+        assert!(validate_ai_key(GEMINI_API_KEY, "test-gemini-key-xxxxxxxxxxxx").is_ok());
+        assert!(validate_ai_key(GEMINI_API_KEY, "short").is_err());
+        assert!(validate_ai_key(LOCAL_AI_API_KEY, "lm-studio").is_ok());
+        assert!(validate_ai_key(LOCAL_AI_API_KEY, "a b").is_err());
     }
 
     #[test]

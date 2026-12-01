@@ -8,12 +8,15 @@ import { api } from '@/api/client'
 import { useApp, useUnits } from '@/hooks/app'
 import { dateTime, fmt, money, placeName } from '@/lib/format'
 import { NAV } from './nav'
+import { useAsk } from '@/components/ai/ask-context'
+import { IonMark } from '@/components/ai/IonMark'
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const navigate = useNavigate()
   const { carId, resolvedTheme, setTheme } = useApp()
   const units = useUnits()
   const [search, setSearch] = useState('')
+  const { ask } = useAsk()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -51,6 +54,20 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             </div>
             <Command.List className="max-h-[60vh] overflow-y-auto p-1">
               <Command.Empty className="px-4 py-8 text-center text-sm text-muted">No results.</Command.Empty>
+              <Command.Group heading="Ion" className={group}>
+                <Command.Item
+                  value={`ask ion ${search}`}
+                  onSelect={() => {
+                    const q = search.trim()
+                    go(() => ask(q || undefined))
+                  }}
+                  className={item}
+                >
+                  <IonMark size={18} />
+                  <span className="min-w-0 flex-1 truncate">{search.trim() ? <>Ask Ion: <span className="text-muted">{search.trim()}</span></> : 'Ask Ion'}</span>
+                  <span className="shrink-0 text-xs text-subtle">⏎</span>
+                </Command.Item>
+              </Command.Group>
               <Command.Group heading="Pages" className={group}>
                 {NAV.map((n) => (
                   <Command.Item key={n.to} value={`page ${n.label}`} onSelect={() => go(() => void navigate({ to: n.to }))} className={item}>

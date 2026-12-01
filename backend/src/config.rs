@@ -127,6 +127,9 @@ pub struct Config {
     pub notify_url: Option<crate::secrets_file::Secret>,
     /// `APERTURE_NOTIFY_TOKEN` (optional bearer token) from the real process env.
     pub notify_token: Option<crate::secrets_file::Secret>,
+    /// AI provider keys from the process env (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`),
+    /// keyed by variable name. They win over `secrets.env`; never logged.
+    pub ai_keys: std::collections::HashMap<&'static str, crate::secrets_file::Secret>,
 }
 
 impl fmt::Debug for Config {
@@ -151,6 +154,7 @@ impl fmt::Debug for Config {
             .field("car_control", &self.car_control)
             .field("notify_url", &self.notify_url.as_ref().map(|_| "<redacted>"))
             .field("notify_token", &self.notify_token.as_ref().map(|_| "<redacted>"))
+            .field("ai_keys", &self.ai_keys.keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -314,6 +318,13 @@ impl Config {
         };
 
         let car_control = car_control_config(&get)?;
+        let mut ai_keys = std::collections::HashMap::new();
+        for var in crate::secrets_file::AI_KEYS {
+            if let Some(k) = get(var) {
+                crate::secrets_file::validate_ai_key(var, &k).map_err(|e| anyhow::anyhow!("{var} is invalid: {e}"))?;
+                ai_keys.insert(var, crate::secrets_file::Secret::new(k));
+            }
+        }
 
         match auth {
             AuthMode::None if !bind.ip().is_loopback() => {
@@ -362,6 +373,7 @@ impl Config {
             car_control,
             notify_url,
             notify_token,
+            ai_keys,
         })
     }
 

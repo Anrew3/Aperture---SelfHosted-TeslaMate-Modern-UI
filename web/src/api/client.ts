@@ -6,6 +6,7 @@ import type {
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
   TripDetail, TripSummary, VampireDrain,
+  AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
 export const API_BASE = '/api/v1'
@@ -166,6 +167,18 @@ export const api = {
     return request<CommandResult>(`/cars/${id}/commands/${command}`, { method: 'POST', body })
   },
   commandLog: (q?: { limit?: number; car_id?: number }) => request<CommandLogEntry[]>('/commands/log', { query: { ...q } }),
+  aiSettings: () => request<AiSettings>('/ai/settings'),
+  updateAiSettings: (body: AiSettingsInput) => request<AiSettings>('/ai/settings', { method: 'PUT', body }),
+  aiConversations: () => request<AiConversation[]>('/ai/conversations'),
+  aiConversation: (id: string) => request<AiConversationDetail>(`/ai/conversations/${encodeURIComponent(id)}`),
+  deleteAiConversation: (id: string) => request<void>(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  aiProposals: (q: { status?: AiProposalStatus; conversation_id?: string } = {}) => request<AiProposal[]>('/ai/proposals', { query: { ...q } }),
+  aiProposalAction: (id: string, action: 'apply' | 'dismiss' | 'undo') =>
+    request<AiProposal>(`/ai/proposals/${encodeURIComponent(id)}/${action}`, { method: 'POST' }),
+  aiAudit: () => request<AiAuditEntry[]>('/ai/audit'),
+  mcpClients: () => request<McpClient[]>('/ai/mcp/clients'),
+  createMcpClient: (name: string) => request<McpClientCreated>('/ai/mcp/clients', { method: 'POST', body: { name } }),
+  revokeMcpClient: (id: string) => request<void>(`/ai/mcp/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   geofences: () => request<Geofence[]>('/geofences'),
   createGeofence: (g: GeofenceInput) => request<Geofence>('/geofences', { method: 'POST', body: g }),
   updateGeofence: (id: number, g: GeofenceInput) => request<Geofence>(`/geofences/${id}`, { method: 'PUT', body: g }),

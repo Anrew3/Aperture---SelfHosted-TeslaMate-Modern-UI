@@ -1,13 +1,10 @@
 use axum::{Json, extract::State};
-use chrono::NaiveDateTime;
-use futures_util::TryStreamExt;
 use serde::Deserialize;
-use sqlx::{QueryBuilder, Row};
 
 use super::{ApiQuery, Id, RangeQuery};
 use crate::{
     error::{ApiResult, AppError},
-    heatmap::{Aggregator, Heatmap, Sample},
+    heatmap::{self, Aggregator, Heatmap},
     settings::AppSettings,
     state::AppState,
 };
@@ -48,35 +45,6 @@ pub async fn heatmap(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQu
     let mut agg = Aggregator::new(resolution).ok_or_else(|| AppError::bad_request("resolution must be 6..11"))?;
     let pool = st.pool()?;
 
-    let mut qb = QueryBuilder::new(
-        "SELECT p.drive_id::int8 AS drive_id, p.date, p.latitude::float8 AS lat, p.longitude::float8 AS lon, \
-         p.power::float8 AS power FROM positions p WHERE p.drive_id IN (SELECT d.id FROM drives d WHERE d.car_id = ",
-    );
-    qb.push_bind(car);
-    if let Some(f) = window.0 {
-        qb.push(" AND d.start_date >= ").push_bind(f.naive_utc());
-    }
-    if let Some(t) = window.1 {
-        qb.push(" AND d.start_date < ").push_bind(t.naive_utc());
-    }
-    if let Some(ids) = &drive_ids {
-        qb.push(" AND d.id = ANY(").push_bind(ids.clone()).push(")");
-    }
-    qb.push(") ORDER BY p.drive_id, p.date");
-
-    // Streamed: memory is bounded by the number of H3 cells, not rows.
-    let mut rows = qb.build().fetch(pool);
-    while let Some(r) = rows.try_next().await? {
-        let date: NaiveDateTime = r.try_get("date")?;
-        let (lat, lon): (Option<f64>, Option<f64>) = (r.try_get("lat")?, r.try_get("lon")?);
-        let (Some(lat), Some(lon)) = (lat, lon) else { continue };
-        agg.push(Sample {
-            drive_id: r.try_get("drive_id")?,
-            unix_ms: date.and_utc().timestamp_millis(),
-            lat,
-            lon,
-            power_kw: r.try_get("power")?,
-        });
-    }
+    heatmap::aggregate_car(pool, &mut agg, car, window, drive_ids.as_deref()).await?;
     Ok(Json(agg.finish(&metric)))
 }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::{
+    ai::Ai,
     auth::LoginLimiter,
     cf_access::CfVerifier,
     config::Config,
@@ -35,6 +36,8 @@ pub struct AppState {
     pub control: Option<Arc<crate::control::CarControl>>,
     /// Notifications (POSTs only to the configured URL, only when enabled).
     pub notify: Arc<Notifier>,
+    /// Ion (AI assistant) + MCP. Talks only to the selected AI provider, through the egress guard.
+    pub ai: Arc<Ai>,
 }
 
 impl AppState {
@@ -51,6 +54,11 @@ impl AppState {
             }
             crate::config::CarControlConfig::Disabled(_) => None,
         };
+        // Car-command tools exist only when car control is compiled in and enabled.
+        #[cfg(feature = "car-control")]
+        let ai_commands = control.as_ref().map(|c| c.commands().iter().map(|n| n.as_str().to_string()).collect());
+        #[cfg(not(feature = "car-control"))]
+        let ai_commands: Option<Vec<String>> = None;
         Self {
             #[cfg(feature = "car-control")]
             control,
@@ -63,6 +71,7 @@ impl AppState {
             secrets,
             dcfc: Arc::new(Dcfc::new(DEFAULT_BASE_URL)),
             notify: Arc::new(Notifier::new()),
+            ai: Arc::new(Ai::new(crate::ai::tools::RegistryOptions::from_state(ai_commands))),
         }
     }
 
@@ -70,6 +79,23 @@ impl AppState {
     pub fn with_dcfc_base_url(mut self, url: impl Into<String>) -> Self {
         self.dcfc = Arc::new(Dcfc::new(url));
         self
+    }
+
+    /// Test hook (debug builds only): Ion's cloud providers pointed at local mocks.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_ai_test_base_urls(mut self, anthropic: &str, openai: &str, gemini: &str) -> Self {
+        let opts = crate::ai::tools::RegistryOptions::from_state(self.car_command_names());
+        self.ai = Arc::new(Ai::with_test_base_urls(opts, anthropic, openai, gemini));
+        self
+    }
+
+    /// Allowlisted car commands while car control is compiled in and enabled.
+    pub fn car_command_names(&self) -> Option<Vec<String>> {
+        #[cfg(feature = "car-control")]
+        return self.control.as_ref().map(|c| c.commands().iter().map(|n| n.as_str().to_string()).collect());
+        #[cfg(not(feature = "car-control"))]
+        None
     }
 
     pub fn pool(&self) -> Result<&PgPool, AppError> {

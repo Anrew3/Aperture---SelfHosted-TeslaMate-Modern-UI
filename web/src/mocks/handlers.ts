@@ -1,4 +1,5 @@
 import { delay, http, HttpResponse, sse } from 'msw'
+import { aiHandlers } from './ai'
 import { latLngToCell } from 'h3-js'
 import type {
   AppSettings, Bucket, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
@@ -816,4 +817,5 @@ export const handlers = [
   }),
 
   ...insightHandlers,
+  ...aiHandlers,
 ]

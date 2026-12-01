@@ -5,6 +5,7 @@ import type {
   AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric, InsightSettings,
   NotificationSettingsInput,
 } from './types'
+import type { AiProposal, AiSettingsInput } from './types'
 
 export const qk = {
   health: ['health'] as const,
@@ -36,6 +37,11 @@ export const qk = {
   trips: (id: number, q: object) => ['car', id, 'trips', q] as const,
   trip: (id: number) => ['trip', id] as const,
   notifications: ['notifications'] as const,
+  ai: ['ai'] as const,
+  aiConversations: ['ai', 'conversations'] as const,
+  aiConversation: (id: string) => ['ai', 'conversation', id] as const,
+  aiProposals: (q: object) => ['ai', 'proposals', q] as const,
+  mcpClients: ['ai', 'mcp-clients'] as const,
 }
 
 export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.health, refetchInterval: 60_000 })
@@ -269,3 +275,42 @@ export function useCarCommand(carId: number | undefined) {
 
 export const useCommandLog = (enabled: boolean) =>
   useQuery({ queryKey: qk.commandLog, queryFn: () => api.commandLog({ limit: 50 }), enabled, refetchInterval: enabled ? 30_000 : false })
+
+// ---------------------------------------------------------------- Ion (AI assistant)
+export const useAiSettings = () => useQuery({ queryKey: qk.ai, queryFn: api.aiSettings })
+export function useUpdateAiSettings() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: (body: AiSettingsInput) => api.updateAiSettings(body), onSuccess: (data) => qc.setQueryData(qk.ai, data) })
+}
+export const useAiConversations = (enabled = true) =>
+  useQuery({ queryKey: qk.aiConversations, queryFn: api.aiConversations, enabled, retry: false })
+export const usePendingProposals = (enabled = true) =>
+  useQuery({ queryKey: qk.aiProposals({ status: 'pending' }), queryFn: () => api.aiProposals({ status: 'pending' }), enabled, retry: false })
+
+/** Apply / dismiss / undo a proposal; refreshes everything it may have changed. */
+export function useProposalAction(onDone?: (p: AiProposal) => void) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'apply' | 'dismiss' | 'undo' }) => api.aiProposalAction(id, action),
+    onSuccess: (p) => {
+      onDone?.(p)
+      qc.invalidateQueries({ queryKey: ['ai', 'proposals'] })
+      if (p.status === 'applied' || p.status === 'undone') {
+        qc.invalidateQueries({ queryKey: ['car'] })
+        qc.invalidateQueries({ queryKey: ['charge'] })
+        qc.invalidateQueries({ queryKey: qk.geofences })
+        qc.invalidateQueries({ queryKey: qk.commandLog })
+      }
+    },
+  })
+}
+
+export const useMcpClients = (enabled = true) => useQuery({ queryKey: qk.mcpClients, queryFn: api.mcpClients, enabled })
+export function useCreateMcpClient() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: (name: string) => api.createMcpClient(name), onSuccess: () => qc.invalidateQueries({ queryKey: qk.mcpClients }) })
+}
+export function useRevokeMcpClient() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: (id: string) => api.revokeMcpClient(id), onSuccess: () => qc.invalidateQueries({ queryKey: qk.mcpClients }) })
+}

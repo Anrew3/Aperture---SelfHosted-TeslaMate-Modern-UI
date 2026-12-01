@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use super::model::{Station, StationDetail};
 use crate::{db::charges::ChargeSummary, time::Ts};
@@ -396,10 +396,19 @@ pub enum ActionError {
 /// Accept: writes the suggested cost if the session's cost is still NULL.
 pub async fn accept(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    if let Err(e) = accept_in(&mut tx, charge_id).await? {
+        return Ok(Err(e));
+    }
+    tx.commit().await?;
+    Ok(get(pool, charge_id).await?.ok_or(ActionError::NotFound))
+}
+
+/// [`accept`] inside a caller's transaction. Returns the written cost.
+pub async fn accept_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Result<Result<f64, ActionError>, sqlx::Error> {
     let row: Option<(String, f64)> =
         sqlx::query_as("SELECT status, cost::float8 FROM aperture.price_suggestions WHERE charge_id = $1 FOR UPDATE")
             .bind(charge_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?;
     let Some((status, cost)) = row else { return Ok(Err(ActionError::NotFound)) };
     let status = Status::parse(&status);
@@ -409,7 +418,7 @@ pub async fn accept(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggest
     let r = sqlx::query("UPDATE charging_processes SET cost = $1::numeric WHERE id = $2 AND cost IS NULL")
         .bind(cost)
         .bind(charge_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     if r.rows_affected() != 1 {
         return Ok(Err(ActionError::CostAlreadySet));
@@ -418,10 +427,9 @@ pub async fn accept(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggest
         "UPDATE aperture.price_suggestions SET status = 'accepted', applied_cost = cost, updated_at = now() WHERE charge_id = $1",
     )
     .bind(charge_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(get(pool, charge_id).await?.ok_or(ActionError::NotFound))
+    Ok(Ok(cost))
 }
 
 pub async fn reject(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
@@ -442,10 +450,19 @@ pub async fn reject(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggest
 /// Undo an accepted/auto price: cost back to NULL, only if it still equals the applied value.
 pub async fn undo(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestion, ActionError>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    if let Err(e) = undo_in(&mut tx, charge_id).await? {
+        return Ok(Err(e));
+    }
+    tx.commit().await?;
+    Ok(get(pool, charge_id).await?.ok_or(ActionError::NotFound))
+}
+
+/// [`undo`] inside a caller's transaction.
+pub async fn undo_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Result<Result<(), ActionError>, sqlx::Error> {
     let row: Option<(String, Option<f64>)> =
         sqlx::query_as("SELECT status, applied_cost::float8 FROM aperture.price_suggestions WHERE charge_id = $1 FOR UPDATE")
             .bind(charge_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?;
     let Some((status, applied)) = row else { return Ok(Err(ActionError::NotFound)) };
     let status = Status::parse(&status);
@@ -453,7 +470,7 @@ pub async fn undo(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestio
     let r = sqlx::query("UPDATE charging_processes SET cost = NULL WHERE id = $1 AND cost = $2::numeric")
         .bind(charge_id)
         .bind(applied)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     if r.rows_affected() != 1 {
         return Ok(Err(ActionError::CostChanged));
@@ -462,10 +479,15 @@ pub async fn undo(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggestio
         "UPDATE aperture.price_suggestions SET status = 'undone', applied_cost = NULL, updated_at = now() WHERE charge_id = $1",
     )
     .bind(charge_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(get(pool, charge_id).await?.ok_or(ActionError::NotFound))
+    Ok(Ok(()))
+}
+
+/// Suggestions, newest first (`pending_only` limits to pending ones).
+pub async fn list(pool: &PgPool, pending_only: bool, limit: i64) -> Result<Vec<PriceSuggestion>, sqlx::Error> {
+    let sql = crate::sqlf!("{SELECT} WHERE ($1 = false OR status = 'pending') ORDER BY updated_at DESC LIMIT $2");
+    sqlx::query(sql).bind(pending_only).bind(limit).fetch_all(pool).await?.iter().map(read).collect()
 }
 
 pub async fn pending_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
@@ -476,6 +498,12 @@ pub async fn pending_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
 
 /// Records (or clears) a manual cost edit, for `cost_source = "manual"`.
 pub async fn set_manual(pool: &PgPool, charge_id: i64, cost: Option<f64>) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    set_manual_on(&mut conn, charge_id, cost).await
+}
+
+/// [`set_manual`] on a given connection (e.g. `&mut *tx`).
+pub async fn set_manual_on(pool: &mut sqlx::PgConnection, charge_id: i64, cost: Option<f64>) -> Result<(), sqlx::Error> {
     match cost {
         Some(c) => {
             sqlx::query(
@@ -484,11 +512,11 @@ pub async fn set_manual(pool: &PgPool, charge_id: i64, cost: Option<f64>) -> Res
             )
             .bind(charge_id)
             .bind(c)
-            .execute(pool)
+            .execute(&mut *pool)
             .await?;
         }
         None => {
-            sqlx::query("DELETE FROM aperture.cost_sources WHERE charge_id = $1").bind(charge_id).execute(pool).await?;
+            sqlx::query("DELETE FROM aperture.cost_sources WHERE charge_id = $1").bind(charge_id).execute(&mut *pool).await?;
         }
     }
     Ok(())
