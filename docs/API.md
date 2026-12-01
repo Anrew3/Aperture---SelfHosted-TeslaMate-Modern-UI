@@ -40,6 +40,7 @@ type ISO = string;
 interface Health {
   status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string;
   teslamate_schema: SchemaStatus /* details (authenticated): Settings.teslamate_schema */;
+  source: DataSource /* where TeslaMate data comes from; see "Data source: TeslaMateApi mirror" */;
   egress: EgressStatus;
   car_control: CarControlStatus; car_control_reason: CarControlReason | null /* null when enabled */;
 }
@@ -73,6 +74,21 @@ interface Settings {
   car_commands: CarCommandName[] /* allowlisted commands; [] when disabled */;
   view_only: boolean /* View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls */;
   teslamate_schema: SchemaReport;
+}
+type DataSource = "teslamate" /* TeslaMate's Postgres + MQTT (default) */ | "teslamateapi" /* mirror of a TeslaMateApi, e.g. MyTeslaMate */;
+// GET /api/v1/mirror (authenticated). Present in both modes; in "teslamate" mode only `source` is meaningful.
+interface MirrorStatus {
+  source: DataSource;
+  host: string | null            /* TeslaMateApi host, e.g. "demo.api.myteslamate.com"; never the token */;
+  auth: "basic" | "bearer" | null;
+  token_last4: string | null;
+  reachable: boolean | null      /* result of the last request; null before the first */;
+  blocked_reason: string | null  /* e.g. Ultra Secure Mode blocks an external host */;
+  syncing: boolean;
+  last_sync_at: string | null; last_success_at: string | null; last_error: string | null;
+  live_polled_at: string | null  /* last successful /status poll */;
+  counts: { cars: number; drives: number; drives_with_path: number; charges: number; charges_with_curve: number; updates: number };
+  backfill_complete: boolean     /* every finished drive/charge has its detail */;
 }
 // TeslaMate schema check (see "TeslaMate schema check" below). "degraded" is not used: any problem is "mismatch".
 type SchemaStatus = "ok" | "mismatch" | "unchecked" /* no database yet */;
@@ -1366,6 +1382,53 @@ table; `INSERT/UPDATE/DELETE geofences`, `UPDATE drives`, `UPDATE charging_proce
 - CLI: `aperture schema-check` (same `DATABASE_*` env as the server) prints the report and exits 0 when it is `ok`,
   1 on a mismatch, 2 when the database is unreachable. CI runs it against a database migrated by the real TeslaMate image.
 - There is no supported-version range: Aperture checks the shape it needs, not TeslaMate's version number.
+
+## Data source: TeslaMateApi mirror (MyTeslaMate)
+
+For people who don't run TeslaMate themselves (e.g. MyTeslaMate's hosted TeslaMate with the "TeslaMate API & MQTT"
+add-on), Aperture can read from a **TeslaMateApi** instead of TeslaMate's database, and keeps its **own** copy of the
+data so every screen (heat maps, Insights, stats) works. Aperture never signs in to a MyTeslaMate account; it only
+talks to the user's own TeslaMateApi.
+
+- Env (read only when `APERTURE_SOURCE=teslamateapi`; default `teslamate` = today's direct mode):
+  - `APERTURE_TMAPI_URL` (required): `https://<instance>.api.myteslamate.com` (external, see Egress) or an `http(s)://`
+    address on the private Docker network (a self-hosted TeslaMateApi; internal). No path, query or credentials in it.
+  - `APERTURE_TMAPI_AUTH`: `basic` (default; recommended for MyTeslaMate: their gateway checks it on every endpoint)
+    or `bearer` (TeslaMateApi's `API_TOKEN`; upstream TeslaMateApi does not protect its read endpoints with it).
+  - `APERTURE_TMAPI_USER` (basic): default = the first DNS label of a `*.api.myteslamate.com` host; required otherwise.
+  - `APERTURE_TMAPI_TOKEN` (required; secret: env or `_FILE`): the password/token. Sent only in the `Authorization`
+    header (never `?token=`), never logged, never returned (`token_last4` only).
+  - `DATABASE_*`: **Aperture's own** Postgres (the bundled `aperture-db` service: internal network only, no published
+    port, password from a `_FILE` secret). `MQTT_*` is ignored in this mode.
+- Safety: at startup Aperture refuses to run in this mode against a database that has TeslaMate's `schema_migrations`
+  but no `aperture.mirror_meta` row (it never writes a mirror into a real TeslaMate database). On an empty database it
+  creates TeslaMate's table layout in `public` (`backend/src/mirror/schema.sql`, same shape the TeslaMate schema check
+  and CI verify) plus `aperture.mirror_meta(id = 1, created_at, tmapi_host)` and
+  `aperture.mirror_sync(car_id, kind, synced_through, updated_at)`. All existing queries then work unchanged.
+- Egress: `Purpose::TeslaMateMirror`. External only for hosts matching `*.api.myteslamate.com` (allowlist key
+  `tmapi_myteslamate`), HTTPS:443, certificates verified, no redirects; blocked while internet access is off (Ultra
+  Secure Mode); `MirrorStatus.blocked_reason` says so. Any other host must be a private Docker-network address
+  (`egress::internal` rules). The host is fixed at startup from `APERTURE_TMAPI_URL`; no other host is reachable.
+- TeslaMateApi quirks the client handles: errors arrive as HTTP 200 `{"error": "..."}`; empty lists are `null`;
+  values are in TeslaMate's display units (each response has `units`) and are converted back to metric; timestamps
+  carry the container's offset and are stored as UTC; a 404 without a JSON body means the add-on is off.
+- Sync (`backend/src/mirror/`): every 5 min, at startup, and on `POST /api/v1/mirror/sync`. One run:
+  `/globalsettings` → `settings`; `/cars` → `cars` (+ `car_settings`); per car, `/drives` and `/charges` with
+  `startDate = synced_through − 1 day` (`show=500`, paged) → `drives` / `charging_processes` (finished ones only,
+  TeslaMate's ids kept, upsert); then details for rows without them, at most 2 requests/s and 300 per run:
+  `/drives/:id` → `positions` (+ `start/end_position_id`, start/end `addresses` rows from the address strings),
+  `/charges/:id` → `charges` (the curve); `/updates` → `updates`. The first runs backfill all history.
+  A finished drive/charge never changes upstream, so a fetched detail is never fetched again.
+- Live: `/status` is polled every 30 s while a client is connected to `/api/v1/stream` (else every 5 min) and fed into
+  the same live hub as MQTT. State changes seen by the poller are appended to `states` (so sleep/vampire stats only
+  cover the time Aperture has been running; the MyTeslaMate fork's `/parkings` is not used).
+- Writes (geofences, costs, tariffs, Tesla bills) work on Aperture's copy only and are never sent to TeslaMateApi.
+  A later sync never overwrites `cost`, `geofence_id` or `start/end_geofence_id` that Aperture set.
+- Not available in this mode: TPMS history, positions outside drives, car commands through this TeslaMateApi.
+- Endpoints: `GET /api/v1/mirror` → `MirrorStatus`; `POST /api/v1/mirror/sync` → 202 `MirrorStatus` (409 `busy`
+  while a run is active; 404 `not_found` in `teslamate` mode).
+- UI: Settings → Data source shows `MirrorStatus` (host, auth, last sync, backfill progress, Sync now). While the
+  backfill is incomplete, history screens show "Importing your history…" with the progress.
 
 ## Car control (TeslaMateApi, optional)
 

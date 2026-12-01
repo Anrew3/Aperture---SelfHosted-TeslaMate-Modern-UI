@@ -152,7 +152,7 @@ async fn reset(pool: &PgPool) {
     sqlx::query("DELETE FROM cars WHERE id = $1").bind(CAR as i16).execute(pool).await.unwrap();
     // cars.settings_id is unique in TeslaMate: the extra car gets its own car_settings row.
     sqlx::query("INSERT INTO car_settings (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
-        .bind(CAR as i64)
+        .bind(CAR)
         .execute(pool)
         .await
         .unwrap();

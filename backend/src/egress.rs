@@ -74,6 +74,7 @@ pub const EXTERNAL_ALLOWLIST: &[(&str, &str)] = &[
     ("fleet_tesla_cn", "fleet-api.prd.cn.vn.cloud.tesla.cn"),
     ("fleet_auth_tesla", "fleet-auth.prd.vn.cloud.tesla.com"),
     ("fleet_auth_tesla_cn", "auth.tesla.cn"),
+    ("tmapi_myteslamate", "*.api.myteslamate.com"),
 ];
 // egress-allowlist:end
 
@@ -226,6 +227,11 @@ pub enum Purpose {
     TeslaFleet(FleetProvider),
     /// External: OAuth token refresh for a Tesla-direct Fleet provider (none for the proxies).
     TeslaFleetAuth(FleetProvider),
+    /// External: the user's hosted TeslaMateApi, `<instance>.api.myteslamate.com`
+    /// (`APERTURE_SOURCE=teslamateapi`). Build it with [`tmapi_mirror`].
+    TeslaMateMirror,
+    /// Internal: a self-hosted TeslaMateApi on the Docker network (`APERTURE_SOURCE=teslamateapi`).
+    TeslaMateMirrorLocal,
 }
 
 impl Purpose {
@@ -250,6 +256,8 @@ impl Purpose {
             Purpose::TeslaFleet(FleetProvider::TeslaCn) => "fleet_tesla_cn",
             Purpose::TeslaFleetAuth(FleetProvider::TeslaCn) => "fleet_auth_tesla_cn",
             Purpose::TeslaFleetAuth(_) => "fleet_auth_tesla",
+            Purpose::TeslaMateMirror => "tmapi_myteslamate",
+            Purpose::TeslaMateMirrorLocal => "tmapi_local",
         }
     }
 
@@ -257,9 +265,9 @@ impl Purpose {
         match self {
             Purpose::DcfcTracker | Purpose::CloudflareJwks => true,
             Purpose::NhtsaVpic | Purpose::NhtsaRecalls | Purpose::EiaFuel | Purpose::EcbFx => true,
-            Purpose::TeslaFleet(_) | Purpose::TeslaFleetAuth(_) => true,
+            Purpose::TeslaFleet(_) | Purpose::TeslaFleetAuth(_) | Purpose::TeslaMateMirror => true,
             Purpose::AiProvider(p) => p != AiProvider::Local,
-            Purpose::Notifications | Purpose::TeslaMateApi => false,
+            Purpose::Notifications | Purpose::TeslaMateApi | Purpose::TeslaMateMirrorLocal => false,
         }
     }
 
@@ -291,6 +299,10 @@ impl Purpose {
             Purpose::AiProvider(AiProvider::Local) => {
                 "A local AI server must be on your private Docker network (e.g. http://ollama:11434)"
             }
+            Purpose::TeslaMateMirrorLocal => {
+                "A self-hosted TeslaMateApi must be on your private Docker network (e.g. http://teslamateapi:8080); \
+                 MyTeslaMate's is https://<instance>.api.myteslamate.com"
+            }
             _ => "This address is not allowed by Aperture's network policy",
         }
     }
@@ -302,6 +314,8 @@ impl Purpose {
             Purpose::DcfcTracker => Duration::from_secs(20),
             Purpose::NhtsaVpic | Purpose::NhtsaRecalls | Purpose::EiaFuel | Purpose::EcbFx => Duration::from_secs(20),
             Purpose::TeslaFleet(_) | Purpose::TeslaFleetAuth(_) => Duration::from_secs(30),
+            // A drive's detail holds every GPS point of the drive (several MB for long drives).
+            Purpose::TeslaMateMirror | Purpose::TeslaMateMirrorLocal => Duration::from_secs(60),
             Purpose::Notifications | Purpose::TeslaMateApi => Duration::from_secs(15),
         }
     }
@@ -975,6 +989,58 @@ pub fn validate_cf_team_domain(team: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ------------------------------------------------ TeslaMateApi mirror
+
+fn tmapi_suffix() -> &'static str {
+    allowlisted("tmapi_myteslamate").trim_start_matches('*')
+}
+
+/// Checks a MyTeslaMate TeslaMateApi host: exactly one label before `.api.myteslamate.com`.
+pub fn validate_tmapi_host(host: &str) -> Result<(), String> {
+    let suffix = tmapi_suffix();
+    let label = host.strip_suffix(suffix).unwrap_or("");
+    if label.is_empty()
+        || label.len() > 63
+        || label.starts_with('-')
+        || label.ends_with('-')
+        || !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(format!("a MyTeslaMate TeslaMateApi host must look like your-instance{suffix}"));
+    }
+    Ok(())
+}
+
+/// Whether `host` is a MyTeslaMate TeslaMateApi host (external), as opposed to a self-hosted one.
+pub fn is_tmapi_external_host(host: &str) -> bool {
+    normalize_host(host).ends_with(tmapi_suffix())
+}
+
+/// The one external TeslaMateApi host this process may reach (set once, at startup).
+static TMAPI_HOST: OnceLock<String> = OnceLock::new();
+
+/// Fixes the external TeslaMateApi host for the life of the process (from `APERTURE_TMAPI_URL`).
+pub fn select_tmapi_host(host: &str) -> Result<(), EgressError> {
+    let h = normalize_host(host);
+    validate_tmapi_host(&h).map_err(EgressError::Config)?;
+    let set = TMAPI_HOST.get_or_init(|| h.clone());
+    if *set != h {
+        return Err(EgressError::Config("the TeslaMateApi host is fixed at startup".into()));
+    }
+    Ok(())
+}
+
+pub fn selected_tmapi_host() -> Option<&'static str> {
+    TMAPI_HOST.get().map(String::as_str)
+}
+
+/// The external client for the user's MyTeslaMate TeslaMateApi (only the host selected at
+/// startup; blocked while internet access is off).
+pub fn tmapi_mirror() -> Result<EgressClient, EgressError> {
+    let host = selected_tmapi_host().ok_or_else(|| EgressError::Config("no TeslaMateApi host selected".into()))?;
+    check_internet_access(Purpose::TeslaMateMirror)?;
+    build(spec(Purpose::TeslaMateMirror, vec![host.to_string()])?)
+}
+
 /// The external client for Cloudflare Access JWKS (`cloudflare_access` mode only).
 pub fn cloudflare_jwks(team_domain: &str) -> Result<EgressClient, EgressError> {
     let team = normalize_host(team_domain);
@@ -1175,6 +1241,15 @@ pub fn status(st: &AppState) -> EgressStatus {
         if net && public_data_enabled(p) {
             external.extend(p.fixed_host().map(String::from));
         }
+    }
+    match &st.cfg.source {
+        crate::config::Source::TeslaMateApi(t) if t.external => {
+            if net {
+                external.push(t.host.clone());
+            }
+        }
+        crate::config::Source::TeslaMateApi(_) => internal.push(Purpose::TeslaMateMirrorLocal.as_str()),
+        crate::config::Source::TeslaMate => {}
     }
     if let Some(p) = selected_fleet_provider().filter(|_| net) {
         external.push(p.host().to_string());

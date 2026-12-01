@@ -57,6 +57,10 @@ async fn main() -> anyhow::Result<()> {
     let fingerprint = aperture::egress::verify_fingerprint()?;
     tracing::info!("egress policy fingerprint: {fingerprint}");
     aperture::egress::init_from_env()?;
+    // Mirror mode with MyTeslaMate: the one TeslaMateApi host this process may reach.
+    if let Some(t) = cfg.source.tmapi().filter(|t| t.external) {
+        aperture::egress::select_tmapi_host(&t.host)?;
+    }
     tracing::info!(
         bind = %cfg.bind,
         auth = cfg.auth.as_str(),

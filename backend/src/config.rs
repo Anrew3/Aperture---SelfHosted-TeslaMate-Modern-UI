@@ -158,6 +158,115 @@ pub struct Config {
     pub view_only: bool,
     /// Per-client request rate limits (`APERTURE_RATE_LIMIT*`).
     pub rate_limit: RateLimitConfig,
+    /// Where TeslaMate data comes from (`APERTURE_SOURCE`, docs/API.md "Data source").
+    pub source: Source,
+}
+
+/// `APERTURE_SOURCE`: TeslaMate's own database (default) or a mirror of a TeslaMateApi.
+#[derive(Clone, Debug, Default)]
+pub enum Source {
+    #[default]
+    TeslaMate,
+    TeslaMateApi(TmapiConfig),
+}
+
+impl Source {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Source::TeslaMate => "teslamate",
+            Source::TeslaMateApi(_) => "teslamateapi",
+        }
+    }
+    pub fn tmapi(&self) -> Option<&TmapiConfig> {
+        match self {
+            Source::TeslaMateApi(t) => Some(t),
+            Source::TeslaMate => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TmapiAuth {
+    Basic,
+    Bearer,
+}
+
+impl TmapiAuth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TmapiAuth::Basic => "basic",
+            TmapiAuth::Bearer => "bearer",
+        }
+    }
+}
+
+/// The TeslaMateApi to mirror. `Debug` never prints the token.
+#[derive(Clone)]
+pub struct TmapiConfig {
+    /// Scheme + host (+ port), no path, no trailing slash.
+    pub base_url: String,
+    pub host: String,
+    /// `*.api.myteslamate.com` (external egress) vs a private Docker-network service (internal).
+    pub external: bool,
+    pub auth: TmapiAuth,
+    /// Basic-auth user name.
+    pub user: Option<String>,
+    pub token: crate::secrets_file::Secret,
+}
+
+impl fmt::Debug for TmapiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TmapiConfig")
+            .field("base_url", &self.base_url)
+            .field("external", &self.external)
+            .field("auth", &self.auth)
+            .field("user", &self.user)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Parses the `APERTURE_TMAPI_*` variables (only read when `APERTURE_SOURCE=teslamateapi`).
+fn parse_tmapi(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<TmapiConfig> {
+    let raw = get("APERTURE_TMAPI_URL").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_URL")?;
+    let url = url::Url::parse(raw.trim_end_matches('/')).context("APERTURE_TMAPI_URL is not a valid URL")?;
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        bail!("APERTURE_TMAPI_URL must not contain credentials, a query or a fragment (use APERTURE_TMAPI_USER/TOKEN)");
+    }
+    if !matches!(url.path(), "" | "/") {
+        bail!("APERTURE_TMAPI_URL must be the base URL only (no path), e.g. https://your-instance.api.myteslamate.com");
+    }
+    let host = url.host_str().context("APERTURE_TMAPI_URL has no host")?.to_ascii_lowercase();
+    let external = crate::egress::is_tmapi_external_host(&host);
+    if external {
+        crate::egress::validate_tmapi_host(&host).map_err(|e| anyhow::anyhow!("APERTURE_TMAPI_URL: {e}"))?;
+        if url.scheme() != "https" || url.port().is_some_and(|p| p != 443) {
+            bail!("APERTURE_TMAPI_URL: MyTeslaMate must be https:// on port 443");
+        }
+    } else if !matches!(url.scheme(), "http" | "https") {
+        bail!("APERTURE_TMAPI_URL must be http(s)://");
+    }
+    let auth = match get("APERTURE_TMAPI_AUTH").as_deref().unwrap_or("basic") {
+        "basic" => TmapiAuth::Basic,
+        "bearer" => TmapiAuth::Bearer,
+        other => bail!("APERTURE_TMAPI_AUTH must be basic or bearer (got {other:?})"),
+    };
+    let user = match (auth, get("APERTURE_TMAPI_USER")) {
+        (TmapiAuth::Basic, Some(u)) => Some(u),
+        (TmapiAuth::Basic, None) if external => host.split('.').next().map(String::from),
+        (TmapiAuth::Basic, None) => bail!("APERTURE_TMAPI_AUTH=basic requires APERTURE_TMAPI_USER for a self-hosted TeslaMateApi"),
+        (TmapiAuth::Bearer, _) => None,
+    };
+    if user.as_deref().is_some_and(|u| u.contains(':')) {
+        bail!("APERTURE_TMAPI_USER must not contain ':'");
+    }
+    let token = get("APERTURE_TMAPI_TOKEN").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_TOKEN (or _FILE)")?;
+    if token.len() < 8 || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        bail!("APERTURE_TMAPI_TOKEN looks invalid (at least 8 characters, no spaces)");
+    }
+    let base_url = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default())
+        + &url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Ok(TmapiConfig { base_url, host, external, auth, user, token: crate::secrets_file::Secret::new(token) })
 }
 
 /// Per-client rate limits (tower_governor, GCRA). `None` = that limit is off.
@@ -231,6 +340,7 @@ impl fmt::Debug for Config {
             .field("master_key", &self.master_key.as_ref().map(|_| "<present>"))
             .field("view_only", &self.view_only)
             .field("rate_limit", &self.rate_limit)
+            .field("source", &self.source)
             .finish()
     }
 }
@@ -248,6 +358,7 @@ pub const SECRET_VARS: &[&str] = &[
     "DATABASE_PASS",
     "MQTT_PASSWORD",
     "TESLAMATEAPI_TOKEN",
+    "APERTURE_TMAPI_TOKEN",
     crate::secrets_file::ANTHROPIC_API_KEY,
     crate::secrets_file::OPENAI_API_KEY,
     crate::secrets_file::GEMINI_API_KEY,
@@ -365,7 +476,13 @@ impl Config {
             (None, "<not configured>".into())
         };
 
-        let mqtt = match get("MQTT_HOST") {
+        let source = match get("APERTURE_SOURCE").as_deref().unwrap_or("teslamate") {
+            "teslamate" => Source::TeslaMate,
+            "teslamateapi" => Source::TeslaMateApi(parse_tmapi(get)?),
+            other => bail!("APERTURE_SOURCE must be teslamate or teslamateapi (got {other:?})"),
+        };
+        // The mirror's live state comes from polling TeslaMateApi, not MQTT.
+        let mqtt = match get("MQTT_HOST").filter(|_| matches!(source, Source::TeslaMate)) {
             Some(host) => Some(MqttConfig {
                 host,
                 port: get("MQTT_PORT")
@@ -562,6 +679,7 @@ impl Config {
             master_key,
             view_only,
             rate_limit,
+            source,
         })
     }
 
@@ -700,6 +818,41 @@ mod tests {
         assert!(c.cookie_secure);
         assert!(c.db.is_none());
         assert_eq!(c.tiles_dir, PathBuf::from("/data/tiles"));
+    }
+
+    #[test]
+    fn source_teslamateapi() {
+        let src = ("APERTURE_SOURCE", "teslamateapi");
+        let tok = ("APERTURE_TMAPI_TOKEN", "fake-token-1234");
+        assert!(matches!(cfg(&[]).unwrap().source, Source::TeslaMate));
+        // MyTeslaMate: user defaults to the instance label; MQTT is ignored in this mode.
+        let c = cfg(&[src, tok, ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com/"), ("MQTT_HOST", "mosquitto")]).unwrap();
+        let t = c.source.tmapi().unwrap();
+        assert!(t.external && t.auth == TmapiAuth::Basic);
+        assert_eq!((t.base_url.as_str(), t.user.as_deref()), ("https://demo.api.myteslamate.com", Some("demo")));
+        assert!(c.mqtt.is_none());
+        assert!(!format!("{c:?}").contains("fake-token"));
+        // Self-hosted: internal, basic needs a user; bearer doesn't.
+        let local = ("APERTURE_TMAPI_URL", "http://teslamateapi:8080");
+        assert!(cfg(&[src, tok, local]).is_err());
+        let c = cfg(&[src, tok, local, ("APERTURE_TMAPI_AUTH", "bearer")]).unwrap();
+        let t = c.source.tmapi().unwrap();
+        assert!(!t.external && t.base_url == "http://teslamateapi:8080" && t.user.is_none());
+        // Refused.
+        for url in [
+            "http://demo.api.myteslamate.com",
+            "https://demo.api.myteslamate.com:8443",
+            "https://a.b.api.myteslamate.com",
+            "https://demo.api.myteslamate.com/api/v1",
+            "https://user:pw@demo.api.myteslamate.com",
+            "https://demo.api.myteslamate.com/?token=x",
+            "ftp://teslamateapi",
+        ] {
+            assert!(cfg(&[src, tok, ("APERTURE_TMAPI_URL", url)]).is_err(), "{url}");
+        }
+        assert!(cfg(&[src, ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com")]).is_err(), "token required");
+        assert!(cfg(&[src, ("APERTURE_TMAPI_TOKEN", "short"), ("APERTURE_TMAPI_URL", "https://demo.api.myteslamate.com")]).is_err());
+        assert!(cfg(&[("APERTURE_SOURCE", "grafana")]).is_err());
     }
 
     #[test]
