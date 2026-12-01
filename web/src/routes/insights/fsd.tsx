@@ -135,8 +135,8 @@ function monthsOption(f: FsdSummary, u: LengthUnit, t: ChartTheme): EChartOption
     tooltip: { ...(base.tooltip as object), trigger: 'axis' },
     xAxis: { type: 'category', data: months, ...xaxis(t) },
     yAxis: [
-      { type: 'value', name: label, nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
-      { type: 'value', name: '%', min: 0, max: 100, nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
+      { type: 'value', name: label, ...axis(t), nameTextStyle: { color: t.subtle, fontSize: 10 } },
+      { type: 'value', name: '%', min: 0, max: 100, ...axis(t), nameTextStyle: { color: t.subtle, fontSize: 10 } },
     ],
     series: [
       {
