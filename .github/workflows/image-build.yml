@@ -2,14 +2,9 @@ name: image-build
 # Builds every release image (without pushing) on PRs that can affect it, so a broken image
 # build is caught before a release tag — the v0.1.0 tag failed on a Dockerfile-only problem.
 on:
+  # Runs on every PR so the `image-build` gate can be a required check; the heavy image builds
+  # are skipped (and the gate passes) when nothing that goes into an image changed.
   pull_request:
-    paths:
-      - Dockerfile
-      - egress-proxy/**
-      - backend/**
-      - web/**
-      - .github/workflows/image-build.yml
-      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -20,7 +15,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      images: ${{ steps.diff.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then echo "images=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE"...HEAD | grep -qE '^(Dockerfile|egress-proxy/|backend/|web/|\.github/workflows/(image-build|release)\.yml$)'; then
+            echo "images=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "images=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     name: image (${{ matrix.image.name }})
     runs-on: ubuntu-24.04
     strategy:
@@ -45,3 +64,19 @@ jobs:
           push: false
           cache-from: type=gha,scope=${{ matrix.image.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
+
+  # The single required check: passes when the builds passed or were skipped as irrelevant,
+  # fails if any build failed or was cancelled.
+  gate:
+    name: image-build
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "changes=$CHANGES build=$BUILD"
+          [ "$CHANGES" = success ] || exit 1
+          case "$BUILD" in success|skipped) exit 0;; *) exit 1;; esac
