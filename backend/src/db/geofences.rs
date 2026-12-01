@@ -6,6 +6,8 @@
 //! geofence that contains its position, or `NULL` — like TeslaMate's
 //! `apply_geofence(except: id)`.
 
+use std::collections::HashSet;
+
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
@@ -13,6 +15,7 @@ use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use super::{RangeKind, charges, inside, round};
 use crate::{
     cost::{self, BillingType, Pricing, Session},
+    tariff::{self, CostSegment, store::GeofenceTariff},
     time::Ts,
 };
 
@@ -36,6 +39,8 @@ pub struct Geofence {
     pub inserted_at: Ts,
     pub updated_at: Ts,
     pub stats: GeofenceStats,
+    /// Time-of-use schedule, if one was ever saved (see `crate::tariff`).
+    pub tariff: Option<GeofenceTariff>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -112,17 +117,25 @@ fn read(r: &PgRow) -> Result<Geofence, sqlx::Error> {
             drives_start: r.try_get("n_start")?,
             drives_end: r.try_get("n_end")?,
         },
+        tariff: None,
     })
 }
 
 pub async fn list(pool: &PgPool) -> Result<Vec<Geofence>, sqlx::Error> {
     let rows = sqlx::query(sqlf!("{SELECT} ORDER BY g.name COLLATE \"C\", g.id")).fetch_all(pool).await?;
-    rows.iter().map(read).collect()
+    let mut out = rows.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+    let mut tariffs = tariff::store::all(pool).await;
+    for g in &mut out {
+        g.tariff = tariffs.remove(&g.id);
+    }
+    Ok(out)
 }
 
 pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Geofence>, sqlx::Error> {
     let row = sqlx::query(sqlf!("{SELECT} WHERE g.id = $1")).bind(id).fetch_optional(pool).await?;
-    row.as_ref().map(read).transpose()
+    let Some(mut g) = row.as_ref().map(read).transpose()? else { return Ok(None) };
+    g.tariff = tariff::store::get(pool, id).await.ok().flatten();
+    Ok(Some(g))
 }
 
 /// (table, geofence column, position column)
@@ -239,6 +252,8 @@ pub async fn update_in(tx: &mut Transaction<'_, Postgres>, id: i64, i: &Geofence
     }
     release(tx, id, Some(i)).await?;
     assign_unassigned(tx, id, i).await?;
+    // With an enabled schedule, flat prices are kept aside instead of on the geofence.
+    tariff::store::after_geofence_update(tx, id).await?;
     Ok(true)
 }
 
@@ -262,6 +277,7 @@ pub async fn delete_in(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<bo
         return Ok(false);
     }
     release(tx, id, None).await?;
+    tariff::store::forget_in(tx, id).await?;
     sqlx::query("DELETE FROM geofences WHERE id = $1").bind(id).execute(&mut **tx).await?;
     Ok(true)
 }
@@ -354,17 +370,33 @@ pub async fn impact(pool: &PgPool, i: &GeofenceInput) -> Result<GeofenceImpact, 
 #[derive(Serialize, Debug)]
 pub struct RecalcSample {
     pub charge_id: i64,
+    pub start_date: Ts,
     pub before: Option<f64>,
     pub after: Option<f64>,
+    /// Per-segment breakdown (schedule mode only).
+    pub segments: Option<Vec<CostSegment>>,
 }
 
 #[derive(Serialize, Debug)]
 pub struct RecalcResult {
     pub dry_run: bool,
+    /// `flat` (TeslaMate's formula) or `schedule` (the enabled time-of-use schedule).
+    pub mode: &'static str,
     pub charges_updated: i64,
+    /// Manual costs left alone because `overwrite_manual` was off.
+    pub skipped_manual: i64,
     pub total_cost_before: Option<f64>,
     pub total_cost_after: Option<f64>,
     pub sample: Vec<RecalcSample>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RecalcOptions {
+    pub dry_run: bool,
+    /// Only sessions without a cost.
+    pub only_empty: bool,
+    /// Also replace costs that were entered by hand.
+    pub overwrite_manual: bool,
 }
 
 fn same(a: Option<f64>, b: Option<f64>) -> bool {
@@ -379,42 +411,78 @@ fn sum_opt(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     it.flatten().fold(None, |acc, v| Some(acc.unwrap_or(0.0) + v)).map(|v| round(v, 2))
 }
 
+struct Considered {
+    id: i64,
+    start: Ts,
+    before: Option<f64>,
+    after: Option<f64>,
+    segments: Option<Vec<CostSegment>>,
+}
+
+/// Recomputes the costs of the geofence's sessions: with its enabled
+/// time-of-use schedule if it has one, else TeslaMate's flat formula.
+/// `aperture_tables`: whether `aperture.cost_sources` / `geofence_tariffs`
+/// exist (else no schedule, no manual protection, no source bookkeeping).
 pub async fn recalculate(
     pool: &PgPool,
     rk: RangeKind,
     id: i64,
-    dry_run: bool,
-    only_empty: bool,
+    opts: RecalcOptions,
+    aperture_tables: bool,
 ) -> Result<Option<RecalcResult>, sqlx::Error> {
     let Some(g) = get(pool, id).await? else { return Ok(None) };
+    let schedule = if aperture_tables { tariff::store::enabled_schedule(pool, id).await } else { None };
     let pricing = Pricing {
         billing_type: BillingType::parse(&g.billing_type).unwrap_or(BillingType::PerKwh),
         cost_per_unit: g.cost_per_unit,
         session_fee: g.session_fee,
     };
     let f = charges::ChargeFilter { geofence_id: Some(id), ..Default::default() };
-    let rows = charges::all_with_cost_info(pool, rk, &f).await?;
+    let rows: Vec<_> = charges::all_with_cost_info(pool, rk, &f)
+        .await?
+        .into_iter()
+        .filter(|(c, _)| !(opts.only_empty && c.cost.is_some()))
+        .collect();
+    let manual: HashSet<i64> = if aperture_tables {
+        tariff::store::manual_ids(pool, &rows.iter().map(|(c, _)| (c.id, c.cost)).collect::<Vec<_>>()).await?
+    } else {
+        HashSet::new()
+    };
+    let samples = match &schedule {
+        Some(_) => tariff::store::samples_for(pool, &rows.iter().map(|(c, _)| c.id).collect::<Vec<_>>()).await?,
+        None => Default::default(),
+    };
 
+    let mut skipped_manual = 0;
     let mut considered = Vec::new();
     for (c, info) in rows {
-        if only_empty && c.cost.is_some() {
+        if manual.contains(&c.id) && !opts.overwrite_manual {
+            skipped_manual += 1;
             continue;
         }
-        let session = Session {
-            energy_added_kwh: c.energy_added_kwh,
-            energy_used_kwh: c.energy_used_kwh,
-            duration_min: c.duration_min,
-            is_tesla_supercharger: cost::is_tesla_fast_charger_type(info.fast_charger_type.as_deref()),
-            car_free_supercharging: info.free_supercharging,
+        let (after, segments) = match &schedule {
+            Some(s) => {
+                let p = tariff::store::price_charge(s, &c, &info, samples.get(&c.id).map(Vec::as_slice).unwrap_or(&[]));
+                (p.total, Some(p.segments))
+            }
+            None => {
+                let session = Session {
+                    energy_added_kwh: c.energy_added_kwh,
+                    energy_used_kwh: c.energy_used_kwh,
+                    duration_min: c.duration_min,
+                    is_tesla_supercharger: cost::is_tesla_fast_charger_type(info.fast_charger_type.as_deref()),
+                    car_free_supercharging: info.free_supercharging,
+                };
+                (cost::charge_cost(&session, Some(&pricing)), None)
+            }
         };
-        considered.push((c.id, c.cost, cost::charge_cost(&session, Some(&pricing))));
+        considered.push(Considered { id: c.id, start: c.start_date, before: c.cost, after, segments });
     }
-    let changed: Vec<&(i64, Option<f64>, Option<f64>)> =
-        considered.iter().filter(|(_, before, after)| !same(*before, *after)).collect();
+    let changed: Vec<&Considered> = considered.iter().filter(|c| !same(c.before, c.after)).collect();
 
-    if !dry_run && !changed.is_empty() {
-        let ids: Vec<i64> = changed.iter().map(|c| c.0).collect();
-        let costs: Vec<Option<f64>> = changed.iter().map(|c| c.2).collect();
+    if !opts.dry_run && (!changed.is_empty() || schedule.is_some()) {
+        let ids: Vec<i64> = changed.iter().map(|c| c.id).collect();
+        let costs: Vec<Option<f64>> = changed.iter().map(|c| c.after).collect();
         let mut tx = pool.begin().await?;
         sqlx::query(
             "UPDATE charging_processes cp SET cost = u.cost::numeric \
@@ -426,18 +494,33 @@ pub async fn recalculate(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        if aperture_tables {
+            if schedule.is_some() {
+                // Every session priced by the schedule (changed or not) now has source `schedule`.
+                for c in &considered {
+                    tariff::store::record_schedule_source(&mut tx, c.id, c.after).await?;
+                }
+            } else if !ids.is_empty() {
+                sqlx::query("DELETE FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source IN ('manual', 'schedule')")
+                    .bind(&ids)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
         tx.commit().await?;
     }
 
     Ok(Some(RecalcResult {
-        dry_run,
+        dry_run: opts.dry_run,
+        mode: if schedule.is_some() { "schedule" } else { "flat" },
         charges_updated: changed.len() as i64,
-        total_cost_before: sum_opt(considered.iter().map(|c| c.1)),
-        total_cost_after: sum_opt(considered.iter().map(|c| c.2)),
+        skipped_manual,
+        total_cost_before: sum_opt(considered.iter().map(|c| c.before)),
+        total_cost_after: sum_opt(considered.iter().map(|c| c.after)),
         sample: changed
             .iter()
             .take(20)
-            .map(|(charge_id, before, after)| RecalcSample { charge_id: *charge_id, before: *before, after: *after })
+            .map(|c| RecalcSample { charge_id: c.id, start_date: c.start, before: c.before, after: c.after, segments: c.segments.clone() })
             .collect(),
     }))
 }

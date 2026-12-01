@@ -7,7 +7,7 @@ import { AlertTriangle, Calculator, Loader2, MapPin, MousePointerClick, Plus, Sa
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { useDeleteGeofence, useGeofences, useSaveGeofence } from '@/api/queries'
-import type { Geofence, GeofenceInput, RecalcResult } from '@/api/types'
+import type { CostSegment, Geofence, GeofenceInput, GeofenceTariff, RateSchedule, RecalcResult } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { MapView, boundsOf, circlePolygon, haversineM, type MapHandle } from '@/components/map/MapView'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
@@ -17,29 +17,68 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { PricingSection } from '@/components/geofences/PricingSection'
+import { SegmentBar } from '@/components/charging/CostBreakdown'
+import { type PricingMode, browserTimeZone, buildPreset, isAlwaysFree, pricingMode, validateSchedule } from '@/lib/tariff'
 import { Slider } from '@/components/ui/slider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
-import { currencySymbol, money, num } from '@/lib/format'
+import { money, num, shortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/geofences')({ component: GeofencesPage })
 
 interface Draft extends GeofenceInput {
   id?: number
+  pricing: PricingMode
+  schedule: RateSchedule
+  /** the tariff as loaded (to know what saving changes) */
+  tariff: GeofenceTariff | null
 }
 
-const toDraft = (g: Geofence): Draft => ({
-  id: g.id,
-  name: g.name,
-  latitude: g.latitude,
-  longitude: g.longitude,
-  radius: g.radius,
-  billing_type: g.billing_type,
-  cost_per_unit: g.cost_per_unit,
-  session_fee: g.session_fee,
+const defaultSchedule = (price: number | null) => buildPreset('free_weekends', { timezone: browserTimeZone(), price: price ?? 0.31 })
+
+const toDraft = (g: Geofence): Draft => {
+  // While a schedule is enabled, TeslaMate's flat price lives in `saved_flat`.
+  const flat = g.tariff?.enabled && g.tariff.saved_flat ? g.tariff.saved_flat : g
+  return {
+    id: g.id,
+    name: g.name,
+    latitude: g.latitude,
+    longitude: g.longitude,
+    radius: g.radius,
+    billing_type: flat.billing_type,
+    cost_per_unit: flat.cost_per_unit,
+    session_fee: flat.session_fee,
+    pricing: pricingMode(g.tariff),
+    schedule: g.tariff && !isAlwaysFree(g.tariff.schedule) ? g.tariff.schedule : defaultSchedule(flat.cost_per_unit),
+    tariff: g.tariff,
+  }
+}
+const toInput = (d: Draft): GeofenceInput => ({
+  name: d.name,
+  latitude: d.latitude,
+  longitude: d.longitude,
+  radius: d.radius,
+  billing_type: d.billing_type,
+  cost_per_unit: d.cost_per_unit,
+  session_fee: d.session_fee,
 })
-const toInput = ({ id: _id, ...rest }: Draft): GeofenceInput => rest
+
+/** Whether saving changes the time-of-use side. */
+function pricingChanged(d: Draft): boolean {
+  const was = pricingMode(d.tariff)
+  if (d.pricing !== was) return true
+  return d.pricing === 'schedule' && JSON.stringify(d.schedule) !== JSON.stringify(d.tariff?.schedule)
+}
+
+function priceLabel(g: Geofence, currency: string): string {
+  const mode = pricingMode(g.tariff)
+  if (mode === 'free') return 'Always free'
+  if (mode === 'schedule') return 'Schedule'
+  return g.cost_per_unit != null ? `${money(g.cost_per_unit, currency, { digits: 2 })}/${g.billing_type === 'per_kwh' ? 'kWh' : 'min'}` : 'No tariff'
+}
 
 function GeofencesPage() {
   const q = useGeofences()
@@ -47,7 +86,7 @@ function GeofencesPage() {
   const mapRef = useRef<MapHandle>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [recalcFor, setRecalcFor] = useState<{ id: number; name: string; count: number } | null>(null)
+  const [recalcFor, setRecalcFor] = useState<RecalcTarget | null>(null)
   const save = useSaveGeofence()
   const del = useDeleteGeofence()
   const fences = useMemo(() => q.data ?? [], [q.data])
@@ -62,7 +101,8 @@ function GeofencesPage() {
     if (!picked) return
     mapRef.current?.flyTo(picked.longitude, picked.latitude, 15)
   }, [picked])
-  const startNew = (lng: number, lat: number) => setDraft({ name: '', latitude: lat, longitude: lng, radius: 100, billing_type: 'per_kwh', cost_per_unit: null, session_fee: null })
+  const startNew = (lng: number, lat: number) =>
+    setDraft({ name: '', latitude: lat, longitude: lng, radius: 100, billing_type: 'per_kwh', cost_per_unit: null, session_fee: null, pricing: 'flat', schedule: defaultSchedule(null), tariff: null })
 
   const holder = useRef<HTMLDivElement>(null)
 
@@ -180,17 +220,19 @@ function GeofencesPage() {
   )
 
   const bounds = useMemo(() => boundsOf(fences.map((f) => [f.longitude, f.latitude])), [fences])
-  const valid = draft != null && draft.name.trim().length > 0 && draft.radius > 0
+  const valid = draft != null && draft.name.trim().length > 0 && draft.radius > 0 && (draft.pricing !== 'schedule' || validateSchedule(draft.schedule) == null)
 
   const doSave = () => {
     if (!draft || !valid) return
     const recalculable = impact.data?.charges_cost_recalculable ?? 0
+    const changed = pricingChanged(draft)
     save.mutate(
-      { id: draft.id, input: toInput(draft) },
+      { id: draft.id, input: toInput(draft), pricing: changed ? { mode: draft.pricing, schedule: draft.schedule, current: draft.tariff } : undefined },
       {
         onSuccess: (g) => {
           setDraft(toDraft(g))
-          if (recalculable > 0) setRecalcFor({ id: g.id, name: g.name, count: recalculable })
+          const count = changed ? Math.max(recalculable, g.stats.charges) : recalculable
+          if (count > 0) setRecalcFor({ id: g.id, name: g.name, count, schedule: g.tariff?.enabled ?? false })
         },
       },
     )
@@ -212,8 +254,8 @@ function GeofencesPage() {
           </Button>
         }
       />
-      <div className="grid gap-5 lg:grid-cols-[380px_1fr]">
-        <div className="order-2 space-y-5 lg:order-1">
+      <div className="grid gap-5 lg:grid-cols-[420px_1fr]">
+        <div className="order-2 min-w-0 space-y-5 lg:order-1">
           {draft ? (
             <Editor
               draft={draft}
@@ -253,9 +295,7 @@ function GeofencesPage() {
                           {num(g.radius)} m · {g.stats.charges} charges · {g.stats.drives_start + g.stats.drives_end} drives
                         </div>
                       </div>
-                      <div className="shrink-0 text-right text-xs tabular text-muted">
-                        {g.cost_per_unit != null ? `${money(g.cost_per_unit, units.currency, { digits: 2 })}/${g.billing_type === 'per_kwh' ? 'kWh' : 'min'}` : 'No tariff'}
-                      </div>
+                      <div className={cn('shrink-0 text-right text-xs tabular', pricingMode(g.tariff) === 'flat' ? 'text-muted' : 'text-accent')}>{priceLabel(g, units.currency)}</div>
                     </button>
                   </li>
                 ))}
@@ -328,14 +368,15 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 function useImpact(draft: Draft | null) {
-  const key = useDebounced(draft ? JSON.stringify(draft) : '', 400)
+  // Only the fields the impact depends on (not the schedule).
+  const key = useDebounced(draft ? JSON.stringify({ ...toInput(draft), id: draft.id }) : '', 400)
   const q = useQuery({
     queryKey: ['geofence-impact', key],
     enabled: key !== '',
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) => {
-      const d = JSON.parse(key) as Draft
-      return api.geofenceImpact({ ...toInput(d), name: d.name || 'Untitled', ...(d.id != null ? { id: d.id } : {}) }, signal)
+      const d = JSON.parse(key) as GeofenceInput & { id?: number }
+      return api.geofenceImpact({ ...d, name: d.name || 'Untitled', ...(d.id != null ? { id: d.id } : {}) }, signal)
     },
   })
   return { data: draft ? (q.data ?? null) : null, loading: q.isFetching, error: q.error }
@@ -365,12 +406,6 @@ function Editor({
   onDelete: () => void
 }) {
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d))
-  const numOrNull = (s: string) => {
-    if (s.trim() === '') return null
-    const n = Number(s.replace(',', '.'))
-    return Number.isFinite(n) && n >= 0 ? n : null
-  }
-  const sym = currencySymbol(currency)
   const i = impact.data
   return (
     <Card className="space-y-5 p-6">
@@ -391,31 +426,17 @@ function Editor({
         </div>
         <Slider min={10} max={1000} step={5} value={[Math.min(1000, draft.radius)]} onValueChange={([v]) => set({ radius: v })} aria-label="Radius" />
       </div>
-      <div>
-        <Label>Billing</Label>
-        <AnimatedTabs
-          size="sm"
-          ariaLabel="Billing type"
-          value={draft.billing_type}
-          onChange={(v) => set({ billing_type: v })}
-          options={[
-            { value: 'per_kwh', label: 'Per kWh' },
-            { value: 'per_minute', label: 'Per minute' },
-          ]}
-        />
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <Label htmlFor="gf-cost">
-            Cost {sym}/{draft.billing_type === 'per_kwh' ? 'kWh' : 'min'}
-          </Label>
-          <NumberField id="gf-cost" value={draft.cost_per_unit} onChange={(s) => set({ cost_per_unit: numOrNull(s) })} />
-        </div>
-        <div>
-          <Label htmlFor="gf-fee">Session fee {sym}</Label>
-          <NumberField id="gf-fee" value={draft.session_fee} onChange={(s) => set({ session_fee: numOrNull(s) })} />
-        </div>
-      </div>
+      <PricingSection
+        mode={draft.pricing}
+        onModeChange={(m) =>
+          set({ pricing: m, ...(m === 'schedule' && isAlwaysFree(draft.schedule) ? { schedule: defaultSchedule(draft.cost_per_unit) } : {}) })
+        }
+        schedule={draft.schedule}
+        onScheduleChange={(s) => set({ schedule: s })}
+        flat={{ billing_type: draft.billing_type, cost_per_unit: draft.cost_per_unit, session_fee: draft.session_fee }}
+        onFlatChange={(p) => set(p)}
+        currency={currency}
+      />
 
       <div className="rounded-lg bg-inset p-4 text-xs">
         <div className="mb-2 flex items-center gap-1.5 font-medium text-muted">
@@ -458,30 +479,6 @@ function Editor({
   )
 }
 
-function NumberField({ id, value, onChange }: { id: string; value: number | null; onChange: (s: string) => void }) {
-  const [text, setText] = useState(value == null ? '' : String(value))
-  const last = useRef(value)
-  useEffect(() => {
-    if (value !== last.current) {
-      setText(value == null ? '' : String(value))
-      last.current = value
-    }
-  }, [value])
-  return (
-    <Input
-      id={id}
-      inputMode="decimal"
-      placeholder="—"
-      className="font-mono"
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value)
-        onChange(e.target.value)
-      }}
-    />
-  )
-}
-
 function ImpactNum({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-[10px] bg-elev px-2 py-2">
@@ -491,8 +488,16 @@ function ImpactNum({ label, value }: { label: string; value: number }) {
   )
 }
 
-function RecalcDialog({ target, onClose, currency }: { target: { id: number; name: string; count: number } | null; onClose: () => void; currency: string }) {
-  const [onlyEmpty, setOnlyEmpty] = useState(true)
+interface RecalcTarget {
+  id: number
+  name: string
+  count: number
+  schedule: boolean
+}
+
+function RecalcDialog({ target, onClose, currency }: { target: RecalcTarget | null; onClose: () => void; currency: string }) {
+  const [onlyEmpty, setOnlyEmpty] = useState(!target?.schedule)
+  const [overwriteManual, setOverwriteManual] = useState(false)
   const [preview, setPreview] = useState<RecalcResult | null>(null)
   const [done, setDone] = useState<RecalcResult | null>(null)
   const [busy, setBusy] = useState(false)
@@ -502,7 +507,7 @@ function RecalcDialog({ target, onClose, currency }: { target: { id: number; nam
     setBusy(true)
     setError(null)
     try {
-      const r = await api.recalculateCosts(target.id, { dry_run: dry, only_empty: onlyEmpty })
+      const r = await api.recalculateCosts(target.id, { dry_run: dry, only_empty: onlyEmpty, overwrite_manual: overwriteManual })
       if (dry) setPreview(r)
       else setDone(r)
     } catch (e) {
@@ -513,7 +518,12 @@ function RecalcDialog({ target, onClose, currency }: { target: { id: number; nam
   }
   const r = done ?? preview
   return (
-    <Dialog open={target != null} onOpenChange={(o) => !o && onClose()} title={`Recalculate costs of ${target?.count ?? 0} past charges?`} description={`Apply “${target?.name}”’s tariff to charging sessions inside it.`}>
+    <Dialog
+      open={target != null}
+      onOpenChange={(o) => !o && onClose()}
+      title={`Recalculate costs of ${target?.count ?? 0} past charges?`}
+      description={target?.schedule ? `Price sessions inside “${target?.name}” with its schedule: each kWh at the rate in force when it was added.` : `Apply “${target?.name}”’s tariff to charging sessions inside it.`}
+    >
       <div className="space-y-4">
         <AnimatedTabs
           size="sm"
@@ -528,11 +538,29 @@ function RecalcDialog({ target, onClose, currency }: { target: { id: number; nam
             { value: 'all', label: 'All charges inside' },
           ]}
         />
+        {!onlyEmpty ? (
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>
+              Overwrite manual costs
+              <span className="block text-xs text-muted">Costs you typed in stay unless this is on.</span>
+            </span>
+            <Switch
+              checked={overwriteManual}
+              onCheckedChange={(v) => {
+                setOverwriteManual(v)
+                setPreview(null)
+              }}
+              aria-label="Overwrite manual costs"
+            />
+          </label>
+        ) : null}
         {r ? (
           <div className="rounded-lg bg-inset p-4 text-sm">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {done ? <Badge tone="ok">Applied</Badge> : <Badge tone="accent">Preview</Badge>}
               <span>{r.charges_updated} charges</span>
+              {r.mode === 'schedule' ? <Badge tone="neutral">Schedule</Badge> : null}
+              {r.skipped_manual ? <span className="text-xs text-muted">· {r.skipped_manual} manual kept</span> : null}
             </div>
             <div className="mt-2 flex items-baseline gap-2 tabular">
               <span className="text-muted line-through">{money(r.total_cost_before, currency)}</span>
@@ -540,13 +568,16 @@ function RecalcDialog({ target, onClose, currency }: { target: { id: number; nam
               <span className="text-lg font-semibold">{money(r.total_cost_after, currency)}</span>
             </div>
             {r.sample.length ? (
-              <ul className="mt-2 max-h-40 space-y-0.5 overflow-y-auto text-xs text-muted tabular">
+              <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-xs tabular">
                 {r.sample.map((s) => (
-                  <li key={s.charge_id} className="flex justify-between">
-                    <span>Charge #{s.charge_id}</span>
-                    <span>
-                      {money(s.before, currency)} → {money(s.after, currency)}
-                    </span>
+                  <li key={s.charge_id} className="space-y-1">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted">{shortDate(s.start_date)}</span>
+                      <span>
+                        <span className="text-muted">{money(s.before, currency)}</span> → <span className="font-medium">{money(s.after, currency)}</span>
+                      </span>
+                    </div>
+                    {s.segments?.length ? <SegmentBar segments={s.segments as CostSegment[]} currency={currency} compact /> : null}
                   </li>
                 ))}
               </ul>

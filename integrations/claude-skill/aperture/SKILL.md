@@ -51,6 +51,16 @@ Aperture (in the Ion chat sheet or wherever the proposal is shown).
    unused duplicates). Explain each in `reason`. Coordinates you see may be rounded, so avoid proposing new
    centres unless the owner gave them.
 
+## Workflow: time-of-use prices
+
+1. `get_geofence_schedules` to see each place's pricing (flat, schedule or free) and this week's hours per rate.
+2. When the owner describes a tariff ("free Friday 21:00 to Sunday 21:00", "free nights", "off-peak 23:00–07:00
+   at 0.12"), propose it with `propose_geofence_schedule`: rule times are local in the schedule's IANA
+   `timezone`; a rule's end at or before its start wraps; a nightly window is one rule per day. Use the
+   owner's numbers only. Apply-only: it cannot be undone from the proposal, so say what will change.
+3. After it is applied, past sessions keep their cost; mention that **Recalculate costs** on the geofence
+   re-prices them (with a preview), and that manual costs stay unless the owner chooses to overwrite them.
+
 ## Workflow: efficiency deep-dive
 
 1. `get_drive_stats` for the window (efficiency by temperature and by speed).

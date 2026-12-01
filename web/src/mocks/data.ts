@@ -4,6 +4,8 @@ import type {
   Car, ChargeDetail, ChargePoint, ChargeSummary, DcfcSettings, DeparturePlan, DriveDetail, DriveSummary, Geofence, LiveState,
   PathPoint, Place, PriceSuggestion, Settings, CommandLogEntry,
 } from '@/api/types'
+import { buildPreset } from '@/lib/tariff'
+import { localWeekMinute, priceSession } from './tariff'
 
 // ---------------------------------------------------------------- PRNG utils
 export function mulberry32(seed: number): () => number {
@@ -68,11 +70,13 @@ export const settings: Settings = {
 // ---------------------------------------------------------------- geofences
 const isoAgo = (days: number) => new Date(NOW - days * DAY).toISOString()
 export const geofences: Geofence[] = [
-  { id: 1, name: 'Home', latitude: 37.7712, longitude: -122.4335, radius: 60, billing_type: 'per_kwh', cost_per_unit: 0.28, session_fee: null, inserted_at: isoAgo(400), updated_at: isoAgo(120), stats: { charges: 0, drives_start: 0, drives_end: 0 } },
-  { id: 2, name: 'Work', latitude: 37.7895, longitude: -122.401, radius: 80, billing_type: 'per_kwh', cost_per_unit: 0, session_fee: null, inserted_at: isoAgo(380), updated_at: isoAgo(380), stats: { charges: 0, drives_start: 0, drives_end: 0 } },
-  { id: 3, name: 'Supercharger SoMa', latitude: 37.7765, longitude: -122.405, radius: 50, billing_type: 'per_kwh', cost_per_unit: 0.45, session_fee: null, inserted_at: isoAgo(360), updated_at: isoAgo(200), stats: { charges: 0, drives_start: 0, drives_end: 0 } },
-  { id: 4, name: 'Supercharger Palo Alto', latitude: 37.444, longitude: -122.163, radius: 60, billing_type: 'per_kwh', cost_per_unit: 0.42, session_fee: null, inserted_at: isoAgo(350), updated_at: isoAgo(350), stats: { charges: 0, drives_start: 0, drives_end: 0 } },
-  { id: 5, name: 'FastCharge Daly City', latitude: 37.6879, longitude: -122.4702, radius: 50, billing_type: 'per_kwh', cost_per_unit: 0.52, session_fee: 1, inserted_at: isoAgo(300), updated_at: isoAgo(90), stats: { charges: 0, drives_start: 0, drives_end: 0 } },
+  // Home: free from Friday 21:00 to Sunday 21:00 (time-of-use schedule), 0.31/kWh otherwise.
+  { id: 1, name: 'Home', latitude: 37.7712, longitude: -122.4335, radius: 60, billing_type: 'per_kwh', cost_per_unit: null, session_fee: null, inserted_at: isoAgo(400), updated_at: isoAgo(120), stats: { charges: 0, drives_start: 0, drives_end: 0 },
+    tariff: { geofence_id: 1, enabled: true, schedule: buildPreset('free_weekends', { timezone: 'America/Los_Angeles', price: 0.31 }), updated_at: isoAgo(30), enabled_at: isoAgo(30), saved_flat: { billing_type: 'per_kwh', cost_per_unit: 0.31, session_fee: null } } },
+  { id: 2, name: 'Work', latitude: 37.7895, longitude: -122.401, radius: 80, billing_type: 'per_kwh', cost_per_unit: 0, session_fee: null, inserted_at: isoAgo(380), updated_at: isoAgo(380), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
+  { id: 3, name: 'Supercharger SoMa', latitude: 37.7765, longitude: -122.405, radius: 50, billing_type: 'per_kwh', cost_per_unit: 0.45, session_fee: null, inserted_at: isoAgo(360), updated_at: isoAgo(200), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
+  { id: 4, name: 'Supercharger Palo Alto', latitude: 37.444, longitude: -122.163, radius: 60, billing_type: 'per_kwh', cost_per_unit: 0.42, session_fee: null, inserted_at: isoAgo(350), updated_at: isoAgo(350), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
+  { id: 5, name: 'FastCharge Daly City', latitude: 37.6879, longitude: -122.4702, radius: 50, billing_type: 'per_kwh', cost_per_unit: 0.52, session_fee: 1, inserted_at: isoAgo(300), updated_at: isoAgo(90), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
 ]
 let nextGeofenceId = 6
 export const allocGeofenceId = () => nextGeofenceId++
@@ -202,6 +206,7 @@ function outsideTempAt(t: number, r: () => number): number {
 function chargeCost(c: ChargeSummary): number | null {
   if (c.fast_charger_brand === 'Tesla' && car.free_supercharging) return 0
   const g = geofences.find((f) => f.id === c.place.geofence_id)
+  if (g?.tariff?.enabled) return priceSession(g.tariff.schedule, c, car.free_supercharging).total
   return computeCost(c, g)
 }
 
@@ -314,7 +319,8 @@ function addCharge(at: Loc, start: number, soc: number, kind: 'ac' | 'dc', brand
     price_suggestion: null,
   }
   summary.cost = chargeCost(summary)
-  summary.cost_source = summary.cost == null ? null : brand === 'Tesla' && car.free_supercharging ? 'teslamate' : 'geofence'
+  const scheduled = geofences.find((f) => f.id === summary.place.geofence_id)?.tariff?.enabled
+  summary.cost_source = summary.cost == null ? null : brand === 'Tesla' && car.free_supercharging ? 'teslamate' : scheduled ? 'schedule' : 'geofence'
   // A few unknown-cost sessions at places without a tariff
   summary.cost_per_kwh = summary.cost != null && added > 0 ? round(summary.cost / added, 3) : null
   charges.push({ summary, powerKw })
@@ -406,7 +412,9 @@ function buildTimeline() {
     }
     // Overnight home charging
     if (loc.key === 'home' && soc < 77 && base + 9 * 3600_000 > busyUntil) {
-      const night = base + 9 * 3600_000 + between(r, 0, 120) * 60_000 // ~23:00 local
+      let night = base + 9 * 3600_000 + between(r, 0, 120) * 60_000 // ~23:00 local
+      // Sundays: plug in at 20:00 local, across the end of the free weekend (time-of-use demo).
+      if (wd === 0) night = base + (20 - localWeekMinute(base, 'America/Los_Angeles').hour) * 3600_000
       const c = addCharge(LOCS.home, night, soc, 'ac', null, 80, r)
       soc = c.soc
     }
@@ -630,7 +638,9 @@ export function chargeDetail(id: number): ChargeDetail | null {
     }
     samples.push([Math.round(start + f * dur), Math.round(soc), round(p, 1), Math.round(v), Math.round(a), round(temp + Math.sin(f * 3) * 0.6, 1)])
   }
-  return { ...s, samples }
+  const g = geofences.find((f) => f.id === s.place.geofence_id)
+  const cost_breakdown = g?.tariff?.enabled ? priceSession(g.tariff.schedule, s, car.free_supercharging) : null
+  return { ...s, samples, cost_breakdown }
 }
 
 // ---------------------------------------------------------------- departure

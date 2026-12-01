@@ -21,6 +21,7 @@ use crate::{
     error::AppError,
     settings::DeparturePlan,
     state::AppState,
+    tariff::{RateSchedule, store as tariff_store},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub enum Kind {
     GeofenceCreate,
     GeofenceUpdate,
     GeofenceDelete,
+    /// Set / enable / disable a time-of-use schedule (apply-only).
+    GeofenceSchedule,
     DcfcAccept,
     DeparturePlan,
     /// A car command (car-control builds with car control enabled only).
@@ -42,6 +45,7 @@ impl Kind {
             Kind::GeofenceCreate => "geofence_create",
             Kind::GeofenceUpdate => "geofence_update",
             Kind::GeofenceDelete => "geofence_delete",
+            Kind::GeofenceSchedule => "geofence_schedule",
             Kind::DcfcAccept => "dcfc_accept",
             Kind::DeparturePlan => "departure_plan",
             Kind::CarCommand => "car_command",
@@ -53,6 +57,7 @@ impl Kind {
             "geofence_create" => Kind::GeofenceCreate,
             "geofence_update" => Kind::GeofenceUpdate,
             "geofence_delete" => Kind::GeofenceDelete,
+            "geofence_schedule" => Kind::GeofenceSchedule,
             "dcfc_accept" => Kind::DcfcAccept,
             "departure_plan" => Kind::DeparturePlan,
             "car_command" => Kind::CarCommand,
@@ -200,6 +205,7 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
     }
     let before = p.before.clone().unwrap_or(Value::Null);
     let mut cache_after_commit: Option<(String, Value)> = None;
+    let mut wake_tariffs = false;
     let undo: Value = match kind {
         Kind::ChargeCost => {
             let charge_id = pl["charge_id"].as_i64().ok_or_else(bad_payload)?;
@@ -245,6 +251,31 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
             geofences::delete_in(&mut tx, gid).await?;
             json!({"restore": cur})
         }
+        Kind::GeofenceSchedule => {
+            let gid = pl["geofence_id"].as_i64().ok_or_else(bad_payload)?;
+            let enabled = pl["enabled"].as_bool().ok_or_else(bad_payload)?;
+            let schedule: RateSchedule = serde_json::from_value(pl["schedule"].clone()).map_err(|_| bad_payload())?;
+            if !st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await {
+                return Err(stale("time-of-use schedules are not available"));
+            }
+            let cur: Option<(bool, Value)> =
+                sqlx::query_as("SELECT enabled, schedule FROM aperture.geofence_tariffs WHERE geofence_id = $1 FOR UPDATE")
+                    .bind(gid)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let cur_schedule: Option<RateSchedule> = cur.as_ref().and_then(|c| serde_json::from_value(c.1.clone()).ok());
+            let was: Option<RateSchedule> = serde_json::from_value(pl["before_schedule"].clone()).ok();
+            if cur.as_ref().map(|c| c.0) != pl["before_enabled"].as_bool() || cur_schedule != was {
+                return Err(stale("the geofence's schedule changed since the proposal"));
+            }
+            schedule.validate().map_err(AppError::bad_request)?;
+            if tariff_store::set_in(&mut tx, gid, enabled, &schedule).await?.is_none() {
+                return Err(stale("the geofence no longer exists"));
+            }
+            wake_tariffs = enabled;
+            // Apply-only: no undo record.
+            Value::Null
+        }
         Kind::DcfcAccept => {
             let charge_id = pl["charge_id"].as_i64().ok_or_else(bad_payload)?;
             if !cost_sources {
@@ -272,11 +303,14 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
             json!({"car_id": car, "restore": cur, "expect": plan})
         }
     };
-    store::set_proposal_status(&mut tx, id, "applied", Some(&undo), true).await?;
+    store::set_proposal_status(&mut tx, id, "applied", (!undo.is_null()).then_some(&undo), true).await?;
     store::audit(&mut tx, actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&p.payload)).await?;
     tx.commit().await?;
     if let Some((k, v)) = cache_after_commit {
         st.kv.set_cached(&k, v).await;
+    }
+    if wake_tariffs {
+        st.tariffs.wake();
     }
     tracing::info!(proposal = id, kind = %p.kind, "AI proposal applied");
     let row = store::get_proposal(pool, id).await?.ok_or_else(not_found)?;
@@ -297,6 +331,7 @@ pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propos
     let mut cache_after_commit: Option<(String, Value)> = None;
     match kind {
         Kind::CarCommand => return Err(conflict("not_undoable", "car commands cannot be undone")),
+        Kind::GeofenceSchedule => return Err(conflict("not_undoable", "schedule proposals are apply-only")),
         Kind::ChargeCost => {
             let charge_id = u["charge_id"].as_i64().ok_or_else(bad_payload)?;
             let restore = u["restore"].as_f64();

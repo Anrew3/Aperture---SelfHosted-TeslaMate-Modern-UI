@@ -6,7 +6,7 @@ import type {
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
-  TripDetail, TripSummary, VampireDrain,
+  TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
@@ -187,8 +187,13 @@ export const api = {
   deleteGeofence: (id: number) => request<void>(`/geofences/${id}`, { method: 'DELETE' }),
   geofenceImpact: (g: GeofenceInput & { id?: number }, signal?: AbortSignal) =>
     request<GeofenceImpact>('/geofences/impact', { method: 'POST', body: g, signal }),
-  recalculateCosts: (id: number, body: { dry_run: boolean; only_empty: boolean }) =>
+  recalculateCosts: (id: number, body: { dry_run: boolean; only_empty: boolean; overwrite_manual?: boolean }) =>
     request<RecalcResult>(`/geofences/${id}/recalculate-costs`, { method: 'POST', body }),
+  putTariff: (id: number, body: { enabled: boolean; schedule: RateSchedule }) =>
+    request<GeofenceTariff>(`/geofences/${id}/tariff`, { method: 'PUT', body }),
+  deleteTariff: (id: number) => request<void>(`/geofences/${id}/tariff`, { method: 'DELETE' }),
+  previewTariff: (body: { schedule: RateSchedule; from?: string; to?: string }, signal?: AbortSignal) =>
+    request<TariffPreview>('/tariffs/preview', { method: 'POST', body, signal }),
   heatmap: (
     id: number,
     q: RangeQuery & { drive_ids?: number[]; resolution: number; metric: HeatMetric },

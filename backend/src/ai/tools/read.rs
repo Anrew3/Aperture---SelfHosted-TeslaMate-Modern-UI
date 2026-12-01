@@ -516,7 +516,8 @@ tool!(
     "Geofences",
     ToolKind::Read,
     "All geofences: id, name, centre (rounded unless precise sharing is on), radius (m), billing type, cost per unit, \
-     session fee and how many charges / drive starts / drive ends are assigned to each.",
+     session fee, whether a time-of-use schedule is enabled (see get_geofence_schedules) and how many charges / \
+     drive starts / drive ends are assigned to each.",
     object(&[]),
     list_geofences
 );
@@ -531,6 +532,7 @@ async fn list_geofences(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolE
             "id": g.id, "name": g.name, "latitude": p.coord(g.latitude), "longitude": p.coord(g.longitude),
             "radius_m": g.radius, "billing_type": g.billing_type, "cost_per_unit": g.cost_per_unit,
             "session_fee": g.session_fee, "charges": g.stats.charges, "drives_start": g.stats.drives_start,
+            "time_of_use_schedule": g.tariff.as_ref().map(|t| if t.enabled { "enabled" } else { "disabled" }),
             "drives_end": g.stats.drives_end,
         }))).collect::<Vec<_>>(),
     })

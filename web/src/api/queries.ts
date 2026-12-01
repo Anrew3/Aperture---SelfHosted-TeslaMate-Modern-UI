@@ -3,7 +3,7 @@ import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric, InsightSettings,
-  NotificationSettingsInput,
+  NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -107,11 +107,30 @@ export function useUpdateChargeCost(id: number) {
 
 export const useGeofences = () => useQuery({ queryKey: qk.geofences, queryFn: api.geofences })
 
+export interface PricingChange {
+  mode: 'flat' | 'schedule' | 'free'
+  schedule: RateSchedule
+  /** the geofence's tariff before saving */
+  current: GeofenceTariff | null
+}
+
+/** Saves a geofence, then its time-of-use schedule (Schedule / Always free) or turns it off (Flat). */
+export async function saveGeofenceWithPricing(id: number | undefined, input: GeofenceInput, pricing?: PricingChange): Promise<Geofence> {
+  const g = id != null ? await api.updateGeofence(id, input) : await api.createGeofence(input)
+  if (!pricing) return g
+  const { mode, schedule, current } = pricing
+  if (mode === 'flat') {
+    if (!current?.enabled) return g
+    return { ...g, tariff: await api.putTariff(g.id, { enabled: false, schedule: current.schedule }) }
+  }
+  const s: RateSchedule = mode === 'free' ? { timezone: schedule.timezone, default: { type: 'free' }, rules: [], session_fee: null } : schedule
+  return { ...g, tariff: await api.putTariff(g.id, { enabled: true, schedule: s }) }
+}
+
 export function useSaveGeofence() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, input }: { id?: number; input: GeofenceInput }) =>
-      id != null ? api.updateGeofence(id, input) : api.createGeofence(input),
+    mutationFn: ({ id, input, pricing }: { id?: number; input: GeofenceInput; pricing?: PricingChange }) => saveGeofenceWithPricing(id, input, pricing),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.geofences })
       qc.invalidateQueries({ queryKey: ['car'] })

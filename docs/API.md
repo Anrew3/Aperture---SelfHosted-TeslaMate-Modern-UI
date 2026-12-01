@@ -135,12 +135,16 @@ interface ChargeSummary {
   price_suggestion: PriceSuggestionBrief | null /* DCFC Tracker suggestion, any status */;
 }
 // "teslamate": stored by TeslaMate (incl. free Supercharging) or imported; "geofence": the session's geofence has a tariff;
-// "manual": edited via PATCH /charges/:id; "dcfc": applied from a DCFC Tracker suggestion (accepted or auto).
-// manual/dcfc only while the stored cost still equals the value written.
-type CostSource = "teslamate" | "geofence" | "manual" | "dcfc";
+// "manual": edited via PATCH /charges/:id; "dcfc": applied from a DCFC Tracker suggestion (accepted or auto);
+// "schedule": priced by Aperture from the geofence's time-of-use schedule (RateSchedule).
+// manual/dcfc/schedule only while the stored cost still equals the value written.
+type CostSource = "teslamate" | "geofence" | "manual" | "dcfc" | "schedule";
 // Charge sample: [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]
 type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null];
-interface ChargeDetail extends ChargeSummary { samples: ChargePoint[] }
+interface ChargeDetail extends ChargeSummary {
+  samples: ChargePoint[];
+  cost_breakdown: CostBreakdown | null /* only when the session's geofence has an enabled schedule; computed live */;
+}
 
 type Bucket = "day" | "week" | "month" | "year";
 
@@ -164,6 +168,7 @@ interface Geofence {
   billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null;
   inserted_at: ISO; updated_at: ISO;
   stats: { charges: number; drives_start: number; drives_end: number };
+  tariff: GeofenceTariff | null /* time-of-use schedule, if one was ever saved */;
 }
 interface GeofenceInput { name: string; latitude: number; longitude: number; radius: number; billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null }
 interface GeofenceImpact { // preview of what saving would change
@@ -171,7 +176,44 @@ interface GeofenceImpact { // preview of what saving would change
   overlaps: { id: number; name: string }[];
   charges_cost_recalculable: number; // charges inside the fence
 }
-interface RecalcResult { dry_run: boolean; charges_updated: number; total_cost_before: number | null; total_cost_after: number | null; sample: { charge_id: number; before: number | null; after: number | null }[] }
+interface RecalcResult {
+  dry_run: boolean; mode: "flat" | "schedule" /* schedule when the geofence's tariff is enabled */;
+  charges_updated: number; skipped_manual: number /* manual costs left alone (overwrite_manual=false) */;
+  total_cost_before: number | null; total_cost_after: number | null;
+  sample: { charge_id: number; start_date: ISO; before: number | null; after: number | null; segments: CostSegment[] | null /* schedule mode */ }[] /* ≤ 20 */;
+}
+
+// ---- Time-of-use pricing (backend/src/tariff). All rule times are local wall-clock in `timezone` (DST-correct).
+type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+interface WeekTime { day: Weekday; time: string /* "HH:MM", 00:00..23:59 */ }
+type Rate = { type: "free" } | { type: "per_kwh"; price: number } | { type: "per_minute"; price: number }; // price 0..99999
+interface RateRule {
+  name: string /* 1..60 chars */;
+  start: WeekTime; end: WeekTime /* half-open [start, end) on the weekly clock; end ≤ start wraps (Fri 21:00 → Sun 21:00
+    is 48 h; Sun 23:00 → Mon 07:00 wraps the week); end == start = all week */;
+  months: number[] | null /* 1..12, local month of the instant; null = every month */;
+  rate: Rate; priority: number /* -1000..1000; the highest matching wins, ties → earlier in the list */;
+}
+interface RateSchedule {
+  timezone: string /* IANA, e.g. "America/Los_Angeles" */; default: Rate /* when no rule matches */;
+  rules: RateRule[] /* ≤ 64 */; session_fee: number | null /* added once per session */;
+}
+interface GeofenceTariff {
+  geofence_id: number; enabled: boolean; schedule: RateSchedule; updated_at: ISO;
+  enabled_at: ISO | null /* last switched on; the background job prices sessions that end after it */;
+  saved_flat: { billing_type: "per_kwh" | "per_minute"; cost_per_unit: number | null; session_fee: number | null } | null
+    /* TeslaMate's flat tariff, recorded on enable and restored on disable */;
+}
+interface CostSegment { start: ISO; end: ISO; rate: Rate; rule: string | null /* null = default */; energy_kwh: number; minutes: number; cost: number }
+interface CostBreakdown {
+  total: number | null /* rounded to cents; null when a per-kWh rate applies and energy is unknown */;
+  session_fee: number | null; free_supercharging: boolean /* wins over the schedule: total 0, no segments */;
+  energy_kwh: number | null /* billed: max(energy_used, energy_added) */; segments: CostSegment[];
+}
+interface TariffPreview {
+  from: ISO; to: ISO; segments: { start: ISO; end: ISO; rate: Rate; rule: string | null }[];
+  hours: { rate: Rate; hours: number }[] /* per distinct rate, most hours first */;
+}
 
 interface HeatCell { h3: string; kwh: number /* consumed, >0 only */; regen_kwh: number; km: number; wh_per_km: number | null; samples: number }
 interface Heatmap { resolution: number; metric: "energy" | "efficiency"; cells: HeatCell[]; max_kwh: number; max_wh_per_km: number | null; drives: number; bounds: [number, number, number, number] | null /* [minLon,minLat,maxLon,maxLat] */ }
@@ -374,7 +416,7 @@ interface AiMessage {
 }
 interface AiConversationDetail { conversation: AiConversation; messages: AiMessage[] }
 
-type AiProposalKind = "charge_cost" | "geofence_create" | "geofence_update" | "geofence_delete" | "dcfc_accept" | "departure_plan"
+type AiProposalKind = "charge_cost" | "geofence_create" | "geofence_update" | "geofence_delete" | "geofence_schedule" /* apply-only */ | "dcfc_accept" | "departure_plan"
   | "car_command" /* car-control builds with car control on only; not undoable */;
 type AiProposalStatus = "pending" | "applied" | "dismissed" | "undone" | "expired";
 interface AiProposal {
@@ -482,7 +524,11 @@ interface CommandLogEntry {
 | PUT | `/api/v1/geofences/:id` | `Geofence` | body `GeofenceInput`; reassigns membership (clears rows no longer inside, sets rows now inside & unassigned) |
 | DELETE | `/api/v1/geofences/:id` | 204 | nulls references first (same as TeslaMate) |
 | POST | `/api/v1/geofences/impact` | `GeofenceImpact` | body `GeofenceInput & {id?: number}`; read-only preview |
-| POST | `/api/v1/geofences/:id/recalculate-costs` | `RecalcResult` | body `{dry_run: boolean, only_empty: boolean}` |
+| POST | `/api/v1/geofences/:id/recalculate-costs` | `RecalcResult` | body `{dry_run: boolean, only_empty: boolean, overwrite_manual?: boolean /* default false */}`; uses the schedule when enabled |
+| GET | `/api/v1/geofences/:id/tariff` | `GeofenceTariff` | 404 `not_found` when none was saved |
+| PUT | `/api/v1/geofences/:id/tariff` | `GeofenceTariff` | body `{enabled: boolean, schedule: RateSchedule}`; 400 on an invalid schedule. Enable records + clears TeslaMate's flat `cost_per_unit`/`session_fee`; disable restores them |
+| DELETE | `/api/v1/geofences/:id/tariff` | 204 | restores the flat tariff if enabled, then deletes the schedule |
+| POST | `/api/v1/tariffs/preview` | `TariffPreview` | body `{schedule: RateSchedule, from?: ISO, to?: ISO}` (default: the current local week, Mon 00:00 → next Mon; ≤ 31 days); read-only, validates |
 | POST | `/api/v1/cars/:id/commands/:command` | `CommandResult` | **only registered when car control is enabled** (else 404). Body `CarCommandRequest`. See "Car control" |
 | GET | `/api/v1/commands/log` | `CommandLogEntry[]` | newest first, `?limit=` (default 50, max 500), `?car_id=`; only registered when car control is enabled |
 | GET | `/api/v1/insights/settings` | `InsightSettings` | |
@@ -505,6 +551,24 @@ interface CommandLogEntry {
 - `POST /geofences` returns **201**.
 - Geofence PUT/DELETE: rows that leave a fence are moved to the nearest *other* containing geofence, else set to NULL (TeslaMate's own behaviour).
 - Free supercharging applies when the session's `fast_charger_type` starts with `Tesla` and `car_settings.free_supercharging` is on.
+- Time-of-use pricing (`backend/src/tariff/`, the shared model also used by charge scheduling):
+  - Storage: `aperture.geofence_tariffs(geofence_id PK, schedule jsonb, enabled, enabled_at, saved_flat jsonb, updated_at)`
+    (no FK into TeslaMate's tables; the row is deleted with its geofence).
+  - Enable (one transaction, geofence row locked): record TeslaMate's flat `billing_type`/`cost_per_unit`/`session_fee` in
+    `saved_flat` (unless already recorded), then set `cost_per_unit = session_fee = NULL` so TeslaMate stores no
+    conflicting cost (it writes NULL, or 0 for free Supercharging). Disable/delete: restore `saved_flat`. A geofence PUT
+    while the schedule is enabled stores the flat fields in `saved_flat` instead of on the geofence.
+  - Session cost: free Supercharging first (0). Otherwise the session `[start_date, end_date]` is split at every rate change
+    (rule boundaries, month changes, DST transitions); `charges.charge_energy_added` deltas between samples (negative
+    deltas → 0) are spread over each sample interval by time and scaled so their sum is `max(energy_used, energy_added)`
+    (TeslaMate's billed energy; no samples → spread evenly over the session). Each kWh is priced at the rate in force when
+    it was added; per-minute rates use the minutes inside the segment; `free` is 0; `session_fee` is added once. Total
+    rounded to cents.
+  - Writes: `charging_processes.cost` plus `aperture.cost_sources(source = 'schedule', cost)`. A cost whose source is
+    `manual` (and still equals the manual value) is never overwritten unless `overwrite_manual: true` (flat mode too).
+  - Background job (every 5 min, and right after a schedule is enabled): finished sessions in geofences with an enabled
+    schedule, `cost IS NULL`, ending after `enabled_at`. Older sessions are priced only through `recalculate-costs`.
+  - DCFC Tracker skips sessions in geofences with an enabled schedule.
 - Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
 - Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
@@ -566,9 +630,11 @@ interface CommandLogEntry {
     city, cap heat-map cells at H3 resolution 7, and never include VINs or drive paths.
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
     `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
+    `get_geofence_schedules`,
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, and the insights `get_battery_health`,
     `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `list_trips`, `get_recap`. Proposal-only (they write
-    nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `accept_dcfc_suggestion`,
+    nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `propose_geofence_schedule` (set, enable
+    or disable a geofence's time-of-use schedule; apply-only, not undoable), `accept_dcfc_suggestion`,
     `propose_departure_plan`, and `propose_car_command`, which exists **only** in `car-control` builds with
     `APERTURE_CAR_CONTROL=on` (otherwise it is not in the tool list at all).
   - A proposal is stored in `aperture.ai_proposals`; only `POST /ai/proposals/:id/apply` (user session + `X-Aperture`)

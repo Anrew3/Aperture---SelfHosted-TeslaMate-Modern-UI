@@ -72,6 +72,8 @@ async fn main() -> anyhow::Result<()> {
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
     // Notifications: watches live state; sends only when enabled and a URL is configured.
     let notify_task = tokio::spawn(aperture::notify::run_background(state.clone()));
+    // Time-of-use schedules: prices new sessions in geofences with an enabled schedule (DB only, no network).
+    let tariff_task = tokio::spawn(aperture::tariff::store::run_background(state.clone()));
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
     tracing::info!("listening on http://{bind}");
@@ -82,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
 
     dcfc_task.abort();
     notify_task.abort();
+    tariff_task.abort();
     if let Some(t) = mqtt_task {
         t.abort();
     }
