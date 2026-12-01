@@ -1,0 +1,267 @@
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { useMemo, useRef, useState } from 'react'
+import { TripsLayer } from '@deck.gl/geo-layers'
+import { ScatterplotLayer } from '@deck.gl/layers'
+import { ArrowLeft, ArrowRight, BatteryMedium, Clock, Gauge, Leaf, Play, Route as RouteIcon, Thermometer, Zap } from 'lucide-react'
+import { useDrive } from '@/api/queries'
+import type { DriveDetail, PathPoint } from '@/api/types'
+import { useApp } from '@/hooks/app'
+import { gsap, useGSAP, useReducedMotion } from '@/hooks/useMotion'
+import { Reveal } from '@/components/fx/reveal'
+import { Card, CardBody, CardHeader } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { EmptyState, ErrorState } from '@/components/ui/states'
+import { StatTile } from '@/components/dashboard/StatTile'
+import { MapView, boundsOf } from '@/components/map/MapView'
+import { powerColor } from '@/components/map/routeColors'
+import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { dateTime, duration, fmt, num, placeName } from '@/lib/format'
+import { distance, distanceLabel, efficiency, effLabel, speed, speedLabel, type Units } from '@/lib/units'
+
+export const Route = createFileRoute('/drives/$id')({ component: DrivePage })
+
+function DrivePage() {
+  const { id } = Route.useParams()
+  const q = useDrive(Number(id))
+  const { units } = useApp()
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />
+  const d = q.data
+  return (
+    <Reveal className="space-y-12" deps={[id, !!d]}>
+      <div data-reveal>
+        <Link to="/drives" className="inline-flex items-center gap-0.5 text-[15px] text-link hover:underline">
+          <ArrowLeft className="size-4" /> Drives
+        </Link>
+        <div className="mt-3 min-w-0">
+          {d ? (
+            <>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-[0.02em] text-muted">
+                {dateTime(d.start_date)} · {duration(d.duration_min)}
+              </div>
+              <h1 className="flex min-w-0 flex-wrap items-center gap-x-3 text-[32px] font-semibold leading-tight tracking-[-0.02em] md:text-[44px]">
+                <span className="truncate">{placeName(d.start)}</span>
+                <ArrowRight className="size-7 shrink-0 text-subtle" />
+                <span className="truncate">{placeName(d.end)}</span>
+              </h1>
+            </>
+          ) : (
+            <Skeleton className="h-8 w-64" />
+          )}
+        </div>
+      </div>
+      {d ? <DriveBody d={d} units={units} /> : <Skeleton className="h-[420px] rounded-2xl" />}
+    </Reveal>
+  )
+}
+
+function DriveBody({ d, units }: { d: DriveDetail; units: Units }) {
+  const t = useChartTheme()
+  const option = useMemo(() => chartsOption(d.path, units, t), [d.path, units, t])
+  return (
+    <>
+      <RouteMap d={d} />
+      <section className="grid grid-cols-2 gap-5 lg:grid-cols-6">
+        <StatTile label="Distance" icon={<RouteIcon />} value={d.distance_km != null ? distance(d.distance_km, units.length) : null} format={(v) => num(v, 1)} unit={distanceLabel(units.length)} />
+        <StatTile label="Duration" icon={<Clock />} value={d.duration_min} format={(v) => duration(v)} />
+        <StatTile label="Energy" icon={<Zap />} value={d.energy_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--dc)" />
+        <StatTile label="Efficiency" icon={<Leaf />} value={d.efficiency_wh_km != null ? efficiency(d.efficiency_wh_km, units.length) : null} format={(v) => num(v)} unit={effLabel(units.length)} glow="var(--charge)" />
+        <StatTile label="Max speed" icon={<Gauge />} value={d.speed_max != null ? speed(d.speed_max, units.length) : null} format={(v) => num(v)} unit={speedLabel(units.length)} sub={d.power_max != null ? `peak ${fmt.kw(d.power_max)} · regen ${fmt.kw(d.power_min != null ? -d.power_min : null)}` : undefined} />
+        <StatTile label="Battery" icon={<BatteryMedium />} value={d.end_battery_level} format={(v) => `${num(v)}%`} sub={`from ${fmt.pct(d.start_battery_level)} · ${fmt.temp(d.outside_temp_avg, units, 0)} outside`} glow="var(--accent-2)" />
+      </section>
+      <Card data-reveal>
+        <CardHeader
+          eyebrow="Telemetry"
+          title="Speed, power, elevation, battery"
+          subtitle="Hover to compare; pinch or scroll to zoom"
+          action={
+            <span className="hidden items-center gap-1 text-xs text-subtle sm:inline-flex">
+              <Thermometer className="size-3.5" /> {fmt.temp(d.inside_temp_avg, units, 0)} cabin
+            </span>
+          }
+        />
+        <CardBody className="pt-1">{d.path.length > 1 ? <EChart option={option} height={520} group={`drive-${d.id}`} /> : <EmptyState title="No samples for this drive" />}</CardBody>
+      </Card>
+    </>
+  )
+}
+
+/** Route drawn along its path (TripsLayer) with a moving dot, coloured by power. */
+function RouteMap({ d }: { d: DriveDetail }) {
+  const { resolvedTheme } = useApp()
+  const dark = resolvedTheme === 'dark'
+  const reduced = useReducedMotion()
+  const pts = d.path
+  const t0 = pts[0]?.[2] ?? 0
+  const tEnd = (pts[pts.length - 1]?.[2] ?? t0) - t0
+  const [time, setTime] = useState(reduced ? tEnd : 0)
+  const [run, setRun] = useState(0)
+  const holder = useRef<HTMLDivElement>(null)
+
+  useGSAP(
+    () => {
+      if (reduced || tEnd <= 0) {
+        setTime(tEnd)
+        return
+      }
+      const o = { v: 0 }
+      gsap.to(o, { v: tEnd, duration: Math.min(2.5, 1.2 + pts.length / 1500), ease: 'power1.inOut', delay: 0.4, onUpdate: () => setTime(o.v) })
+    },
+    { dependencies: [run, tEnd, reduced], scope: holder },
+  )
+
+  const trip = useMemo(
+    () => [{ path: pts.map((p) => [p[1], p[0]] as [number, number]), timestamps: pts.map((p) => p[2] - t0), colors: pts.map((p) => powerColor(p[4], dark)) }],
+    [pts, t0, dark],
+  )
+  const head = useMemo(() => {
+    if (!pts.length) return null
+    let i = pts.findIndex((p) => p[2] - t0 >= time)
+    if (i < 0) i = pts.length - 1
+    return pts[i]
+  }, [pts, t0, time])
+
+  const layers = useMemo(
+    () => [
+      new TripsLayer<(typeof trip)[number]>({
+        id: 'route-shadow',
+        data: trip,
+        getPath: (x) => x.path,
+        getTimestamps: (x) => x.timestamps,
+        getColor: dark ? [0, 0, 0, 160] : [255, 255, 255, 230],
+        widthMinPixels: 8,
+        capRounded: true,
+        jointRounded: true,
+        trailLength: 1e12,
+        currentTime: time,
+        fadeTrail: false,
+      }),
+      new TripsLayer<(typeof trip)[number]>({
+        id: 'route',
+        data: trip,
+        getPath: (x) => x.path,
+        getTimestamps: (x) => x.timestamps,
+        getColor: ((x: (typeof trip)[number]) => x.colors) as never,
+        widthMinPixels: 5,
+        capRounded: true,
+        jointRounded: true,
+        trailLength: 1e12,
+        currentTime: time,
+        fadeTrail: false,
+      }),
+      new ScatterplotLayer<{ p: [number, number]; kind: 'start' | 'end' }>({
+        id: 'ends',
+        data: pts.length
+          ? [
+              { p: [pts[0][1], pts[0][0]], kind: 'start' },
+              { p: [pts[pts.length - 1][1], pts[pts.length - 1][0]], kind: 'end' },
+            ]
+          : [],
+        getPosition: (x) => x.p,
+        getFillColor: (x) => (x.kind === 'start' ? [22, 163, 74, 255] : [10, 10, 10, 255]),
+        getLineColor: [255, 255, 255, 255],
+        stroked: true,
+        lineWidthMinPixels: 2,
+        radiusMinPixels: 6,
+      }),
+      head && time < tEnd
+        ? new ScatterplotLayer<PathPoint>({
+            id: 'head',
+            data: [head],
+            getPosition: (p) => [p[1], p[0]],
+            getFillColor: [255, 255, 255, 255],
+            getLineColor: [0, 111, 255, 255],
+            stroked: true,
+            lineWidthMinPixels: 3,
+            radiusMinPixels: 7,
+            updateTriggers: { getPosition: time },
+          })
+        : null,
+    ],
+    [trip, time, head, pts, tEnd, dark],
+  )
+
+  const bounds = useMemo(() => boundsOf(pts.map((p) => [p[1], p[0]])), [pts])
+  return (
+    <Card className="relative h-[46vh] min-h-72 overflow-hidden md:h-[480px]" data-reveal>
+      <div ref={holder} className="absolute inset-0">
+        <MapView className="absolute inset-0" layers={layers} fitTo={bounds} pitch={reduced ? 0 : 30} fitPadding={56}>
+          <div className="absolute bottom-4 left-4 z-10 flex items-center gap-3 rounded-full bg-popover px-3 py-1.5 text-xs text-muted shadow-pop">
+            <span className="flex items-center gap-1.5">
+              <span className="flex h-1.5 w-6 overflow-hidden rounded-full">
+                <span className="flex-1 bg-[#93c0ff]" />
+                <span className="flex-1 bg-[#006fff]" />
+                <span className="flex-1 bg-[#17258c]" />
+              </span>
+              Power
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-4 rounded-full bg-ok" /> Regen
+            </span>
+          </div>
+          {!reduced ? (
+            <button type="button" onClick={() => setRun((r) => r + 1)} className="absolute bottom-12 right-4 z-10 grid size-8 place-items-center rounded-full bg-popover text-fg/80 shadow-pop hover:text-fg" aria-label="Replay route">
+              <Play className="size-4" />
+            </button>
+          ) : null}
+        </MapView>
+      </div>
+    </Card>
+  )
+}
+
+function chartsOption(path: PathPoint[], u: Units, t: ChartTheme): EChartOption {
+  const base = baseOption(t)
+  const grids = [0, 1, 2, 3].map((i) => ({ left: 48, right: 16, top: 16 + i * 128, height: 96 }))
+  const xs = path.map((p) => p[2])
+  const mk = (i: number, name: string, unit: string) => ({
+    type: 'value',
+    gridIndex: i,
+    name,
+    nameLocation: 'end',
+    nameGap: 6,
+    nameTextStyle: { color: t.subtle, fontSize: 10, align: 'left' },
+    scale: true,
+    splitNumber: 3,
+    ...axis(t, { axisLabel: { color: t.subtle, fontSize: 10, formatter: `{value}` } }),
+    unit,
+  })
+  const line = (i: number, data: (number | null)[], color: string) => ({
+    type: 'line',
+    xAxisIndex: i,
+    yAxisIndex: i,
+    showSymbol: false,
+    sampling: 'lttb',
+    data: data.map((v, k) => [xs[k], v]),
+    lineStyle: { color, width: 2, cap: 'round', join: 'round' },
+    itemStyle: { color },
+  })
+  return {
+    ...base,
+    legend: { show: false },
+    grid: grids,
+    axisPointer: { link: [{ xAxisIndex: 'all' }] },
+    tooltip: {
+      ...(base.tooltip as object),
+      trigger: 'axis',
+      formatter: (ps: { axisValue: number; seriesIndex: number; value: [number, number | null] }[]) => {
+        const time = new Date(ps[0]?.axisValue ?? 0).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        const labels = [`Speed`, `Power`, `Regen`, `Elevation`, `Battery`]
+        const unitsL = [speedLabel(u.length), 'kW', 'kW', 'm', '%']
+        const rows = ps
+          .filter((p) => p.value[1] != null)
+          .map((p) => `${labels[p.seriesIndex]}: <b>${num(p.value[1])}</b> ${unitsL[p.seriesIndex]}`)
+        return `<div style="font-size:11px;opacity:.7">${time}</div>${rows.join('<br/>')}`
+      },
+    },
+    dataZoom: [{ type: 'inside', xAxisIndex: [0, 1, 2, 3] }],
+    xAxis: grids.map((_, i) => ({ type: 'time', gridIndex: i, ...xaxis(t, { splitLine: { show: false }, axisLabel: { show: i === 3, color: t.subtle, fontSize: 10 } }) })),
+    yAxis: [mk(0, speedLabel(u.length), ''), mk(1, 'kW', ''), mk(2, 'm', ''), { ...mk(3, '%', ''), scale: false, min: (v: { min: number }) => Math.max(0, Math.floor(v.min / 10) * 10), max: (v: { max: number }) => Math.min(100, Math.ceil(v.max / 10) * 10) }].map(({ unit: _u, ...y }) => y),
+    series: [
+      line(0, path.map((p) => (p[3] != null ? Math.round(speed(p[3], u.length)) : null)), t.accent),
+      line(1, path.map((p) => (p[4] != null && p[4] >= 0 ? p[4] : 0)), t.fg),
+      line(1, path.map((p) => (p[4] != null && p[4] < 0 ? p[4] : 0)), t.regen),
+      line(2, path.map((p) => p[5]), t.muted),
+      line(3, path.map((p) => p[6]), t.muted),
+    ],
+  }
+}

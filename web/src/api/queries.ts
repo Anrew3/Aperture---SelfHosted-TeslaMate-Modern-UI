@@ -1,0 +1,129 @@
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type RangeQuery } from './client'
+import type { AppSettings, Bucket, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
+
+export const qk = {
+  health: ['health'] as const,
+  me: ['me'] as const,
+  settings: ['settings'] as const,
+  mapConfig: ['map-config'] as const,
+  cars: ['cars'] as const,
+  state: (id: number) => ['car', id, 'state'] as const,
+  summary: (id: number) => ['car', id, 'summary'] as const,
+  departure: (id: number) => ['car', id, 'departure'] as const,
+  drives: (id: number, q: object) => ['car', id, 'drives', q] as const,
+  driveStats: (id: number, q: object) => ['car', id, 'drive-stats', q] as const,
+  drive: (id: number) => ['drive', id] as const,
+  charges: (id: number, q: object) => ['car', id, 'charges', q] as const,
+  chargeStats: (id: number, q: object) => ['car', id, 'charge-stats', q] as const,
+  charge: (id: number) => ['charge', id] as const,
+  geofences: ['geofences'] as const,
+  heatmap: (id: number, q: object) => ['car', id, 'heatmap', q] as const,
+}
+
+export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.health, refetchInterval: 60_000 })
+export const useMe = () => useQuery({ queryKey: qk.me, queryFn: api.me, retry: false, staleTime: 5 * 60_000 })
+export const useSettings = () => useQuery({ queryKey: qk.settings, queryFn: api.settings, staleTime: 5 * 60_000 })
+export const useMapConfig = () => useQuery({ queryKey: qk.mapConfig, queryFn: api.mapConfig, staleTime: Infinity })
+export const useCars = () => useQuery({ queryKey: qk.cars, queryFn: api.cars, staleTime: 5 * 60_000 })
+
+export const useCarState = (id: number | undefined) =>
+  useQuery({ queryKey: qk.state(id ?? 0), queryFn: () => api.carState(id!), enabled: id != null, refetchInterval: 60_000 })
+export const useCarSummary = (id: number | undefined) =>
+  useQuery({ queryKey: qk.summary(id ?? 0), queryFn: () => api.carSummary(id!), enabled: id != null, staleTime: 60_000 })
+
+export function useDrivesInfinite(id: number | undefined, q: RangeQuery & { geofence_id?: number | null; limit?: number }) {
+  return useInfiniteQuery({
+    queryKey: qk.drives(id ?? 0, q),
+    queryFn: ({ pageParam, signal }) => api.drives(id!, { limit: 30, ...q, cursor: pageParam }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+    enabled: id != null,
+  })
+}
+export const useDriveStats = (id: number | undefined, q: RangeQuery & { bucket: Bucket }) =>
+  useQuery({ queryKey: qk.driveStats(id ?? 0, q), queryFn: () => api.driveStats(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useDrive = (id: number) => useQuery({ queryKey: qk.drive(id), queryFn: () => api.drive(id), staleTime: Infinity })
+
+export function useChargesInfinite(
+  id: number | undefined,
+  q: RangeQuery & { geofence_id?: number | null; kind?: 'ac' | 'dc' | null },
+) {
+  return useInfiniteQuery({
+    queryKey: qk.charges(id ?? 0, q),
+    queryFn: ({ pageParam, signal }) => api.charges(id!, { limit: 30, ...q, cursor: pageParam }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+    enabled: id != null,
+  })
+}
+export const useChargeStats = (id: number | undefined, q: RangeQuery & { bucket: Bucket }) =>
+  useQuery({ queryKey: qk.chargeStats(id ?? 0, q), queryFn: () => api.chargeStats(id!, q), enabled: id != null, placeholderData: keepPreviousData })
+export const useCharge = (id: number) => useQuery({ queryKey: qk.charge(id), queryFn: () => api.charge(id) })
+
+export function useUpdateChargeCost(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (cost: number | null) => api.updateChargeCost(id, cost),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.charge(id) })
+      qc.invalidateQueries({ queryKey: ['car'] })
+    },
+  })
+}
+
+export const useGeofences = () => useQuery({ queryKey: qk.geofences, queryFn: api.geofences })
+
+export function useSaveGeofence() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: number; input: GeofenceInput }) =>
+      id != null ? api.updateGeofence(id, input) : api.createGeofence(input),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.geofences })
+      qc.invalidateQueries({ queryKey: ['car'] })
+    },
+  })
+}
+export function useDeleteGeofence() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.deleteGeofence(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.geofences })
+      qc.invalidateQueries({ queryKey: ['car'] })
+    },
+  })
+}
+
+export function useHeatmap(
+  id: number | undefined,
+  q: RangeQuery & { drive_ids?: number[]; resolution: number; metric: HeatMetric },
+) {
+  return useQuery({
+    queryKey: qk.heatmap(id ?? 0, q),
+    queryFn: ({ signal }) => api.heatmap(id!, q, signal),
+    enabled: id != null,
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
+  })
+}
+
+export function useUpdateSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (s: Partial<AppSettings>) => api.updateSettings(s),
+    onSuccess: (data) => qc.setQueryData(qk.settings, data),
+  })
+}
+
+export const useDeparture = (id: number | undefined) =>
+  useQuery({ queryKey: qk.departure(id ?? 0), queryFn: () => api.departure(id!), enabled: id != null })
+
+export function useUpdateDeparture(id: number | undefined) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (plan: DeparturePlanInput) => api.updateDeparture(id!, plan),
+    onSuccess: (data) => qc.setQueryData(qk.departure(id ?? 0), data),
+  })
+}

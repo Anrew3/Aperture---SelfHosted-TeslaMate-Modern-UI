@@ -1,0 +1,617 @@
+import { delay, http, HttpResponse, sse } from 'msw'
+import { latLngToCell } from 'h3-js'
+import type {
+  AppSettings, Bucket, CarSummary, ChargeStats, ChargeSummary, DeparturePlan, DriveStats, DriveSummary, Geofence,
+  GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Me, Page, RecalcResult,
+} from '@/api/types'
+import {
+  car, charges, chargeDetail, computeCost, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
+  haversineKm, liveStateAt, odometerKm, refreshGeofenceStats, settings, TICK_MS,
+} from './data'
+
+const API = '/api/v1'
+const ME: Me = { user: 'demo@example.com', auth_mode: 'none' }
+
+// ---------------------------------------------------------------- helpers
+const latency = () => delay(150 + Math.random() * 250)
+const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
+
+function err(status: number, code: string, message: string) {
+  return HttpResponse.json({ error: { code, message } }, { status })
+}
+function csrf(request: Request) {
+  return request.headers.get('X-Aperture') === '1' ? null : err(403, 'csrf', 'Missing X-Aperture header')
+}
+function carGuard(id: string | readonly string[] | undefined) {
+  return Number(id) === car.id ? null : err(404, 'not_found', 'Car not found')
+}
+
+function range(url: URL): { from: number; to: number } {
+  const f = url.searchParams.get('from')
+  const t = url.searchParams.get('to')
+  return { from: f ? Date.parse(f) : -Infinity, to: t ? Date.parse(t) : Infinity }
+}
+const inRange = (iso: string, r: { from: number; to: number }) => {
+  const t = Date.parse(iso)
+  return t >= r.from && t < r.to
+}
+
+function paginate<T>(items: T[], url: URL): Page<T> {
+  const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50))
+  const cursor = url.searchParams.get('cursor')
+  let offset = 0
+  if (cursor) {
+    try {
+      offset = Number(atob(cursor).replace('o:', '')) || 0
+    } catch {
+      offset = 0
+    }
+  }
+  const slice = items.slice(offset, offset + limit)
+  const next = offset + limit < items.length ? btoa(`o:${offset + limit}`) : null
+  return { items: slice, next_cursor: next }
+}
+
+function bucketStart(iso: string, b: Bucket): string {
+  const d = new Date(iso)
+  const y = d.getUTCFullYear()
+  const m = d.getUTCMonth()
+  switch (b) {
+    case 'day':
+      return new Date(Date.UTC(y, m, d.getUTCDate())).toISOString()
+    case 'week': {
+      const day = (d.getUTCDay() + 6) % 7 // Monday = 0
+      return new Date(Date.UTC(y, m, d.getUTCDate() - day)).toISOString()
+    }
+    case 'month':
+      return new Date(Date.UTC(y, m, 1)).toISOString()
+    case 'year':
+      return new Date(Date.UTC(y, 0, 1)).toISOString()
+  }
+}
+const parseBucket = (v: string | null): Bucket => (v === 'day' || v === 'week' || v === 'year' ? v : 'month')
+const sumOrNull = (xs: (number | null)[]) => {
+  const known = xs.filter((x): x is number => x != null)
+  return known.length ? round(known.reduce((a, b) => a + b, 0)) : null
+}
+
+const driveList = () => [...drives].reverse().map((d) => d.summary)
+const chargeList = () => [...charges].reverse().map((c) => c.summary)
+
+// ---------------------------------------------------------------- stats
+function driveStats(list: DriveSummary[], bucket: Bucket): DriveStats {
+  const dist = list.reduce((a, d) => a + (d.distance_km ?? 0), 0)
+  const energy = list.reduce((a, d) => a + (d.energy_kwh ?? 0), 0)
+  const dur = list.reduce((a, d) => a + (d.duration_min ?? 0), 0)
+  const buckets = new Map<string, DriveStats['buckets'][number]>()
+  for (const d of [...list].sort((a, b) => a.start_date.localeCompare(b.start_date))) {
+    const k = bucketStart(d.start_date, bucket)
+    const b = buckets.get(k) ?? { start: k, drives: 0, distance_km: 0, duration_min: 0, energy_kwh: 0, efficiency_wh_km: null }
+    b.drives++
+    b.distance_km += d.distance_km ?? 0
+    b.duration_min += d.duration_min ?? 0
+    b.energy_kwh += d.energy_kwh ?? 0
+    buckets.set(k, b)
+  }
+  for (const b of buckets.values()) {
+    b.efficiency_wh_km = b.distance_km > 0 ? round((b.energy_kwh * 1000) / b.distance_km, 1) : null
+    b.distance_km = round(b.distance_km, 1)
+    b.energy_kwh = round(b.energy_kwh, 2)
+  }
+  const group = (key: (d: DriveSummary) => number | null) => {
+    const m = new Map<number, { e: number; km: number }>()
+    for (const d of list) {
+      const k = key(d)
+      if (k == null || !d.distance_km) continue
+      const g = m.get(k) ?? { e: 0, km: 0 }
+      g.e += d.energy_kwh ?? 0
+      g.km += d.distance_km
+      m.set(k, g)
+    }
+    return [...m.entries()].sort((a, b) => a[0] - b[0]).filter(([, g]) => g.km > 0)
+  }
+  return {
+    totals: {
+      drives: list.length,
+      distance_km: round(dist, 1),
+      duration_min: dur,
+      energy_kwh: round(energy, 2),
+      efficiency_wh_km: dist > 0 ? round((energy * 1000) / dist, 1) : null,
+      speed_max: list.length ? Math.max(...list.map((d) => d.speed_max ?? 0)) : null,
+      avg_speed_kmh: dur > 0 ? round(dist / (dur / 60), 1) : null,
+    },
+    buckets: [...buckets.values()],
+    efficiency_by_temp: group((d) => (d.outside_temp_avg == null ? null : Math.floor(d.outside_temp_avg / 5) * 5)).map(([k, g]) => ({
+      temp_c: k, efficiency_wh_km: round((g.e * 1000) / g.km, 1), distance_km: round(g.km, 1),
+    })),
+    efficiency_by_speed: group((d) => (d.duration_min ? Math.floor((d.distance_km ?? 0) / (d.duration_min / 60) / 10) * 10 : null)).map(([k, g]) => ({
+      speed_kmh: k, efficiency_wh_km: round((g.e * 1000) / g.km, 1), distance_km: round(g.km, 1),
+    })),
+  }
+}
+
+function chargeStats(list: ChargeSummary[], bucket: Bucket): ChargeStats {
+  const added = list.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)
+  const used = list.reduce((a, c) => a + (c.energy_used_kwh ?? 0), 0)
+  const cost = sumOrNull(list.map((c) => c.cost))
+  const costedKwh = list.filter((c) => c.cost != null).reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)
+  const buckets = new Map<string, ChargeStats['buckets'][number]>()
+  for (const c of [...list].sort((a, b) => a.start_date.localeCompare(b.start_date))) {
+    const k = bucketStart(c.start_date, bucket)
+    const b = buckets.get(k) ?? { start: k, sessions: 0, energy_added_kwh: 0, cost: null, ac_kwh: 0, dc_kwh: 0 }
+    b.sessions++
+    b.energy_added_kwh = round(b.energy_added_kwh + (c.energy_added_kwh ?? 0))
+    if (c.cost != null) b.cost = round((b.cost ?? 0) + c.cost)
+    if (c.kind === 'dc') b.dc_kwh = round(b.dc_kwh + (c.energy_added_kwh ?? 0))
+    else b.ac_kwh = round(b.ac_kwh + (c.energy_added_kwh ?? 0))
+    buckets.set(k, b)
+  }
+  const locs = new Map<string, ChargeStats['by_location'][number]>()
+  for (const c of list) {
+    const name = c.place.geofence_name ?? c.place.address ?? 'Unknown'
+    const k = c.place.geofence_id != null ? `g${c.place.geofence_id}` : `a${name}`
+    const l = locs.get(k) ?? { geofence_id: c.place.geofence_id, name, sessions: 0, energy_added_kwh: 0, cost: null, cost_per_kwh: null }
+    l.sessions++
+    l.energy_added_kwh = round(l.energy_added_kwh + (c.energy_added_kwh ?? 0))
+    if (c.cost != null) l.cost = round((l.cost ?? 0) + c.cost)
+    locs.set(k, l)
+  }
+  for (const l of locs.values()) l.cost_per_kwh = l.cost != null && l.energy_added_kwh > 0 ? round(l.cost / l.energy_added_kwh, 3) : null
+  const hist = (key: (c: ChargeSummary) => number | null) => {
+    const counts = new Map<number, number>()
+    for (let s = 0; s <= 100; s += 10) counts.set(s, 0)
+    for (const c of list) {
+      const v = key(c)
+      if (v == null) continue
+      const b = Math.min(100, Math.floor(v / 10) * 10)
+      counts.set(b, (counts.get(b) ?? 0) + 1)
+    }
+    return [...counts.entries()].map(([soc, count]) => ({ soc, count }))
+  }
+  return {
+    totals: {
+      sessions: list.length,
+      energy_added_kwh: round(added),
+      energy_used_kwh: round(used),
+      cost,
+      avg_cost_per_kwh: cost != null && costedKwh > 0 ? round(cost / costedKwh, 3) : null,
+      charger_efficiency: used > 0 ? round(added / used, 3) : null,
+      duration_min: list.reduce((a, c) => a + (c.duration_min ?? 0), 0),
+      ac_kwh: round(list.filter((c) => c.kind !== 'dc').reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)),
+      dc_kwh: round(list.filter((c) => c.kind === 'dc').reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)),
+      free_kwh: round(list.filter((c) => c.cost === 0).reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)),
+    },
+    buckets: [...buckets.values()],
+    by_location: [...locs.values()].sort((a, b) => b.energy_added_kwh - a.energy_added_kwh).slice(0, 15),
+    soc_start_histogram: hist((c) => c.start_battery_level),
+    soc_end_histogram: hist((c) => c.end_battery_level),
+  }
+}
+
+function summary(): CarSummary {
+  const ds = drives.map((d) => d.summary)
+  const cs = charges.map((c) => c.summary)
+  const since = Date.now() - 30 * 86_400_000
+  const d30 = ds.filter((d) => Date.parse(d.start_date) >= since)
+  const c30 = cs.filter((c) => Date.parse(c.start_date) >= since)
+  const dist = ds.reduce((a, d) => a + (d.distance_km ?? 0), 0)
+  const used = ds.reduce((a, d) => a + (d.energy_kwh ?? 0), 0)
+  const dist30 = d30.reduce((a, d) => a + (d.distance_km ?? 0), 0)
+  const used30 = d30.reduce((a, d) => a + (d.energy_kwh ?? 0), 0)
+  return {
+    car_id: car.id,
+    odometer_km: odometerKm(),
+    lifetime: {
+      distance_km: round(dist, 1),
+      drives: ds.length,
+      energy_used_kwh: round(used, 1),
+      charges: cs.length,
+      energy_added_kwh: round(cs.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0), 1),
+      cost: sumOrNull(cs.map((c) => c.cost)),
+      efficiency_wh_km: dist > 0 ? round((used * 1000) / dist, 1) : null,
+    },
+    last_30d: {
+      distance_km: round(dist30, 1),
+      drives: d30.length,
+      energy_added_kwh: round(c30.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0), 1),
+      cost: sumOrNull(c30.map((c) => c.cost)),
+      efficiency_wh_km: dist30 > 0 ? round((used30 * 1000) / dist30, 1) : null,
+    },
+    last_drive: ds.at(-1) ?? null,
+    last_charge: cs.at(-1) ?? null,
+  }
+}
+
+// ---------------------------------------------------------------- heatmap
+const heatCache = new Map<string, Heatmap>()
+function heatmap(url: URL): Heatmap | Response {
+  const resolution = Number(url.searchParams.get('resolution') ?? settings.app.heatmap_default_resolution)
+  if (!Number.isInteger(resolution) || resolution < 6 || resolution > 11) return err(400, 'bad_request', 'resolution must be 6..11')
+  const metric = url.searchParams.get('metric') === 'efficiency' ? 'efficiency' : 'energy'
+  const key = url.search
+  const hit = heatCache.get(key)
+  if (hit) return hit
+  const r = range(url)
+  const idsParam = url.searchParams.get('drive_ids')
+  const ids = idsParam ? new Set(idsParam.split(',').map(Number).filter(Number.isFinite)) : null
+  const selected = drives.filter((d) => (ids ? ids.has(d.summary.id) : inRange(d.summary.start_date, r)))
+  const cells = new Map<string, HeatCell>()
+  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity
+  for (const d of selected) {
+    const path = drivePath(d.summary.id)
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1]
+      const b = path[i]
+      const dtS = (b[2] - a[2]) / 1000
+      const km = haversineKm(a[0], a[1], b[0], b[1])
+      if (dtS <= 0 || dtS > 60 || km > 2) continue
+      const p = ((a[4] ?? 0) + (b[4] ?? 0)) / 2
+      const kwh = (p * dtS) / 3600
+      const lat = (a[0] + b[0]) / 2
+      const lon = (a[1] + b[1]) / 2
+      const h = latLngToCell(lat, lon, resolution)
+      const c = cells.get(h) ?? { h3: h, kwh: 0, regen_kwh: 0, km: 0, wh_per_km: null, samples: 0 }
+      if (kwh >= 0) c.kwh += kwh
+      else c.regen_kwh += -kwh
+      c.km += km
+      c.samples++
+      cells.set(h, c)
+      if (lon < minLon) minLon = lon
+      if (lon > maxLon) maxLon = lon
+      if (lat < minLat) minLat = lat
+      if (lat > maxLat) maxLat = lat
+    }
+  }
+  let maxKwh = 0
+  let maxWh: number | null = null
+  const out: HeatCell[] = []
+  for (const c of cells.values()) {
+    c.wh_per_km = c.km > 0.05 ? round(((c.kwh - c.regen_kwh) * 1000) / c.km, 1) : null
+    c.kwh = round(c.kwh, 4)
+    c.regen_kwh = round(c.regen_kwh, 4)
+    c.km = round(c.km, 3)
+    if (c.kwh > maxKwh) maxKwh = c.kwh
+    if (c.wh_per_km != null && (maxWh == null || c.wh_per_km > maxWh)) maxWh = c.wh_per_km
+    out.push(c)
+  }
+  const result: Heatmap = {
+    resolution,
+    metric,
+    cells: out,
+    max_kwh: maxKwh,
+    max_wh_per_km: maxWh,
+    drives: selected.length,
+    bounds: out.length ? [round(minLon, 6), round(minLat, 6), round(maxLon, 6), round(maxLat, 6)] : null,
+  }
+  heatCache.set(key, result)
+  return result
+}
+
+// ---------------------------------------------------------------- geofence helpers
+function validateGeofence(b: Partial<GeofenceInput> | null): GeofenceInput | Response {
+  if (!b || typeof b.name !== 'string' || !b.name.trim()) return err(400, 'validation', 'name is required')
+  if (typeof b.latitude !== 'number' || typeof b.longitude !== 'number' || Math.abs(b.latitude) > 90 || Math.abs(b.longitude) > 180)
+    return err(400, 'validation', 'invalid coordinates')
+  if (typeof b.radius !== 'number' || b.radius < 10 || b.radius > 5000) return err(400, 'validation', 'radius must be 10..5000 m')
+  if (b.billing_type !== 'per_kwh' && b.billing_type !== 'per_minute') return err(400, 'validation', 'invalid billing_type')
+  return {
+    name: b.name.trim(),
+    latitude: b.latitude,
+    longitude: b.longitude,
+    radius: b.radius,
+    billing_type: b.billing_type,
+    cost_per_unit: typeof b.cost_per_unit === 'number' ? b.cost_per_unit : null,
+    session_fee: typeof b.session_fee === 'number' ? b.session_fee : null,
+  }
+}
+const inside = (g: { latitude: number; longitude: number; radius: number }, lat: number | null, lon: number | null) =>
+  lat != null && lon != null && haversineKm(g.latitude, g.longitude, lat, lon) * 1000 <= g.radius
+
+/** Mirror backend membership rules: clear rows no longer inside, set unassigned rows now inside. */
+function reassign(g: Geofence, mode: 'create' | 'update' | 'delete') {
+  const apply = (p: DriveSummary['start']) => {
+    if (mode === 'delete') {
+      if (p.geofence_id === g.id) Object.assign(p, { geofence_id: null, geofence_name: null })
+      return
+    }
+    const isIn = inside(g, p.latitude, p.longitude)
+    if (p.geofence_id === g.id && !isIn) Object.assign(p, { geofence_id: null, geofence_name: null })
+    else if (p.geofence_id === g.id) p.geofence_name = g.name
+    else if (p.geofence_id == null && isIn) Object.assign(p, { geofence_id: g.id, geofence_name: g.name })
+  }
+  for (const d of drives) {
+    apply(d.summary.start)
+    apply(d.summary.end)
+  }
+  for (const c of charges) apply(c.summary.place)
+  refreshGeofenceStats()
+  heatCache.clear()
+}
+
+function impact(b: GeofenceInput & { id?: number }): GeofenceImpact {
+  const ch = charges.filter((c) => inside(b, c.summary.place.latitude, c.summary.place.longitude)).length
+  return {
+    charges_matched: ch,
+    drives_start_matched: drives.filter((d) => inside(b, d.summary.start.latitude, d.summary.start.longitude)).length,
+    drives_end_matched: drives.filter((d) => inside(b, d.summary.end.latitude, d.summary.end.longitude)).length,
+    overlaps: geofences
+      .filter((g) => g.id !== b.id && haversineKm(g.latitude, g.longitude, b.latitude, b.longitude) * 1000 < g.radius + b.radius)
+      .map((g) => ({ id: g.id, name: g.name })),
+    charges_cost_recalculable: ch,
+  }
+}
+
+// ---------------------------------------------------------------- departure
+function defaultPlan(): DeparturePlan {
+  let tz = 'UTC'
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    /* ignore */
+  }
+  // Demo: enabled weekday plan so the planner has something to show.
+  return { car_id: car.id, enabled: true, time: '07:30', days: [1, 2, 3, 4, 5], timezone: tz, target_soc: 90 }
+}
+
+// ---------------------------------------------------------------- handlers
+async function json<T>(request: Request): Promise<T | null> {
+  try {
+    return (await request.json()) as T
+  } catch {
+    return null
+  }
+}
+
+export const handlers = [
+  http.get(`${API}/health`, async () => {
+    await latency()
+    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock' })
+  }),
+  http.get(`${API}/auth/me`, () => HttpResponse.json(ME)),
+  http.post(`${API}/auth/login`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const b = await json<{ password?: string }>(request)
+    if (!b?.password) return err(401, 'unauthorized', 'Wrong password')
+    return HttpResponse.json(ME)
+  }),
+  http.post(`${API}/auth/logout`, ({ request }) => csrf(request) ?? new HttpResponse(null, { status: 204 })),
+
+  http.get(`${API}/settings`, async () => {
+    await latency()
+    return HttpResponse.json(settings)
+  }),
+  http.put(`${API}/settings`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const b = (await json<Partial<AppSettings>>(request)) ?? {}
+    if (b.currency !== undefined && !/^[A-Z]{3}$/.test(b.currency)) return err(400, 'validation', 'currency must be ISO 4217')
+    if (b.heatmap_default_resolution !== undefined && !(Number.isInteger(b.heatmap_default_resolution) && b.heatmap_default_resolution >= 6 && b.heatmap_default_resolution <= 11))
+      return err(400, 'validation', 'heatmap_default_resolution must be 6..11')
+    if (b.theme !== undefined && !['system', 'dark', 'light'].includes(b.theme)) return err(400, 'validation', 'invalid theme')
+    Object.assign(settings.app, b)
+    await latency()
+    return HttpResponse.json(settings)
+  }),
+  http.get(`${API}/map/config`, () =>
+    HttpResponse.json({
+      // Dev-only basemap served by the Vite middleware when APERTURE_DEV_PMTILES is set.
+      pmtiles_url: import.meta.env.VITE_DEV_PMTILES || null,
+      attribution: import.meta.env.VITE_DEV_PMTILES ? '© OpenStreetMap · Protomaps' : null,
+    }),
+  ),
+
+  http.get(`${API}/cars`, async () => {
+    await latency()
+    return HttpResponse.json([car])
+  }),
+  http.get(`${API}/cars/:id/state`, async ({ params }) => {
+    await latency()
+    return carGuard(params.id) ?? HttpResponse.json(liveStateAt())
+  }),
+  http.get(`${API}/cars/:id/summary`, async ({ params }) => {
+    await latency()
+    return carGuard(params.id) ?? HttpResponse.json(summary())
+  }),
+  http.get(`${API}/cars/:id/departure`, async ({ params }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    if (!departurePlans.has(car.id)) departurePlans.set(car.id, defaultPlan())
+    return HttpResponse.json(departurePlans.get(car.id))
+  }),
+  http.put(`${API}/cars/:id/departure`, async ({ params, request }) => {
+    const bad = csrf(request) ?? carGuard(params.id)
+    if (bad) return bad
+    const b = await json<Partial<DeparturePlan>>(request)
+    if (!b) return err(400, 'validation', 'invalid body')
+    if (typeof b.enabled !== 'boolean') return err(400, 'validation', 'enabled must be boolean')
+    if (typeof b.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.time)) return err(400, 'validation', 'time must be HH:MM')
+    if (!Array.isArray(b.days) || b.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return err(400, 'validation', 'days must be 0..6')
+    if (b.target_soc != null && !(Number.isInteger(b.target_soc) && b.target_soc >= 1 && b.target_soc <= 100))
+      return err(400, 'validation', 'target_soc must be 1..100')
+    const plan: DeparturePlan = {
+      car_id: car.id,
+      enabled: b.enabled,
+      time: b.time,
+      days: [...new Set(b.days)].sort(),
+      timezone: typeof b.timezone === 'string' && b.timezone ? b.timezone : 'UTC',
+      target_soc: b.target_soc ?? null,
+    }
+    departurePlans.set(car.id, plan)
+    await latency()
+    return HttpResponse.json(plan)
+  }),
+
+  sse<{ state: LiveEvent }>(`${API}/stream`, ({ client, request }) => {
+    const send = () => {
+      try {
+        client.send({ event: 'state', data: { type: 'state', car_id: car.id, state: liveStateAt() } })
+      } catch {
+        stop()
+      }
+    }
+    const timer = setInterval(send, TICK_MS)
+    const stop = () => clearInterval(timer)
+    request.signal.addEventListener('abort', stop, { once: true })
+    setTimeout(send, 50)
+  }),
+
+  http.get(`${API}/cars/:id/drives/stats`, async ({ params, request }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    const url = new URL(request.url)
+    const r = range(url)
+    return HttpResponse.json(driveStats(drives.map((d) => d.summary).filter((d) => inRange(d.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
+  }),
+  http.get(`${API}/cars/:id/drives`, async ({ params, request }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    const url = new URL(request.url)
+    const r = range(url)
+    const gid = url.searchParams.get('geofence_id')
+    const list = driveList().filter(
+      (d) => inRange(d.start_date, r) && (gid == null || d.start.geofence_id === Number(gid) || d.end.geofence_id === Number(gid)),
+    )
+    return HttpResponse.json(paginate(list, url))
+  }),
+  http.get(`${API}/drives/:id`, async ({ params }) => {
+    await latency()
+    const d = driveDetail(Number(params.id))
+    return d ? HttpResponse.json(d) : err(404, 'not_found', 'Drive not found')
+  }),
+
+  http.get(`${API}/cars/:id/charges/stats`, async ({ params, request }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    const url = new URL(request.url)
+    const r = range(url)
+    return HttpResponse.json(chargeStats(charges.map((c) => c.summary).filter((c) => inRange(c.start_date, r)), parseBucket(url.searchParams.get('bucket'))))
+  }),
+  http.get(`${API}/cars/:id/charges`, async ({ params, request }) => {
+    await latency()
+    const g = carGuard(params.id)
+    if (g) return g
+    const url = new URL(request.url)
+    const r = range(url)
+    const gid = url.searchParams.get('geofence_id')
+    const kind = url.searchParams.get('kind')
+    const list = chargeList().filter(
+      (c) => inRange(c.start_date, r) && (gid == null || c.place.geofence_id === Number(gid)) && (kind == null || c.kind === kind),
+    )
+    return HttpResponse.json(paginate(list, url))
+  }),
+  http.get(`${API}/charges/:id`, async ({ params }) => {
+    await latency()
+    const c = chargeDetail(Number(params.id))
+    return c ? HttpResponse.json(c) : err(404, 'not_found', 'Charge not found')
+  }),
+  http.patch(`${API}/charges/:id`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const rec = charges[Number(params.id) - 1]
+    if (!rec) return err(404, 'not_found', 'Charge not found')
+    const b = await json<{ cost?: unknown }>(request)
+    if (!b || !('cost' in b) || (b.cost !== null && (typeof b.cost !== 'number' || b.cost < 0 || !Number.isFinite(b.cost))))
+      return err(400, 'validation', 'cost must be a non-negative number or null')
+    const cost = b.cost === null ? null : round(b.cost as number, 2)
+    rec.summary.cost = cost
+    rec.summary.cost_per_kwh = cost != null && rec.summary.energy_added_kwh ? round(cost / rec.summary.energy_added_kwh, 3) : null
+    await latency()
+    return HttpResponse.json(rec.summary)
+  }),
+
+  http.get(`${API}/geofences`, async () => {
+    await latency()
+    return HttpResponse.json(geofences)
+  }),
+  http.post(`${API}/geofences/impact`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const b = await json<GeofenceInput & { id?: number }>(request)
+    const v = validateGeofence(b)
+    if (v instanceof Response) return v
+    await latency()
+    return HttpResponse.json(impact({ ...v, id: b?.id }))
+  }),
+  http.post(`${API}/geofences/:id/recalculate-costs`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const g = geofences.find((f) => f.id === Number(params.id))
+    if (!g) return err(404, 'not_found', 'Geofence not found')
+    const b = (await json<{ dry_run?: boolean; only_empty?: boolean }>(request)) ?? {}
+    const dry = b.dry_run !== false
+    const onlyEmpty = !!b.only_empty
+    const targets = charges.filter((c) => c.summary.place.geofence_id === g.id && (!onlyEmpty || c.summary.cost == null))
+    const sample: RecalcResult['sample'] = []
+    let before = 0, after = 0, anyBefore = false, anyAfter = false, updated = 0
+    for (const c of targets) {
+      const prev = c.summary.cost
+      const next = computeCost(c.summary, g)
+      if (prev != null) { before += prev; anyBefore = true }
+      if (next != null) { after += next; anyAfter = true }
+      if (prev !== next) {
+        updated++
+        if (sample.length < 10) sample.push({ charge_id: c.summary.id, before: prev, after: next })
+        if (!dry) {
+          c.summary.cost = next
+          c.summary.cost_per_kwh = next != null && c.summary.energy_added_kwh ? round(next / c.summary.energy_added_kwh, 3) : null
+        }
+      }
+    }
+    await delay(400 + Math.random() * 300)
+    const res: RecalcResult = {
+      dry_run: dry,
+      charges_updated: updated,
+      total_cost_before: anyBefore ? round(before) : null,
+      total_cost_after: anyAfter ? round(after) : null,
+      sample,
+    }
+    return HttpResponse.json(res)
+  }),
+  http.post(`${API}/geofences`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const v = validateGeofence(await json<GeofenceInput>(request))
+    if (v instanceof Response) return v
+    const now = new Date().toISOString()
+    const g: Geofence = { ...v, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 } }
+    geofences.push(g)
+    reassign(g, 'create')
+    await latency()
+    return HttpResponse.json(g, { status: 201 })
+  }),
+  http.put(`${API}/geofences/:id`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const g = geofences.find((f) => f.id === Number(params.id))
+    if (!g) return err(404, 'not_found', 'Geofence not found')
+    const v = validateGeofence(await json<GeofenceInput>(request))
+    if (v instanceof Response) return v
+    Object.assign(g, v, { updated_at: new Date().toISOString() })
+    reassign(g, 'update')
+    await latency()
+    return HttpResponse.json(g)
+  }),
+  http.delete(`${API}/geofences/:id`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const i = geofences.findIndex((f) => f.id === Number(params.id))
+    if (i < 0) return err(404, 'not_found', 'Geofence not found')
+    const [g] = geofences.splice(i, 1)
+    reassign(g, 'delete')
+    await latency()
+    return new HttpResponse(null, { status: 204 })
+  }),
+
+  http.get(`${API}/cars/:id/heatmap`, async ({ params, request }) => {
+    const g = carGuard(params.id)
+    if (g) return g
+    await latency()
+    const res = heatmap(new URL(request.url))
+    return res instanceof Response ? res : HttpResponse.json(res)
+  }),
+]

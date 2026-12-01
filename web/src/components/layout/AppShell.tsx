@@ -1,0 +1,72 @@
+import { Link, useRouterState } from '@tanstack/react-router'
+import { Search } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { cn } from '@/lib/utils'
+import { NAV } from './nav'
+import { CarSelector } from './CarSelector'
+import { ThemeToggle } from './ThemeToggle'
+import { CommandPalette } from './CommandPalette'
+
+const navGlass = 'bg-nav backdrop-blur-[20px] backdrop-saturate-[180%]'
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to))
+
+  return (
+    <div className="flex min-h-full flex-col">
+      <header className={cn('sticky top-0 z-30 h-[52px] border-b border-line', navGlass)}>
+        <div className="mx-auto grid h-full max-w-[1200px] grid-cols-[1fr_auto] items-center md:grid-cols-[1fr_auto_1fr] gap-4 px-5">
+          <div className="min-w-0">
+            <CarSelector />
+          </div>
+          <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
+            {NAV.map((n) => (
+              <Link
+                key={n.to}
+                to={n.to}
+                className={cn(
+                  'rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-200',
+                  isActive(n.to) ? 'bg-sunken text-fg' : 'text-muted hover:text-fg',
+                )}
+              >
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="flex items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="grid size-9 place-items-center rounded-full text-muted transition-colors hover:bg-sunken hover:text-fg"
+              aria-label="Search (⌘K)"
+              title="Search (⌘K)"
+            >
+              <Search className="size-[18px]" />
+            </button>
+            <ThemeToggle />
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-[1200px] flex-1 px-5 pb-28 pt-8 md:pb-20 md:pt-12">{children}</main>
+
+      {/* Phone tab bar */}
+      <nav className={cn('pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-line md:hidden', navGlass)} aria-label="Main">
+        <div className="grid grid-cols-6">
+          {NAV.map((n) => {
+            const active = isActive(n.to)
+            return (
+              <Link key={n.to} to={n.to} className={cn('flex flex-col items-center gap-0.5 pb-1.5 pt-2 text-[10px] font-medium', active ? 'text-accent' : 'text-subtle')}>
+                <n.icon className="size-[22px]" strokeWidth={active ? 2 : 1.6} />
+                {n.short}
+              </Link>
+            )
+          })}
+        </div>
+      </nav>
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+    </div>
+  )
+}

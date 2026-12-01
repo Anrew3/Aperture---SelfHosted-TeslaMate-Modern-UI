@@ -1,0 +1,41 @@
+import { ChevronDown } from 'lucide-react'
+import * as DM from '@radix-ui/react-dropdown-menu'
+import { useApp } from '@/hooks/app'
+import { cn } from '@/lib/utils'
+import type { Car } from '@/api/types'
+
+export const carLabel = (c: Car | undefined) => c?.name ?? (c ? `Car ${c.id}` : 'No car')
+export const carSub = (c: Car | undefined) => [c?.model ? `Model ${c.model}` : null, c?.trim_badging].filter(Boolean).join(' · ')
+
+export function CarSelector() {
+  const { cars, car, setCarId } = useApp()
+  const inner = (
+    <span className="flex min-w-0 items-baseline gap-2 text-sm">
+      <span className="truncate font-semibold">{carLabel(car)}</span>
+      <span className="hidden truncate text-muted lg:inline">{carSub(car)}</span>
+    </span>
+  )
+  if (cars.length <= 1) return inner
+  return (
+    <DM.Root>
+      <DM.Trigger className="flex max-w-full items-center gap-1 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30">
+        {inner}
+        <ChevronDown className="size-4 text-muted" />
+      </DM.Trigger>
+      <DM.Portal>
+        <DM.Content align="start" sideOffset={6} className="z-50 min-w-56 rounded-[14px] bg-popover p-1.5 shadow-pop">
+          {cars.map((c) => (
+            <DM.Item
+              key={c.id}
+              onSelect={() => setCarId(c.id)}
+              className={cn('flex cursor-pointer flex-col rounded-[10px] px-3 py-2 outline-none data-[highlighted]:bg-elev', c.id === car?.id && 'text-accent')}
+            >
+              <span className="text-sm font-medium">{carLabel(c)}</span>
+              <span className="text-xs text-subtle">{carSub(c)}</span>
+            </DM.Item>
+          ))}
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
+  )
+}

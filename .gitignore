@@ -13,3 +13,6 @@
 *.key
 *.pem
 secrets/
+
+# agent tooling
+.claude/
