@@ -140,7 +140,7 @@ export function DemoControls() {
             </P.Close>
           </div>
 
-          <Section title="Car" hint="Live cycles through charging, driving and parking.">
+          <Section title="Car" hint="Parked at Home and charging. Only Driving and Navigating move the car.">
             <Chips label="Car phase" value={st.phase} options={DEMO_PHASES} onChange={(phase) => change({ type: 'phase', phase })} />
           </Section>
 
