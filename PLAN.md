@@ -150,9 +150,10 @@ The backend stays **100% Rust**. There is no Node at runtime; Node is only used 
 Pro plan, 3,000 requests per day, at most 2 concurrent) fills in a charge's price when **neither TeslaMate nor a geofence** provides one.
 
 - **Egress: opt-in, backend only.** Only the Rust backend calls `dcfctracker.com`, and only after a key is entered.
-  The browser and CSP stay `'self'`. The key lives in `aperture.settings` and is never returned to the UI
-  (the UI only sees `configured: true` and the last 4 characters), never logged, and never in the repo.
-- **Settings:** `dcfc.enabled`, `dcfc.api_key` (write-only), `dcfc.mode` = `suggest` ("Recommended, confirm price")
+  The browser and CSP stay `'self'`. The key comes from env `APERTURE_DCFC_API_KEY` or, when entered in the UI, from
+  `$APERTURE_STATE_DIR/secrets.env` (a 0600 env-style file on a small state volume; never the database). It is never
+  returned to the UI (only `configured`, `source` and the last 4 characters), never logged, and never in the repo.
+- **Settings:** `dcfc.enabled`, `api_key` (write-only, to `secrets.env`), `dcfc.mode` = `suggest` ("Recommended, confirm price")
   | `auto` (write the cost directly), and `dcfc.use_member_rate` (the Tesla vehicle rate at Superchargers).
 - **Matching** (`backend/src/dcfc/`):
   1. Take each DC session with `cost IS NULL` and no priced geofence.
@@ -161,15 +162,16 @@ Pro plan, 3,000 requests per day, at most 2 concurrent) fills in a charge's pric
   4. Fetch `GET /stations/{id}` and pick the `priceHistory` snapshot whose `capturedAt` is nearest **before** the session start, falling back to the current `pricing`.
   5. Resolve time-of-use with `schedule` and the site `timeZone`.
   6. Cost = rate × max(energy_used, energy_added) for `kWh`, or rate × duration for `minute`, plus `sessionFee`.
-- **Storage:** `aperture.dcfc_stations` (cache), and `aperture.price_suggestions(charge_id, station_id, unit, rate,
-  cost, captured_at, status pending|accepted|rejected|auto)`.
+- **Storage:** `aperture.dcfc_stations` + `aperture.dcfc_searches` (24 h cache), `aperture.dcfc_attempts` (retry
+  bookkeeping), and `aperture.price_suggestions(charge_id, station_id, station_name, network, distance_m, unit, rate,
+  session_fee, cost, price_captured_at, status pending|accepted|rejected|auto|undone, created_at)`.
   - In `auto` mode the backend writes `charging_processes.cost`, marks the suggestion `auto`, and can undo it.
   - In `suggest` mode the UI shows a "Recommended: $x.xx, confirm" chip with the station, network and price date.
 - **Quota-aware sync:** a background job runs only for new sessions plus a nightly retry, with one request at a time. It honours
   `Retry-After` and `X-RateLimit-Remaining`, uses `/usage` (which doesn't count against the quota) for the settings page, and caches stations for 24 h.
 - **Prices are USD.** Auto mode is disabled unless the app currency is USD; otherwise prices are shown as a hint only.
 - **Attribution:** the UI shows "Prices: DCFC Tracker". Each user brings their own key, as its terms require.
-- **Endpoints (to be added to API.md):** `GET/PUT /api/v1/integrations/dcfc`, `POST /api/v1/integrations/dcfc/test`,
+- **Endpoints (see API.md; implemented):** `GET/PUT /api/v1/integrations/dcfc`, `POST /api/v1/integrations/dcfc/test`,
   `GET /api/v1/charges/:id/price-suggestion`, `POST /api/v1/charges/:id/price-suggestion/{accept|reject}`,
   and `ChargeSummary.cost_source: "teslamate"|"geofence"|"manual"|"dcfc"|null`.
 

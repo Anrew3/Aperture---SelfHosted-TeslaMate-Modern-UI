@@ -16,14 +16,18 @@ COPY --from=web /src/web/dist web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/backend/target \
     cd backend && cargo build --release --locked \
-    && cp target/release/aperture /aperture
+    && cp target/release/aperture /aperture \
+    && mkdir -p /state-empty
 
 # ---- 3. Runtime ----------------------------------------------------------
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=api /aperture /usr/local/bin/aperture
+# Writable state (secrets.env for keys entered in Settings), owned by the app user.
+COPY --from=api --chown=nonroot:nonroot /state-empty /data/state
 USER nonroot:nonroot
 ENV APERTURE_BIND=127.0.0.1:8080 \
     APERTURE_TILES_DIR=/data/tiles \
+    APERTURE_STATE_DIR=/data/state \
     RUST_LOG=info
-VOLUME ["/data/tiles"]
+VOLUME ["/data/tiles", "/data/state"]
 ENTRYPOINT ["/usr/local/bin/aperture"]

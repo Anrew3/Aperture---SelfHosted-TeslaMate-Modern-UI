@@ -13,6 +13,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { PageHeader } from '@/components/common/PageHeader'
+import { RecommendedChip } from '@/components/charging/PriceSuggestion'
+import { recommendedChip } from '@/lib/dcfc'
 import { BucketTabs, PresetTabs, bucketLabel, defaultBucket } from '@/components/common/RangeControls'
 import { InfiniteSentinel } from '@/components/common/InfiniteSentinel'
 import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
@@ -292,7 +294,10 @@ function SessionRow({ c, units }: { c: ChargeSummary; units: Units }) {
           </div>
         </div>
         <div className="shrink-0 text-right tabular">
-          <div className="text-sm font-semibold">{free ? <span className="text-ok">Free</span> : money(c.cost, units.currency)}</div>
+          <div className="flex items-center justify-end gap-2 text-sm font-semibold">
+            <RecommendedChip c={c} />
+            {recommendedChip(c) ? null : free ? <span className="text-ok">Free</span> : money(c.cost, units.currency)}
+          </div>
           <div className="text-xs text-subtle">
             {fmt.kwh(c.energy_added_kwh)}
             <span className="hidden sm:inline"> · {c.cost_per_kwh != null ? moneyPerKwh(c.cost_per_kwh, units.currency) : ''}</span>

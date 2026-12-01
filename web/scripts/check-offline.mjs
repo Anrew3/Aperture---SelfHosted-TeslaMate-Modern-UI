@@ -11,6 +11,8 @@ const ALLOW = [
   /^https?:\/\/github\.com\//,
   /^https?:\/\/(www\.)?(openstreetmap|protomaps|maplibre|mapbox|deck\.gl|echarts\.apache|gsap|reactjs|react|tanstack|radix-ui|lucide|mswjs|fb\.me|developer\.mozilla|tc39|spdx|opensource|apache|jsperf|webpack|npmjs|cmdk|xmlpull|ns\.adobe|purl|json-schema|tailwindcss)\./,
   /^https?:\/\/(localhost|127\.0\.0\.1)/,
+  // attribution/outbound links only (CSP connect-src 'self' blocks any fetch)
+  /^https:\/\/dcfctracker\.com(\/|$)/,
 ]
 const found = new Map()
 function walk(d) {

@@ -22,7 +22,8 @@ INSERT INTO addresses (id, display_name, latitude, longitude, name, house_number
   (2, 'Ferry Building, San Francisco, CA, USA', 37.795500, -122.393700, 'Ferry Building', NULL, 'The Embarcadero', 'San Francisco', 'California', 'USA', now(), now(), 2, 'node'),
   (3, '1 Example Street, San Francisco, CA, USA', 37.768000, -122.392000, NULL, '1', 'Example Street', 'San Francisco', 'California', 'USA', now(), now(), 3, 'way'),
   (4, 'Golden Gate Park, San Francisco, CA, USA', 37.769400, -122.486200, 'Golden Gate Park', NULL, NULL, 'San Francisco', 'California', 'USA', now(), now(), 4, 'way'),
-  (5, '2 Sample Avenue, San Francisco, CA, USA', 37.783800, -122.406000, NULL, '2', 'Sample Avenue', 'San Francisco', 'California', 'USA', now(), now(), 5, 'way');
+  (5, '2 Sample Avenue, San Francisco, CA, USA', 37.783800, -122.406000, NULL, '2', 'Sample Avenue', 'San Francisco', 'California', 'USA', now(), now(), 5, 'way'),
+  (6, '3 Demo Plaza, San Francisco, CA, USA', 37.770100, -122.387000, 'Demo Plaza', '3', 'Demo Plaza', 'San Francisco', 'California', 'USA', now(), now(), 6, 'way');
 
 INSERT INTO geofences (id, name, latitude, longitude, radius, inserted_at, updated_at, cost_per_unit, session_fee, billing_type) VALUES
   (1, 'Home',        37.779300, -122.419300, 60,  '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.3000, NULL, 'per_kwh'),
@@ -30,7 +31,7 @@ INSERT INTO geofences (id, name, latitude, longitude, radius, inserted_at, updat
   (3, 'Supercharger SoMa', 37.783800, -122.406000, 50, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.4800, NULL, 'per_kwh'),
   (4, 'Fast Charger Dogpatch', 37.768000, -122.392000, 50, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.2600, 1.00, 'per_minute');
 SELECT setval('geofences_id_seq', 4);
-SELECT setval('addresses_id_seq', 5);
+SELECT setval('addresses_id_seq', 6);
 SELECT setval('car_settings_id_seq', 1);
 SELECT setval('cars_id_seq', 1);
 
@@ -157,11 +158,13 @@ SELECT pg_temp.make_drive('2026-11-12 17:00:00', 37.77930, -122.41930, 37.78380,
 SELECT pg_temp.make_drive('2026-11-20 18:00:00', 37.78380, -122.40600, 37.76940, -122.48620, 140, 90, 5, 4, 11900.0, 6.0);
 
 -- Charges: home AC (priced per kWh), free Tesla Supercharger (DC), third-party
--- DC per minute (cost not yet calculated), and an AC session at an unknown place.
+-- DC per minute (cost not yet calculated), an AC session at an unknown place, and a
+-- third-party DC session with no geofence and no cost (the DCFC Tracker fallback case).
 SELECT pg_temp.make_charge('2026-10-04 22:00:00', 37.77931, -122.41929, 1, 180, 35, 80, 11, 3, 230, 16, false, NULL, NULL, 12.0);
 SELECT pg_temp.make_charge('2026-11-12 17:10:00', 37.78381, -122.40601, 5, 22, 45, 90, 150, NULL, NULL, NULL, true, 'Tesla', 'Tesla', 11.0);
 SELECT pg_temp.make_charge('2026-11-18 12:00:00', 37.76801, -122.39201, 3, 30, 20, 75, 120, NULL, NULL, NULL, true, 'Electrify America', 'Combo', 15.0);
 SELECT pg_temp.make_charge('2026-11-25 09:00:00', 37.76000, -122.43000, NULL, 60, 60, 72, 7, 1, 240, 30, false, NULL, NULL, 10.0);
+SELECT pg_temp.make_charge('2026-11-08 18:00:00', 37.77010, -122.38700, 6, 26, 30, 80, 150, NULL, NULL, NULL, true, 'Electrify America', 'Combo', 13.0);
 
 -- Costs as TeslaMate would have stored them on completion.
 UPDATE charging_processes SET cost = round(0.30 * GREATEST(charge_energy_used, charge_energy_added), 2) WHERE geofence_id = 1;

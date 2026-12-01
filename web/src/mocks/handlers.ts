@@ -1,13 +1,13 @@
 import { delay, http, HttpResponse, sse } from 'msw'
 import { latLngToCell } from 'h3-js'
 import type {
-  AppSettings, Bucket, CarSummary, ChargeStats, ChargeSummary, DeparturePlan, DriveStats, DriveSummary, Geofence,
-  GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Page, RecalcResult,
+  AppSettings, Bucket, CarSummary, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
+  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, HeatCell, Heatmap, LiveEvent, Page, RecalcResult,
 } from '@/api/types'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import {
-  car, charges, chargeDetail, computeCost, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
-  haversineKm, liveStateAt, odometerKm, refreshGeofenceStats, settings, TICK_MS,
+  car, charges, chargeDetail, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
+  haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
 
 const API = '/api/v1'
@@ -354,6 +354,38 @@ function defaultPlan(): DeparturePlan {
   return { car_id: car.id, enabled: true, time: '07:30', days: [1, 2, 3, 4, 5], timezone: tz, target_soc: 90 }
 }
 
+// ---------------------------------------------------------------- DCFC mock state
+const dcfcQuota: NonNullable<DcfcStatus['quota']> = {
+  limit: 3000,
+  remaining: 2958,
+  reset_at: new Date(Math.ceil(Date.now() / 86_400_000) * 86_400_000).toISOString(),
+  plan: 'pro',
+  updated_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+}
+let dcfcLastSync: string | null = new Date(Date.now() - 12 * 60_000).toISOString()
+function dcfcView() {
+  const usd = settings.app.currency.toUpperCase() === 'USD'
+  return {
+    ...dcfcSettings,
+    currency: settings.app.currency,
+    auto_available: usd,
+    effective_mode: dcfcSettings.mode === 'auto' && usd ? 'auto' : 'suggest',
+  }
+}
+function dcfcStatus(): DcfcStatus {
+  const pending = [...priceSuggestions.values()].filter((s) => s.status === 'pending').length
+  return {
+    enabled: dcfcSettings.enabled,
+    configured: dcfcSettings.key.configured,
+    running: false,
+    last_sync: dcfcSettings.key.configured ? dcfcLastSync : null,
+    last_result: dcfcSettings.key.configured ? { processed: 1, suggested: 1, auto_applied: 0, unmatched: 0, errors: 0 } : null,
+    last_error: null,
+    pending,
+    quota: dcfcSettings.key.configured ? dcfcQuota : null,
+  }
+}
+
 // ---------------------------------------------------------------- handlers
 async function json<T>(request: Request): Promise<T | null> {
   try {
@@ -536,9 +568,102 @@ export const handlers = [
       return err(400, 'validation', 'cost must be a non-negative number or null')
     const cost = b.cost === null ? null : round(b.cost as number, 2)
     rec.summary.cost = cost
+    rec.summary.cost_source = cost == null ? null : 'manual'
     rec.summary.cost_per_kwh = cost != null && rec.summary.energy_added_kwh ? round(cost / rec.summary.energy_added_kwh, 3) : null
     await latency()
     return HttpResponse.json(rec.summary)
+  }),
+
+  // ---- DCFC Tracker (mock: never contacts dcfctracker.com)
+  http.get(`${API}/integrations/dcfc`, async () => {
+    await latency()
+    return HttpResponse.json(dcfcView())
+  }),
+  http.put(`${API}/integrations/dcfc`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const b = (await json<DcfcSettingsInput>(request)) ?? {}
+    if (b.api_key !== undefined && b.clear_key) return err(400, 'bad_request', 'send either api_key or clear_key, not both')
+    if (b.mode !== undefined && b.mode !== 'suggest' && b.mode !== 'auto') return err(422, 'bad_request', 'mode must be suggest or auto')
+    if (b.api_key !== undefined || b.clear_key) {
+      if (dcfcSettings.key.source === 'env') return err(409, 'key_set_via_env', 'The API key is set via the APERTURE_DCFC_API_KEY environment variable')
+      if (!dcfcSettings.key.writable) return err(409, 'state_not_writable', 'Mount a volume at /data/state to save keys from Settings, or set APERTURE_DCFC_API_KEY')
+      if (b.clear_key) dcfcSettings.key = { ...dcfcSettings.key, configured: false, source: null, last4: null }
+      else {
+        const k = String(b.api_key).trim()
+        if (!/^dcfc_[A-Za-z0-9_-]{7,195}$/.test(k)) return err(400, 'bad_request', 'a DCFC Tracker API key starts with dcfc_')
+        if (!dcfcSettings.key.configured && b.enabled === undefined) dcfcSettings.enabled = true
+        dcfcSettings.key = { ...dcfcSettings.key, configured: true, source: 'settings', last4: k.slice(-4) }
+      }
+    }
+    if (b.enabled !== undefined) dcfcSettings.enabled = b.enabled
+    if (b.mode !== undefined) dcfcSettings.mode = b.mode
+    if (b.use_member_rate !== undefined) dcfcSettings.use_member_rate = b.use_member_rate
+    await latency()
+    return HttpResponse.json(dcfcView())
+  }),
+  http.post(`${API}/integrations/dcfc/test`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    await latency()
+    if (!dcfcSettings.key.configured) return err(400, 'dcfc_not_configured', 'no DCFC Tracker API key is configured')
+    dcfcQuota.updated_at = new Date().toISOString()
+    return HttpResponse.json({ ok: true, plan: 'pro', limit: 3000, used: 3000 - (dcfcQuota.remaining ?? 0), remaining: dcfcQuota.remaining, resets_at: dcfcQuota.reset_at })
+  }),
+  http.get(`${API}/integrations/dcfc/status`, async () => {
+    await latency()
+    return HttpResponse.json(dcfcStatus())
+  }),
+  http.post(`${API}/integrations/dcfc/sync`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    if (!dcfcSettings.key.configured) return err(400, 'dcfc_not_configured', 'no DCFC Tracker API key is configured')
+    dcfcLastSync = new Date().toISOString()
+    await latency()
+    return HttpResponse.json(dcfcStatus(), { status: 202 })
+  }),
+  http.get(`${API}/charges/:id/price-suggestion`, async ({ params }) => {
+    await latency()
+    const s = priceSuggestions.get(Number(params.id))
+    return s ? HttpResponse.json(s) : err(404, 'not_found', 'no price suggestion for this charge')
+  }),
+  http.post(`${API}/charges/:id/price-suggestion/:action`, async ({ params, request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const id = Number(params.id)
+    const s = priceSuggestions.get(id)
+    const rec = charges[id - 1]
+    if (!s || !rec) return err(404, 'not_found', 'no price suggestion for this charge')
+    const c = rec.summary
+    const setCost = (v: number | null, source: ChargeSummary['cost_source']) => {
+      c.cost = v
+      c.cost_source = v == null ? null : source
+      c.cost_per_kwh = v != null && c.energy_added_kwh ? round(v / c.energy_added_kwh, 3) : null
+    }
+    switch (params.action) {
+      case 'accept':
+        if (!['pending', 'rejected', 'undone'].includes(s.status)) return err(409, 'invalid_status', `the suggestion is ${s.status}`)
+        if (c.cost != null) return err(409, 'cost_already_set', 'this session already has a cost; clear it first')
+        setCost(s.cost, 'dcfc')
+        Object.assign(s, { status: 'accepted', applied_cost: s.cost })
+        break
+      case 'reject':
+        if (!['pending', 'undone'].includes(s.status)) return err(409, 'invalid_status', `the suggestion is ${s.status}`)
+        s.status = 'rejected'
+        break
+      case 'undo':
+        if (!(s.status === 'accepted' || s.status === 'auto')) return err(409, 'invalid_status', `the suggestion is ${s.status}`)
+        if (c.cost !== s.applied_cost) return err(409, 'cost_changed', 'the cost was changed after it was applied; edit it manually instead')
+        setCost(null, null)
+        Object.assign(s, { status: 'undone', applied_cost: null })
+        break
+      default:
+        return err(404, 'not_found', 'unknown action')
+    }
+    s.updated_at = new Date().toISOString()
+    c.price_suggestion = { cost: s.cost, rate: s.rate, unit: s.unit, station_name: s.station_name, network: s.network, status: s.status }
+    await latency()
+    return HttpResponse.json(s)
   }),
 
   http.get(`${API}/geofences`, async () => {

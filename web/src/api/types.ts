@@ -202,7 +202,12 @@ export interface ChargeSummary {
   outside_temp_avg: number | null
   cost: number | null
   cost_per_kwh: number | null
+  /** where `cost` came from; null when there is no cost */
+  cost_source: CostSource | null
+  /** DCFC Tracker price suggestion (any status), if one exists */
+  price_suggestion: PriceSuggestionBrief | null
 }
+export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc'
 /** [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp] */
 export type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null]
 export interface ChargeDetail extends ChargeSummary {
@@ -333,4 +338,89 @@ export interface Page<T> {
 export interface ApiErrorBody {
   /** `auth_mode` is present on every 401 */
   error: { code: string; message: string; auth_mode?: AuthMode }
+}
+
+// ---------------------------------------------------------------- DCFC Tracker (prices are USD)
+export type SuggestionStatus = 'pending' | 'accepted' | 'rejected' | 'auto' | 'undone'
+export type PriceUnit = 'kWh' | 'minute'
+export interface PriceSuggestionBrief {
+  cost: number
+  rate: number
+  unit: PriceUnit
+  station_name: string
+  network: string | null
+  status: SuggestionStatus
+}
+export interface PriceSuggestion {
+  charge_id: number
+  station_id: string
+  station_name: string
+  network: string | null
+  /** https://dcfctracker.com/… only */
+  station_url: string | null
+  distance_m: number
+  unit: PriceUnit
+  rate: number
+  session_fee: number | null
+  cost: number
+  currency: 'USD'
+  member_rate: boolean
+  price_basis: 'history' | 'current'
+  price_captured_at: ISO | null
+  applied_cost: number | null
+  status: SuggestionStatus
+  created_at: ISO
+  updated_at: ISO
+}
+export type DcfcMode = 'suggest' | 'auto'
+export interface DcfcSettings {
+  enabled: boolean
+  mode: DcfcMode
+  /** auto only applies when the app currency is USD */
+  effective_mode: DcfcMode
+  use_member_rate: boolean
+  currency: string
+  auto_available: boolean
+  key: {
+    configured: boolean
+    source: 'env' | 'settings' | null
+    /** never the key itself */
+    last4: string | null
+    /** whether a key entered here can be saved (state dir writable) */
+    writable: boolean
+    state_dir: string
+  }
+}
+export interface DcfcSettingsInput {
+  enabled?: boolean
+  mode?: DcfcMode
+  use_member_rate?: boolean
+  /** write-only */
+  api_key?: string
+  clear_key?: true
+}
+export interface DcfcTestResult {
+  ok: true
+  plan: string
+  limit: number
+  used: number
+  remaining: number
+  resets_at: ISO | null
+}
+export interface DcfcRunResult {
+  processed: number
+  suggested: number
+  auto_applied: number
+  unmatched: number
+  errors: number
+}
+export interface DcfcStatus {
+  enabled: boolean
+  configured: boolean
+  running: boolean
+  last_sync: ISO | null
+  last_result: DcfcRunResult | null
+  last_error: string | null
+  pending: number
+  quota: { limit: number | null; remaining: number | null; reset_at: ISO | null; plan: string | null; updated_at: ISO | null } | null
 }

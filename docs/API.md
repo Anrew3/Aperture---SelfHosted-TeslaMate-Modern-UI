@@ -110,7 +110,13 @@ interface ChargeSummary {
   start_range_km: number | null; end_range_km: number | null;
   power_max_kw: number | null; outside_temp_avg: number | null;
   cost: number | null; cost_per_kwh: number | null;
+  cost_source: CostSource | null /* null when cost is null */;
+  price_suggestion: PriceSuggestionBrief | null /* DCFC Tracker suggestion, any status */;
 }
+// "teslamate": stored by TeslaMate (incl. free Supercharging) or imported; "geofence": the session's geofence has a tariff;
+// "manual": edited via PATCH /charges/:id; "dcfc": applied from a DCFC Tracker suggestion (accepted or auto).
+// manual/dcfc only while the stored cost still equals the value written.
+type CostSource = "teslamate" | "geofence" | "manual" | "dcfc";
 // Charge sample: [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]
 type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null];
 interface ChargeDetail extends ChargeSummary { samples: ChargePoint[] }
@@ -152,6 +158,37 @@ interface Heatmap { resolution: number; metric: "energy" | "efficiency"; cells: 
 interface MapConfig { pmtiles_url: string | null /* e.g. "/tiles/basemap.pmtiles" */; attribution: string | null }
 
 type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full snapshot each time (simple, small)
+
+// ---- DCFC Tracker price fallback (PLAN.md §5b). Prices are USD.
+type SuggestionStatus = "pending" | "accepted" | "rejected" | "auto" | "undone";
+interface PriceSuggestionBrief { cost: number; rate: number; unit: "kWh" | "minute"; station_name: string; network: string | null; status: SuggestionStatus }
+interface PriceSuggestion {
+  charge_id: number; station_id: string; station_name: string; network: string | null;
+  station_url: string | null /* https://dcfctracker.com/… only; for attribution links */;
+  distance_m: number /* session position → station, ≤ 150 */;
+  unit: "kWh" | "minute"; rate: number /* USD per unit */; session_fee: number | null; cost: number /* USD, 2 decimals */;
+  currency: "USD"; member_rate: boolean /* Tesla member (vehicle) rate used */;
+  price_basis: "history" | "current" /* priceHistory snapshot before the session, or current pricing */;
+  price_captured_at: ISO | null; applied_cost: number | null /* value written to the session (accepted/auto) */;
+  status: SuggestionStatus; created_at: ISO; updated_at: ISO;
+}
+interface DcfcSettings {
+  enabled: boolean; mode: "suggest" | "auto"; effective_mode: "suggest" | "auto" /* auto only when currency is USD */;
+  use_member_rate: boolean; currency: string; auto_available: boolean /* currency == "USD" */;
+  key: {
+    configured: boolean; source: "env" | "settings" | null; last4: string | null /* never the key itself */;
+    writable: boolean /* state dir writable: keys can be saved from Settings */; state_dir: string;
+  };
+}
+// PUT body (all optional): { enabled, mode, use_member_rate, api_key /* write-only */, clear_key: true }
+interface DcfcTestResult { ok: true; plan: string; limit: number; used: number; remaining: number; resets_at: ISO | null }
+interface DcfcRunResult { processed: number; suggested: number; auto_applied: number; unmatched: number; errors: number }
+interface DcfcStatus {
+  enabled: boolean; configured: boolean; running: boolean;
+  last_sync: ISO | null; last_result: DcfcRunResult | null; last_error: string | null;
+  pending: number /* suggestions waiting for accept/reject */;
+  quota: { limit: number | null; remaining: number | null; reset_at: ISO | null; plan: string | null; updated_at: ISO | null } | null;
+}
 ```
 
 ## Endpoints
@@ -177,7 +214,16 @@ type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full sna
 | GET | `/api/v1/cars/:id/charges` | `Page<ChargeSummary>` | `from,to,limit,cursor,geofence_id,kind` |
 | GET | `/api/v1/cars/:id/charges/stats` | `ChargeStats` | `from,to,bucket` |
 | GET | `/api/v1/charges/:id` | `ChargeDetail` | |
-| PATCH | `/api/v1/charges/:id` | `ChargeSummary` | body `{cost: number|null}` |
+| PATCH | `/api/v1/charges/:id` | `ChargeSummary` | body `{cost: number|null}`; marks `cost_source: "manual"` |
+| GET | `/api/v1/charges/:id/price-suggestion` | `PriceSuggestion` | 404 when none |
+| POST | `/api/v1/charges/:id/price-suggestion/accept` | `PriceSuggestion` | writes `cost` only if still NULL (else 409 `cost_already_set`); from pending/rejected/undone |
+| POST | `/api/v1/charges/:id/price-suggestion/reject` | `PriceSuggestion` | from pending/undone; never writes `cost` |
+| POST | `/api/v1/charges/:id/price-suggestion/undo` | `PriceSuggestion` | accepted/auto → `cost = NULL` only if it still equals `applied_cost` (else 409 `cost_changed`) |
+| GET | `/api/v1/integrations/dcfc` | `DcfcSettings` | never contains the key |
+| PUT | `/api/v1/integrations/dcfc` | `DcfcSettings` | body see `DcfcSettings`; key → `$APERTURE_STATE_DIR/secrets.env`; 409 `state_not_writable` / `key_set_via_env` |
+| POST | `/api/v1/integrations/dcfc/test` | `DcfcTestResult` | `GET /usage` upstream (not counted); 400 `dcfc_not_configured` / `dcfc_invalid_key` / `dcfc_plan_required`, 429 `dcfc_rate_limited`, 502 `dcfc_unavailable` |
+| GET | `/api/v1/integrations/dcfc/status` | `DcfcStatus` | |
+| POST | `/api/v1/integrations/dcfc/sync` | 202 `DcfcStatus` | starts a run now (new sessions + retries) in the background |
 | GET | `/api/v1/geofences` | `Geofence[]` | |
 | POST | `/api/v1/geofences` | `Geofence` | body `GeofenceInput`; assigns geofence to drives/charges whose position is inside and which have none |
 | PUT | `/api/v1/geofences/:id` | `Geofence` | body `GeofenceInput`; reassigns membership (clears rows no longer inside, sets rows now inside & unassigned) |
@@ -201,6 +247,23 @@ type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full sna
 - Cache headers: `/api/*` → `no-store` (SSE: `no-cache`); `index.html` / SPA fallback → `no-store`;
   hashed `/assets/*` → `public, max-age=31536000, immutable`; `/tiles/*` → `private, max-age=3600, no-transform`
   (Range-served, never compressed, never stored by shared caches).
+- DCFC Tracker (PLAN.md §5b):
+  - Key: env `APERTURE_DCFC_API_KEY` (source `env`, read-only in the UI) beats `$APERTURE_STATE_DIR/secrets.env`
+    (default `/data/state`; source `settings`). The file is a strict `KEY=VALUE` overlay, written atomically with mode 0600,
+    reloaded on save (no restart). The key is never stored in the database, returned, or logged; keys must match `dcfc_[A-Za-z0-9_-]+`.
+  - Only the backend calls `https://dcfctracker.com/api/v1`, and only when a key is configured; the CSP stays `'self'`.
+  - Matching: DC sessions (fast charger, or no AC phases) with `cost IS NULL`, finished, and no priced geofence. `GET /stations`
+    with a ±400 m bbox around the session (position rounded to 0.001°; cached 24 h), keep stations ≤ 150 m (haversine), rank by
+    distance (30 m buckets), then network ≈ `fast_charger_brand`/`fast_charger_type`, then `maxPowerKw ≥ peak`; `GET /stations/{id}`
+    (cached 24 h) for the best ≤ 3 candidates until one has a price.
+  - Price: newest `priceHistory` snapshot captured ≤ session start (connector match preferred), else current `pricing` with the
+    time-of-use `schedule` evaluated per minute of the session in the site `timeZone` (time-weighted), else `flatRate`, else the
+    station's `pricePerKwh`. Member track/snapshots only when `use_member_rate` and the network is Tesla.
+    Cost = rate × max(energy_used, energy_added) (kWh) or rate × duration_min (minute), + `sessionFee`, rounded to cents.
+  - Auto mode writes `charging_processes.cost` in the same transaction as the suggestion, only if still NULL. Auto requires
+    currency USD; otherwise suggestions only.
+  - Background job: every 15 min when enabled and configured (≤ 25 sessions/run, sequential, single in-flight request, stops when
+    < 100 requests remain today), nightly retry (03:00 UTC) of sessions that found no price (≤ 5 attempts). 429 honours `Retry-After`.
 
 ## Auth & SSO proxies
 

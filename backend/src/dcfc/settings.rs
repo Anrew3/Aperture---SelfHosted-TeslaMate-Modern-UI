@@ -1,0 +1,116 @@
+//! DCFC integration settings in `aperture.settings` (the API key is NOT here;
+//! it lives in the process env or `$APERTURE_STATE_DIR/secrets.env`).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::settings::KvStore;
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// "Recommended — confirm price": the user accepts or rejects.
+    Suggest,
+    /// The price is written to `charging_processes.cost` automatically.
+    Auto,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Suggest => "suggest",
+            Mode::Auto => "auto",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DcfcSettings {
+    pub enabled: bool,
+    pub mode: Mode,
+    pub use_member_rate: bool,
+}
+
+impl Default for DcfcSettings {
+    fn default() -> Self {
+        Self { enabled: false, mode: Mode::Suggest, use_member_rate: false }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DcfcSettingsPatch {
+    pub enabled: Option<bool>,
+    pub mode: Option<Mode>,
+    pub use_member_rate: Option<bool>,
+    /// Write-only. Saved to `secrets.env`, never returned.
+    pub api_key: Option<String>,
+    pub clear_key: Option<bool>,
+}
+
+/// `Debug` never shows the key.
+impl std::fmt::Debug for DcfcSettingsPatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DcfcSettingsPatch")
+            .field("enabled", &self.enabled)
+            .field("mode", &self.mode)
+            .field("use_member_rate", &self.use_member_rate)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("clear_key", &self.clear_key)
+            .finish()
+    }
+}
+
+const KEY: &str = "dcfc";
+
+impl DcfcSettings {
+    pub async fn load(kv: &KvStore) -> Self {
+        kv.get(KEY).await.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
+    pub async fn save(&self, kv: &KvStore) {
+        kv.put(KEY, serde_json::to_value(self).unwrap_or(Value::Null)).await;
+    }
+
+    pub fn apply(&mut self, p: &DcfcSettingsPatch) {
+        if let Some(e) = p.enabled {
+            self.enabled = e;
+        }
+        if let Some(m) = p.mode {
+            self.mode = m;
+        }
+        if let Some(m) = p.use_member_rate {
+            self.use_member_rate = m;
+        }
+    }
+
+    /// Auto mode only applies when the app currency is USD (DCFC prices are USD).
+    pub fn effective_mode(&self, currency: &str) -> Mode {
+        if self.mode == Mode::Auto && currency.eq_ignore_ascii_case("USD") { Mode::Auto } else { Mode::Suggest }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn roundtrip_and_effective_mode() {
+        let kv = KvStore::memory_only();
+        assert_eq!(DcfcSettings::load(&kv).await, DcfcSettings::default());
+        let mut s = DcfcSettings::default();
+        let p: DcfcSettingsPatch = serde_json::from_str(r#"{"enabled":true,"mode":"auto","api_key":"dcfc_test_xxxxxxxxxxxx"}"#).unwrap();
+        assert!(!format!("{p:?}").contains("dcfc_test"));
+        s.apply(&p);
+        s.save(&kv).await;
+        let l = DcfcSettings::load(&kv).await;
+        assert_eq!(l.mode, Mode::Auto);
+        assert!(l.enabled);
+        assert_eq!(l.effective_mode("USD"), Mode::Auto);
+        assert_eq!(l.effective_mode("EUR"), Mode::Suggest);
+        assert!(serde_json::from_str::<DcfcSettingsPatch>(r#"{"mode":"sometimes"}"#).is_err());
+        assert!(serde_json::from_str::<DcfcSettingsPatch>(r#"{"key":"x"}"#).is_err());
+        // the stored JSON never contains a key
+        assert!(!kv.get("dcfc").await.unwrap().to_string().contains("dcfc_test"));
+    }
+}

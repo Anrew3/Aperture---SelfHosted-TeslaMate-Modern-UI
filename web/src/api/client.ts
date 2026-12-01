@@ -2,7 +2,7 @@ import { isSsoMode, session } from '@/lib/session'
 import type {
   ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
   DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
-  Page, RecalcResult, Settings,
+  Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
 } from './types'
 
 export const API_BASE = '/api/v1'
@@ -149,6 +149,14 @@ export const api = {
   charge: (id: number) => request<ChargeDetail>(`/charges/${id}`),
   updateChargeCost: (id: number, cost: number | null) =>
     request<ChargeSummary>(`/charges/${id}`, { method: 'PATCH', body: { cost } }),
+  priceSuggestion: (id: number) => request<PriceSuggestion>(`/charges/${id}/price-suggestion`),
+  priceSuggestionAction: (id: number, action: 'accept' | 'reject' | 'undo') =>
+    request<PriceSuggestion>(`/charges/${id}/price-suggestion/${action}`, { method: 'POST' }),
+  dcfc: () => request<DcfcSettings>('/integrations/dcfc'),
+  updateDcfc: (body: DcfcSettingsInput) => request<DcfcSettings>('/integrations/dcfc', { method: 'PUT', body }),
+  testDcfc: () => request<DcfcTestResult>('/integrations/dcfc/test', { method: 'POST' }),
+  dcfcStatus: () => request<DcfcStatus>('/integrations/dcfc/status'),
+  syncDcfc: () => request<DcfcStatus>('/integrations/dcfc/sync', { method: 'POST' }),
   geofences: () => request<Geofence[]>('/geofences'),
   createGeofence: (g: GeofenceInput) => request<Geofence>('/geofences', { method: 'POST', body: g }),
   updateGeofence: (id: number, g: GeofenceInput) => request<Geofence>(`/geofences/${id}`, { method: 'PUT', body: g }),

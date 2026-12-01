@@ -35,8 +35,20 @@ Prefer a browser-only setup with single sign-on? Aperture also runs behind **Pan
 or **Cloudflare Tunnel + Access** (`APERTURE_AUTH=cloudflare_access`). You sign in once at the proxy and land on the
 dashboard. See [`docs/ACCESS.md`](docs/ACCESS.md) and `deploy/pangolin/` or `deploy/cloudflare/`.
 
+### Charging prices from DCFC Tracker (optional)
+When a DC fast-charging session has no price from TeslaMate or a geofence, Aperture can look up the station's price
+with the [DCFC Tracker API](https://dcfctracker.com/developers) (Pro plan, bring your own key) and either suggest it
+for you to confirm or apply it automatically. Only the backend contacts `dcfctracker.com`, and only once a key is set.
+
+- **Key in Settings (no extra setup):** paste it under Settings → Charging prices. It is written to
+  `$APERTURE_STATE_DIR/secrets.env` (default `/data/state`, mounted from `./aperture/state`) with mode 0600 and
+  loaded immediately. **This folder holds secrets:** it is gitignored; back it up privately. The container user
+  (uid 65532) must be able to write it: `mkdir -p aperture/state && sudo chown 65532:65532 aperture/state`.
+- **Key via environment:** `APERTURE_DCFC_API_KEY=dcfc_…` takes precedence and is shown read-only in Settings.
+- The key is never stored in the database, never returned by the API and never logged.
+
 ### Offline maps (optional)
-The app never contacts the internet. For a street basemap, download a regional extract with the
+The app never contacts the internet (except `dcfctracker.com`, from the backend, when you configure a DCFC key). For a street basemap, download a regional extract with the
 [Protomaps CLI](https://docs.protomaps.com/pmtiles/cli), for example
 `pmtiles extract https://build.protomaps.com/<date>.pmtiles basemap.pmtiles --bbox=<your area>`.
 Put it at `./aperture/tiles/basemap.pmtiles`. Without it, maps still draw routes, hexes and geofences on a

@@ -32,6 +32,10 @@ pub struct ChargeSummary {
     pub outside_temp_avg: Option<f64>,
     pub cost: Option<f64>,
     pub cost_per_kwh: Option<f64>,
+    /// Where `cost` came from: `teslamate` | `geofence` | `manual` | `dcfc`; null when no cost.
+    pub cost_source: Option<&'static str>,
+    /// DCFC Tracker price suggestion, if one exists for this session.
+    pub price_suggestion: Option<crate::dcfc::store::SuggestionBrief>,
 }
 
 /// `[unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]`
@@ -67,7 +71,8 @@ fn select_sql(rk: RangeKind) -> String {
          cp.start_battery_level::float8 AS start_battery_level, cp.end_battery_level::float8 AS end_battery_level, \
          cp.start_{r}_range_km::float8 AS start_range_km, cp.end_{r}_range_km::float8 AS end_range_km, \
          agg.power_max AS power_max, cp.outside_temp_avg::float8 AS outside_temp_avg, cp.cost::float8 AS cost, \
-         COALESCE(cs.free_supercharging, false) AS free_supercharging \
+         COALESCE(cs.free_supercharging, false) AS free_supercharging, \
+         (g.cost_per_unit IS NOT NULL OR g.session_fee IS NOT NULL) AS geofence_priced \
          FROM charging_processes cp \
          JOIN cars c ON c.id = cp.car_id \
          LEFT JOIN car_settings cs ON cs.id = c.settings_id \
@@ -121,6 +126,20 @@ fn read(row: &PgRow) -> Result<(ChargeSummary, NaiveDateTime, ChargeCostInfo), s
     let used: Option<f64> = row.try_get("energy_used")?;
     let cost: Option<f64> = row.try_get("cost")?;
     let kind: Option<String> = row.try_get("kind")?;
+    let geofence_priced: Option<bool> = row.try_get("geofence_priced")?;
+    let ftype: Option<String> = row.try_get("fast_charger_type")?;
+    let free: bool = row.try_get("free_supercharging")?;
+    // Free Supercharging is TeslaMate's own rule; a priced geofence is the tariff; otherwise TeslaMate/import.
+    // Refined to `manual`/`dcfc` by `dcfc::store::annotate`.
+    let cost_source = cost.map(|_| {
+        if free && crate::cost::is_tesla_fast_charger_type(ftype.as_deref()) {
+            "teslamate"
+        } else if geofence_priced == Some(true) {
+            "geofence"
+        } else {
+            "teslamate"
+        }
+    });
     Ok((
         ChargeSummary {
             id: row.try_get("id")?,
@@ -152,12 +171,11 @@ fn read(row: &PgRow) -> Result<(ChargeSummary, NaiveDateTime, ChargeCostInfo), s
                 (Some(c), Some(a)) if a > 0.0 => Some(round(c / a, 4)),
                 _ => None,
             },
+            cost_source,
+            price_suggestion: None,
         },
         start,
-        ChargeCostInfo {
-            fast_charger_type: row.try_get("fast_charger_type")?,
-            free_supercharging: row.try_get("free_supercharging")?,
-        },
+        ChargeCostInfo { fast_charger_type: ftype, free_supercharging: free },
     ))
 }
 
@@ -183,6 +201,7 @@ pub async fn list(
         items.push(c);
     }
     let next_cursor = if rows.len() as i64 > limit { last } else { None };
+    crate::dcfc::store::annotate(pool, &mut items).await;
     Ok(Page { items, next_cursor })
 }
 
@@ -204,7 +223,9 @@ pub async fn all(pool: &PgPool, rk: RangeKind, f: &ChargeFilter) -> Result<Vec<C
 
 pub async fn get(pool: &PgPool, rk: RangeKind, id: i64) -> Result<Option<ChargeSummary>, sqlx::Error> {
     let f = ChargeFilter { charge_id: Some(id), ..Default::default() };
-    Ok(all(pool, rk, &f).await?.into_iter().next())
+    let mut one: Vec<ChargeSummary> = all(pool, rk, &f).await?.into_iter().take(1).collect();
+    crate::dcfc::store::annotate(pool, &mut one).await;
+    Ok(one.into_iter().next())
 }
 
 pub async fn last(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<Option<ChargeSummary>, sqlx::Error> {

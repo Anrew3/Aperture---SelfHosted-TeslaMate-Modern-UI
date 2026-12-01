@@ -12,6 +12,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
+import { SuggestionTile } from '@/components/charging/PriceSuggestion'
+import { costSourceLabel } from '@/lib/dcfc'
 import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
 import { currencySymbol, dateTime, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
 import { type Units } from '@/lib/units'
@@ -57,7 +59,7 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
   const option = useMemo(() => curveOption(c.samples, t), [c.samples, t])
   return (
     <>
-      <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+      <div className="grid gap-5 lg:grid-cols-[1fr_360px] lg:items-start">
         <section className="grid grid-cols-2 gap-5 md:grid-cols-3">
           <StatTile label="Energy added" icon={<BatteryCharging />} value={c.energy_added_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--charge)" sub={c.energy_used_kwh != null ? `${fmt.kwh(c.energy_used_kwh)} drawn` : undefined} />
           <StatTile label="Charger efficiency" icon={<Percent />} value={c.charger_efficiency != null ? c.charger_efficiency * 100 : null} format={(v) => `${num(v)}%`} />
@@ -66,7 +68,10 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
           <StatTile label="Duration" icon={<Clock />} value={c.duration_min} format={(v) => duration(v)} />
           <StatTile label="Outside" icon={<Thermometer />} value={c.outside_temp_avg} format={(v) => fmt.temp(v, units)} />
         </section>
-        <CostEditor c={c} units={units} />
+        <div className="flex flex-col gap-5">
+          <CostEditor c={c} units={units} />
+          <SuggestionTile c={c} currency={units.currency} />
+        </div>
       </div>
       <Card data-reveal>
         <CardHeader eyebrow="Charging curve" title="Power and charge over time" />
@@ -100,6 +105,7 @@ function CostEditor({ c, units }: { c: ChargeDetail; units: Units }) {
           <div>
             <div className="text-[48px] font-semibold leading-none tracking-[-0.03em] tabular">{c.cost === 0 ? <span className="text-ok">Free</span> : money(c.cost, units.currency)}</div>
             <div className="mt-1 text-sm text-muted">{c.cost_per_kwh != null ? moneyPerKwh(c.cost_per_kwh, units.currency) : 'No cost recorded'}</div>
+            {costSourceLabel(c.cost_source) ? <div className="mt-1 text-xs text-subtle">{costSourceLabel(c.cost_source)}</div> : null}
           </div>
         ) : (
           <form

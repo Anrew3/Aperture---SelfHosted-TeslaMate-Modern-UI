@@ -9,6 +9,8 @@
 .DS_Store
 
 # local secrets
+state/
+secrets.env
 *.local
 *.key
 *.pem

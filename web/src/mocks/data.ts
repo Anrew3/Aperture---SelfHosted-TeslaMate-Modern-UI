@@ -1,8 +1,8 @@
 // Deterministic, clearly-fake demo data for VITE_MOCK=1.
 // Fictional car "Demo" (zeroed VIN) driving around the San Francisco Bay Area.
 import type {
-  Car, ChargeDetail, ChargePoint, ChargeSummary, DeparturePlan, DriveDetail, DriveSummary, Geofence, LiveState,
-  PathPoint, Place, Settings,
+  Car, ChargeDetail, ChargePoint, ChargeSummary, DcfcSettings, DeparturePlan, DriveDetail, DriveSummary, Geofence, LiveState,
+  PathPoint, Place, PriceSuggestion, Settings,
 } from '@/api/types'
 
 // ---------------------------------------------------------------- PRNG utils
@@ -291,8 +291,11 @@ function addCharge(at: Loc, start: number, soc: number, kind: 'ac' | 'dc', brand
     outside_temp_avg: temp,
     cost: null,
     cost_per_kwh: null,
+    cost_source: null,
+    price_suggestion: null,
   }
   summary.cost = chargeCost(summary)
+  summary.cost_source = summary.cost == null ? null : brand === 'Tesla' && car.free_supercharging ? 'teslamate' : 'geofence'
   // A few unknown-cost sessions at places without a tariff
   summary.cost_per_kwh = summary.cost != null && added > 0 ? round(summary.cost / added, 3) : null
   charges.push({ summary, powerKw })
@@ -344,6 +347,11 @@ function buildTimeline() {
         const c = addCharge(dest, res.end + 3 * 60_000, soc, 'dc', 'FastCharge Co', Math.round(between(r, 70, 85)), r)
         soc = c.soc
         t = Math.max(t, c.end + 10 * 60_000)
+      } else if ((dest.key === 'berkeley' || dest.key === 'oakland') && soc < 78) {
+        // Third-party DC fast charger without a geofence: no cost → DCFC Tracker suggestion
+        const c = addCharge(dest, res.end + 4 * 60_000, soc, 'dc', 'Electrify America', Math.round(between(r, 88, 95)), r)
+        soc = c.soc
+        t = Math.max(t, c.end + 10 * 60_000)
       } else if (dest.key === 'work' && soc < 78 && r() < 0.6) {
         const c = addCharge(dest, res.end + 5 * 60_000, soc, 'ac', null, 80, r)
         soc = c.soc
@@ -361,6 +369,59 @@ function buildTimeline() {
 }
 
 const final = buildTimeline()
+
+// ---------------------------------------------------------------- DCFC Tracker (mock)
+export const dcfcSettings: DcfcSettings = {
+  enabled: true,
+  mode: 'suggest',
+  effective_mode: 'suggest',
+  use_member_rate: false,
+  currency: 'USD',
+  auto_available: true,
+  key: { configured: true, source: 'settings', last4: 'xxxx', writable: true, state_dir: '/data/state' },
+}
+export const priceSuggestions = new Map<number, PriceSuggestion>()
+
+/** Fake suggestions for uncosted DC sessions: newest pending, then one auto-applied and one accepted. */
+function buildSuggestions() {
+  const open = charges.filter((c) => c.summary.kind === 'dc' && c.summary.cost == null).reverse()
+  open.forEach((c, i) => {
+    const s = c.summary
+    const city = s.place.address?.includes('Berkeley') ? 'Berkeley' : 'Oakland'
+    const rate = i % 3 === 2 ? 0.52 : 0.56
+    const fee = 1
+    const cost = round(fee + rate * Math.max(s.energy_used_kwh ?? 0, s.energy_added_kwh ?? 0), 2)
+    const status = i === 1 ? 'auto' : i === 2 ? 'accepted' : 'pending'
+    const captured = new Date(Date.parse(s.start_date) - (9 + (i % 5)) * DAY).toISOString()
+    priceSuggestions.set(s.id, {
+      charge_id: s.id,
+      station_id: String(4100 + i),
+      station_name: `Demo Fast Plaza ${city}`,
+      network: 'Electrify America',
+      station_url: null,
+      distance_m: round(18 + ((i * 17) % 40), 1),
+      unit: 'kWh',
+      rate,
+      session_fee: fee,
+      cost,
+      currency: 'USD',
+      member_rate: false,
+      price_basis: 'history',
+      price_captured_at: captured,
+      applied_cost: status === 'pending' ? null : cost,
+      status,
+      created_at: s.end_date ?? s.start_date,
+      updated_at: s.end_date ?? s.start_date,
+    })
+    if (status !== 'pending') {
+      s.cost = cost
+      s.cost_source = 'dcfc'
+      s.cost_per_kwh = s.energy_added_kwh ? round(cost / s.energy_added_kwh, 3) : null
+    }
+    s.price_suggestion = { cost, rate, unit: 'kWh', station_name: `Demo Fast Plaza ${city}`, network: 'Electrify America', status }
+  })
+}
+buildSuggestions()
 export const finalSoc = final.soc
 export const odometerKm = () => round(odometer, 1)
 
