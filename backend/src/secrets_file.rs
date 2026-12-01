@@ -1,24 +1,35 @@
-//! `$APERTURE_STATE_DIR/secrets.env`: secrets entered in the UI, stored like
-//! env vars on a small writable volume (never in the database).
+//! `$APERTURE_STATE_DIR/secrets.age`: secrets entered in the UI, age-encrypted to the master
+//! key (docs/API.md "Secrets & encryption", docs/SECRETS.md). Never in the database.
 //!
-//! * Strict `KEY=VALUE` lines; blank lines and `#` comments are allowed.
-//!   Nothing is ever sourced or executed. Quotes, `export`, spaces around `=`
-//!   and control characters are rejected (the line is ignored with a warning
-//!   that never contains the value).
-//! * Only known keys are loaded into the overlay; other syntactically valid
-//!   lines are preserved verbatim on rewrite.
-//! * Writes are atomic (temp file in the same dir + rename) with mode 0600.
-//! * A real process env var always wins over this file (see `Config`).
+//! * The decrypted payload is strict `KEY=VALUE` lines; blank lines and `#` comments are
+//!   allowed. Nothing is ever sourced or executed. Quotes, `export`, spaces around `=` and
+//!   control characters are rejected (the line is ignored with a warning that never contains
+//!   the value).
+//! * Only known keys are loaded into the overlay; other syntactically valid lines are
+//!   preserved verbatim on rewrite.
+//! * Writes are atomic (temp file in the same dir + fsync + rename) with mode 0600.
+//! * Without a master key nothing is written (`EncryptionKeyMissing`); there is no plaintext
+//!   fallback. A legacy plaintext `secrets.env` is migrated (then zeroed and deleted) once a
+//!   master key is present, and ignored until then.
+//! * A real process env var (or its `_FILE`) always wins over this file (see `Config`).
 
 use std::{
     collections::HashMap,
     fmt,
     io::Write,
     path::{Path, PathBuf},
-    sync::RwLock,
+    sync::{Arc, RwLock},
 };
 
-pub const FILE_NAME: &str = "secrets.env";
+use secrecy::{ExposeSecret, SecretString};
+use zeroize::Zeroizing;
+
+use crate::vault::MasterKey;
+
+/// The encrypted secrets file.
+pub const FILE_NAME: &str = "secrets.age";
+/// The legacy plaintext file (migrated into [`FILE_NAME`], then deleted).
+pub const LEGACY_FILE_NAME: &str = "secrets.env";
 pub const DCFC_API_KEY: &str = "APERTURE_DCFC_API_KEY";
 /// EIA Open Data API key (weekly fuel prices).
 pub const EIA_API_KEY: &str = "APERTURE_EIA_API_KEY";
@@ -46,28 +57,73 @@ const KNOWN_KEYS: &[&str] = &[
     MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN, TESLA_REFRESH_SEED,
 ];
 
-/// A secret string whose `Debug`/`Display` never reveal it.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(String);
+/// A secret string (`secrecy::SecretString`: zeroized on drop, never in `Debug`).
+/// Read it with [`ExposeSecret::expose_secret`] only at the exact point of use.
+#[derive(Clone)]
+pub struct Secret(SecretString);
 
 impl Secret {
     pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
-    }
-    pub fn expose(&self) -> &str {
-        &self.0
+        Self(SecretString::from(s.into()))
     }
     /// Last four characters, for display only.
     pub fn last4(&self) -> String {
-        let n = self.0.chars().count();
-        self.0.chars().skip(n.saturating_sub(4)).collect()
+        let s = self.0.expose_secret();
+        let n = s.chars().count();
+        s.chars().skip(n.saturating_sub(4)).collect()
     }
 }
+
+impl From<SecretString> for Secret {
+    fn from(s: SecretString) -> Self {
+        Self(s)
+    }
+}
+
+impl ExposeSecret<str> for Secret {
+    fn expose_secret(&self) -> &str {
+        self.0.expose_secret()
+    }
+}
+
+/// Constant-time comparison.
+impl PartialEq for Secret {
+    fn eq(&self, other: &Self) -> bool {
+        use subtle::ConstantTimeEq;
+        self.0.expose_secret().as_bytes().ct_eq(other.0.expose_secret().as_bytes()).into()
+    }
+}
+impl Eq for Secret {}
 
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("<redacted>")
     }
+}
+
+/// A sensitive HTTP header value (`HeaderValue::set_sensitive(true)`: never logged or
+/// HPACK-indexed). `None` when the value is not a valid header value.
+pub fn sensitive_header(value: &str) -> Option<axum::http::HeaderValue> {
+    let mut v = axum::http::HeaderValue::from_str(value).ok()?;
+    v.set_sensitive(true);
+    Some(v)
+}
+
+/// `Authorization: Bearer <token>`, marked sensitive.
+pub fn bearer_header(token: &Secret) -> Option<axum::http::HeaderValue> {
+    let v = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
+    sensitive_header(&v)
+}
+
+/// `Authorization: Bearer <token>` for a request builder, marked sensitive. A token that is
+/// not a valid header value (validated tokens never are) yields an empty value, which the
+/// server rejects.
+pub fn auth_header(token: &Secret) -> axum::http::HeaderValue {
+    bearer_header(token).unwrap_or_else(|| {
+        let mut v = axum::http::HeaderValue::from_static("");
+        v.set_sensitive(true);
+        v
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,6 +132,11 @@ pub enum SecretsError {
     NotWritable,
     /// The value failed validation (message is safe to show; never echoes the value).
     Invalid(&'static str),
+    /// No master key: secrets cannot be saved from Settings (never written in plaintext).
+    EncryptionKeyMissing,
+    /// `secrets.age` exists but the master key cannot decrypt it: writes are refused so the
+    /// file is not overwritten under another key.
+    KeyMismatch,
 }
 
 impl fmt::Display for SecretsError {
@@ -83,7 +144,29 @@ impl fmt::Display for SecretsError {
         match self {
             SecretsError::NotWritable => f.write_str("state directory is not writable"),
             SecretsError::Invalid(m) => f.write_str(m),
+            SecretsError::EncryptionKeyMissing => f.write_str("no master key is configured, so secrets cannot be saved"),
+            SecretsError::KeyMismatch => f.write_str("secrets.age cannot be decrypted with the configured master key"),
         }
+    }
+}
+
+/// HTTP mapping of the encryption errors (`None` for the others, which handlers map themselves).
+pub fn encryption_error(e: &SecretsError) -> Option<crate::error::AppError> {
+    use axum::http::StatusCode;
+    match e {
+        SecretsError::EncryptionKeyMissing => Some(crate::error::AppError::new(
+            StatusCode::CONFLICT,
+            "encryption_key_missing",
+            "Saving keys in Settings needs a master key (encryption at rest). Create one with `aperture keygen`, \
+             mount it as the aperture_master_key Docker secret and restart, or pass this key with an environment \
+             variable or its _FILE variant.",
+        )),
+        SecretsError::KeyMismatch => Some(crate::error::AppError::new(
+            StatusCode::CONFLICT,
+            "encryption_key_mismatch",
+            "secrets.age was encrypted with a different master key; restore the original key file",
+        )),
+        _ => None,
     }
 }
 
@@ -119,7 +202,7 @@ pub fn validate_eia_key(v: &str) -> Result<(), SecretsError> {
 }
 
 /// Validates a notification target: `https://` (or `http://` for a LAN ntfy), ≤ 512 chars,
-/// a host, no user-info, and nothing `secrets.env` cannot hold verbatim.
+/// a host, no user-info, and nothing the secrets file cannot hold verbatim.
 pub fn validate_notify_url(v: &str) -> Result<(), SecretsError> {
     let rest = v
         .strip_prefix("https://")
@@ -241,10 +324,19 @@ fn valid_name(k: &str) -> bool {
     matches!(c.next(), Some('A'..='Z')) && c.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub enum Line {
     Blank(String),
-    Pair(String, String),
+    Pair(String, Zeroizing<String>),
+}
+
+impl fmt::Debug for Line {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Line::Blank(_) => f.write_str("Blank"),
+            Line::Pair(k, _) => write!(f, "Pair({k}, <redacted>)"),
+        }
+    }
 }
 
 /// Parses one line strictly. `Err` carries a reason (never the value).
@@ -263,11 +355,11 @@ pub fn parse_line(line: &str) -> Result<Line, &'static str> {
     if v.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '$' | '\\')) {
         return Err("value contains whitespace, quotes or shell characters");
     }
-    Ok(Line::Pair(k.to_string(), v.to_string()))
+    Ok(Line::Pair(k.to_string(), Zeroizing::new(v.to_string())))
 }
 
 /// Parses a whole file: returns the lines to keep and the known, valid pairs.
-pub fn parse(content: &str) -> (Vec<Line>, HashMap<String, String>) {
+pub fn parse(content: &str) -> (Vec<Line>, HashMap<String, SecretString>) {
     let mut lines = Vec::new();
     let mut known = HashMap::new();
     for (i, raw) in content.lines().enumerate() {
@@ -276,22 +368,22 @@ pub fn parse(content: &str) -> (Vec<Line>, HashMap<String, String>) {
                 if KNOWN_KEYS.contains(&k.as_str()) {
                     match validate_known(&k, &v) {
                         Ok(()) => {
-                            known.insert(k.clone(), v.clone());
+                            known.insert(k.clone(), SecretString::from(v.as_str()));
                         }
-                        Err(e) => tracing::warn!(line = i + 1, key = %k, reason = %e, "ignoring invalid value in secrets.env"),
+                        Err(e) => tracing::warn!(line = i + 1, key = %k, reason = %e, "ignoring invalid value in the secrets file"),
                     }
                 }
                 lines.push(Line::Pair(k, v));
             }
             Ok(blank) => lines.push(blank),
-            Err(reason) => tracing::warn!(line = i + 1, reason, "ignoring malformed line in secrets.env"),
+            Err(reason) => tracing::warn!(line = i + 1, reason, "ignoring malformed line in the secrets file"),
         }
     }
     (lines, known)
 }
 
-fn render(lines: &[Line]) -> String {
-    let mut s = String::new();
+fn render(lines: &[Line]) -> Zeroizing<String> {
+    let mut s = Zeroizing::new(String::new());
     for l in lines {
         match l {
             Line::Blank(b) => s.push_str(b),
@@ -306,24 +398,68 @@ fn render(lines: &[Line]) -> String {
     s
 }
 
-/// The env-style overlay loaded from `secrets.env`.
+/// What `open` found on disk (startup diagnostics; never contains values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadState {
+    /// No `secrets.age` (yet).
+    Empty,
+    /// `secrets.age` decrypted.
+    Loaded,
+    /// `secrets.age` exists but there is no master key: ignored, writes refused.
+    Locked,
+    /// `secrets.age` exists but the master key does not decrypt it: ignored, writes refused.
+    WrongKey,
+}
+
+/// The decrypted overlay of `secrets.age`.
 pub struct SecretsFile {
     dir: PathBuf,
-    overlay: RwLock<HashMap<String, String>>,
+    master: Option<Arc<MasterKey>>,
+    overlay: RwLock<HashMap<String, SecretString>>,
+    /// Values kept in memory only (a rotated Tesla refresh token without a master key); they
+    /// win over the file and are lost on restart.
+    volatile: RwLock<HashMap<String, SecretString>>,
+    state: RwLock<LoadState>,
     /// Serialises writers (a std mutex: all file I/O here is short and blocking).
     write_lock: std::sync::Mutex<()>,
 }
 
 impl fmt::Debug for SecretsFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SecretsFile").field("dir", &self.dir).field("keys", &self.overlay.read().map(|m| m.len()).unwrap_or(0)).finish()
+        f.debug_struct("SecretsFile")
+            .field("dir", &self.dir)
+            .field("encrypted", &self.master.is_some())
+            .field("keys", &self.overlay.read().map(|m| m.len()).unwrap_or(0))
+            .finish()
     }
 }
 
 impl SecretsFile {
-    /// Opens the state dir and loads `secrets.env` if present.
-    pub fn open(dir: impl Into<PathBuf>) -> Self {
-        let s = Self { dir: dir.into(), overlay: RwLock::new(HashMap::new()), write_lock: std::sync::Mutex::new(()) };
+    /// Opens the state dir: migrates a legacy plaintext `secrets.env` (master key present), then
+    /// loads `secrets.age`.
+    pub fn open(dir: impl Into<PathBuf>, master: Option<Arc<MasterKey>>) -> Self {
+        let s = Self {
+            dir: dir.into(),
+            master,
+            overlay: RwLock::new(HashMap::new()),
+            volatile: RwLock::new(HashMap::new()),
+            state: RwLock::new(LoadState::Empty),
+            write_lock: std::sync::Mutex::new(()),
+        };
+        if s.master.is_some() && s.legacy_path().exists() {
+            match s.migrate_legacy() {
+                Ok(n) => tracing::warn!(
+                    keys = n,
+                    "migrated plaintext secrets.env into encrypted secrets.age; the plaintext file was wiped and deleted"
+                ),
+                Err(e) => tracing::error!(reason = %e, "could not migrate plaintext secrets.env into secrets.age; it was left in place"),
+            }
+        } else if s.legacy_path().exists() {
+            tracing::warn!(
+                "a plaintext secrets.env exists but no master key is configured: it is ignored until a key is added \
+                 (see docs/SECRETS.md); it will then be encrypted and deleted"
+            );
+        }
         s.reload();
         s
     }
@@ -332,27 +468,82 @@ impl SecretsFile {
         &self.dir
     }
 
+    /// True when a master key is loaded (saving from Settings is possible).
+    pub fn encrypted(&self) -> bool {
+        self.master.is_some()
+    }
+
+    pub fn load_state(&self) -> LoadState {
+        self.state.read().map(|s| *s).unwrap_or(LoadState::Empty)
+    }
+
+    /// A plaintext `secrets.env` is waiting for a master key.
+    pub fn plaintext_pending(&self) -> bool {
+        self.legacy_path().exists()
+    }
+
     fn path(&self) -> PathBuf {
         self.dir.join(FILE_NAME)
     }
 
+    fn legacy_path(&self) -> PathBuf {
+        self.dir.join(LEGACY_FILE_NAME)
+    }
+
+    /// Decrypts `secrets.age`. `Ok(None)` when it does not exist.
+    fn read_plain(&self) -> Result<Option<Zeroizing<String>>, LoadState> {
+        let ct = match std::fs::read(self.path()) {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                tracing::warn!(error = %e.kind(), "could not read secrets.age");
+                return Ok(None);
+            }
+        };
+        let Some(master) = &self.master else { return Err(LoadState::Locked) };
+        let pt = master.decrypt(&ct).map_err(|_| LoadState::WrongKey)?;
+        String::from_utf8(pt.to_vec()).map(|s| Some(Zeroizing::new(s))).map_err(|_| LoadState::WrongKey)
+    }
+
     /// Re-reads the file into the overlay (missing file → empty overlay).
     pub fn reload(&self) {
-        let known = match std::fs::read_to_string(self.path()) {
-            Ok(c) => parse(&c).1,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-            Err(e) => {
-                tracing::warn!(error = %e.kind(), "could not read secrets.env");
-                HashMap::new()
+        let (known, state) = match self.read_plain() {
+            Ok(Some(c)) => (parse(&c).1, LoadState::Loaded),
+            Ok(None) => (HashMap::new(), LoadState::Empty),
+            Err(LoadState::Locked) => {
+                tracing::warn!("secrets.age exists but no master key is configured; saved keys are unavailable");
+                (HashMap::new(), LoadState::Locked)
+            }
+            Err(st) => {
+                tracing::error!("secrets.age cannot be decrypted with the configured master key (wrong key?)");
+                (HashMap::new(), st)
             }
         };
         if let Ok(mut m) = self.overlay.write() {
             *m = known;
         }
+        if let Ok(mut s) = self.state.write() {
+            *s = state;
+        }
     }
 
     pub fn get(&self, key: &str) -> Option<Secret> {
-        self.overlay.read().ok()?.get(key).cloned().map(Secret::new)
+        if let Some(v) = self.volatile.read().ok()?.get(key) {
+            return Some(Secret::from(v.clone()));
+        }
+        self.overlay.read().ok()?.get(key).cloned().map(Secret::from)
+    }
+
+    /// Keeps values in memory only (used when they cannot be persisted: no master key).
+    pub fn set_volatile(&self, pairs: &[(&str, Option<&str>)]) {
+        if let Ok(mut m) = self.volatile.write() {
+            for (k, v) in pairs {
+                match v {
+                    Some(v) => m.insert((*k).to_string(), SecretString::from(*v)),
+                    None => m.remove(*k),
+                };
+            }
+        }
     }
 
     /// True when the directory exists and a file can be created in it.
@@ -362,38 +553,7 @@ impl SecretsFile {
 
     /// Sets (`Some`) or removes (`None`) a known key, rewriting the file atomically.
     pub fn set(&self, key: &str, value: Option<&str>) -> Result<(), SecretsError> {
-        if !KNOWN_KEYS.contains(&key) {
-            return Err(SecretsError::Invalid("unknown key"));
-        }
-        if let Some(v) = value {
-            validate_known(key, v)?;
-        }
-        let _g = self.write_lock.lock().map_err(|_| SecretsError::NotWritable)?;
-        let mut lines = match std::fs::read_to_string(self.path()) {
-            Ok(c) => parse(&c).0,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(_) => return Err(SecretsError::NotWritable),
-        };
-        lines.retain(|l| !matches!(l, Line::Pair(k, _) if k == key));
-        if let Some(v) = value {
-            lines.push(Line::Pair(key.to_string(), v.to_string()));
-        }
-        let empty = lines.iter().all(|l| matches!(l, Line::Blank(b) if b.trim().is_empty()));
-        if empty {
-            match std::fs::remove_file(self.path()) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(SecretsError::NotWritable),
-            }
-        } else {
-            self.write_atomic(&render(&lines)).map_err(|e| {
-                tracing::warn!(error = %e.kind(), "could not write secrets.env");
-                SecretsError::NotWritable
-            })?;
-        }
-        drop(_g);
-        self.reload();
-        Ok(())
+        self.set_many(&[(key, value)])
     }
 
     /// Sets or removes several known keys in one atomic rewrite (all or nothing).
@@ -406,16 +566,26 @@ impl SecretsFile {
                 validate_known(key, v)?;
             }
         }
-        let _g = self.write_lock.lock().map_err(|_| SecretsError::NotWritable)?;
-        let mut lines = match std::fs::read_to_string(self.path()) {
-            Ok(c) => parse(&c).0,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(_) => return Err(SecretsError::NotWritable),
+        let clears: Vec<(&str, Option<&str>)> = pairs.iter().map(|(k, _)| (*k, None)).collect();
+        let g = self.write_lock.lock().map_err(|_| SecretsError::NotWritable)?;
+        let mut lines = match self.read_plain() {
+            Ok(Some(c)) => parse(&c).0,
+            Ok(None) if self.master.is_none() => {
+                // Nothing stored: clearing only drops in-memory values; saving needs a key.
+                if pairs.iter().all(|(_, v)| v.is_none()) {
+                    self.set_volatile(&clears);
+                    return Ok(());
+                }
+                return Err(SecretsError::EncryptionKeyMissing);
+            }
+            Ok(None) => Vec::new(),
+            Err(LoadState::Locked) => return Err(SecretsError::EncryptionKeyMissing),
+            Err(_) => return Err(SecretsError::KeyMismatch),
         };
         for (key, value) in pairs {
             lines.retain(|l| !matches!(l, Line::Pair(k, _) if k == key));
             if let Some(v) = value {
-                lines.push(Line::Pair(key.to_string(), v.to_string()));
+                lines.push(Line::Pair(key.to_string(), Zeroizing::new(v.to_string())));
             }
         }
         let empty = lines.iter().all(|l| matches!(l, Line::Blank(b) if b.trim().is_empty()));
@@ -426,30 +596,136 @@ impl SecretsFile {
                 Err(_) => return Err(SecretsError::NotWritable),
             }
         } else {
-            self.write_atomic(&render(&lines)).map_err(|e| {
-                tracing::warn!(error = %e.kind(), "could not write secrets.env");
-                SecretsError::NotWritable
-            })?;
+            self.write_encrypted(&render(&lines))?;
         }
-        drop(_g);
+        drop(g);
+        // A saved value replaces any in-memory one.
+        self.set_volatile(&clears);
         self.reload();
         Ok(())
     }
 
-    fn write_atomic(&self, content: &str) -> std::io::Result<()> {
-        let mut b = tempfile::Builder::new();
-        b.prefix(".secrets-").suffix(".tmp");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            b.permissions(std::fs::Permissions::from_mode(0o600));
-        }
-        let mut tmp = b.tempfile_in(&self.dir)?;
-        tmp.write_all(content.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(self.path()).map_err(|e| e.error)?;
-        Ok(())
+    fn write_encrypted(&self, plaintext: &str) -> Result<(), SecretsError> {
+        let master = self.master.as_ref().ok_or(SecretsError::EncryptionKeyMissing)?;
+        let ct = master.encrypt(plaintext.as_bytes()).map_err(|_| SecretsError::NotWritable)?;
+        write_atomic(&self.dir, &self.path(), &ct).map_err(|e| {
+            tracing::warn!(error = %e.kind(), "could not write secrets.age");
+            SecretsError::NotWritable
+        })
     }
+
+    /// Moves a plaintext `secrets.env` into `secrets.age` (for keys in both, the newer file wins),
+    /// verifies the result by decrypting it, then wipes (zeros + fsync) and deletes the plaintext.
+    /// Returns the number of known keys migrated.
+    pub fn migrate_legacy(&self) -> Result<usize, String> {
+        let master = self.master.as_ref().ok_or("no master key")?;
+        let _g = self.write_lock.lock().map_err(|_| "lock poisoned")?;
+        let legacy = Zeroizing::new(std::fs::read_to_string(self.legacy_path()).map_err(|e| format!("read: {:?}", e.kind()))?);
+        let (legacy_lines, legacy_known) = parse(&legacy);
+        let mut lines = match self.read_plain() {
+            Ok(Some(c)) => parse(&c).0,
+            Ok(None) => Vec::new(),
+            Err(_) => return Err("secrets.age exists and cannot be decrypted with this key".into()),
+        };
+        // The newer file wins for keys in both (a plaintext file dropped in after secrets.age
+        // was written is newer; a leftover from an interrupted migration is older).
+        let mtime = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let legacy_newer = match (mtime(self.legacy_path()), mtime(self.path())) {
+            (Some(l), Some(a)) => l > a,
+            _ => true,
+        };
+        for l in legacy_lines {
+            let Line::Pair(k, _) = &l else { continue };
+            let exists = lines.iter().any(|x| matches!(x, Line::Pair(xk, _) if xk == k));
+            if exists && legacy_newer {
+                let key = k.clone();
+                lines.retain(|x| !matches!(x, Line::Pair(xk, _) if *xk == key));
+            } else if exists {
+                continue;
+            }
+            lines.push(l);
+        }
+        let plain = render(&lines);
+        let ct = master.encrypt(plain.as_bytes()).map_err(|e| e.to_string())?;
+        write_atomic(&self.dir, &self.path(), &ct).map_err(|e| format!("write: {:?}", e.kind()))?;
+        // Verify what is on disk before touching the plaintext.
+        let on_disk = std::fs::read(self.path()).map_err(|e| format!("re-read: {:?}", e.kind()))?;
+        let check = master.decrypt(&on_disk).map_err(|e| e.to_string())?;
+        if check.as_slice() != plain.as_bytes() {
+            return Err("verification of the written file failed".into());
+        }
+        wipe_and_delete(&self.legacy_path()).map_err(|e| format!("wipe: {:?}", e.kind()))?;
+        Ok(legacy_known.len())
+    }
+
+    /// Re-encrypts `secrets.age` under `new` (`aperture rekey`). A file already encrypted to
+    /// `new` is left as is (the command is resumable). Returns whether the file was rewritten.
+    pub fn rekey(&self, new: &MasterKey) -> Result<bool, String> {
+        let _g = self.write_lock.lock().map_err(|_| "lock poisoned")?;
+        let ct = match std::fs::read(self.path()) {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("read: {:?}", e.kind())),
+        };
+        if new.decrypt(&ct).is_ok() {
+            return Ok(false);
+        }
+        let master = self.master.as_ref().ok_or("no current master key")?;
+        let plain = master.decrypt(&ct).map_err(|_| "secrets.age cannot be decrypted with the current master key")?;
+        let out = new.encrypt(&plain).map_err(|e| e.to_string())?;
+        write_atomic(&self.dir, &self.path(), &out).map_err(|e| format!("write: {:?}", e.kind()))?;
+        let on_disk = std::fs::read(self.path()).map_err(|e| format!("re-read: {:?}", e.kind()))?;
+        if new.decrypt(&on_disk).map_err(|e| e.to_string())?.as_slice() != plain.as_slice() {
+            return Err("verification failed".into());
+        }
+        Ok(true)
+    }
+}
+
+/// Temp file in the same dir (0600) + fsync + rename + dir fsync.
+fn write_atomic(dir: &Path, path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mut b = tempfile::Builder::new();
+    b.prefix(".secrets-").suffix(".tmp");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        b.permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    let mut tmp = b.tempfile_in(dir)?;
+    tmp.write_all(content)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// Overwrites a file with zeros, fsyncs it and deletes it. (On copy-on-write or journaling
+/// filesystems old blocks may survive; docs/SECRETS.md says to rotate keys that were stored
+/// in plaintext.)
+fn wipe_and_delete(path: &Path) -> std::io::Result<()> {
+    let len = std::fs::metadata(path)?.len();
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+        let zeros = [0u8; 4096];
+        let mut left = len;
+        while left > 0 {
+            let n = left.min(zeros.len() as u64) as usize;
+            f.write_all(&zeros[..n])?;
+            left -= n as u64;
+        }
+        f.sync_all()?;
+    }
+    std::fs::remove_file(path)?;
+    #[cfg(unix)]
+    if let Some(d) = path.parent()
+        && let Ok(d) = std::fs::File::open(d)
+    {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -458,17 +734,27 @@ mod tests {
 
     const KEY: &str = "dcfc_test_xxxxxxxxxxxx";
 
+    fn master() -> Option<Arc<MasterKey>> {
+        Some(Arc::new(MasterKey::generate()))
+    }
+
+    fn decrypted(m: &Option<Arc<MasterKey>>, dir: &Path) -> String {
+        let ct = std::fs::read(dir.join(FILE_NAME)).unwrap();
+        String::from_utf8(m.as_ref().unwrap().decrypt(&ct).unwrap().to_vec()).unwrap()
+    }
+
     #[test]
     fn parser_rejects_bad_lines() {
         assert!(matches!(parse_line("# comment"), Ok(Line::Blank(_))));
         assert!(matches!(parse_line(""), Ok(Line::Blank(_))));
-        assert_eq!(parse_line("FOO=bar"), Ok(Line::Pair("FOO".into(), "bar".into())));
+        assert_eq!(parse_line("FOO=bar"), Ok(Line::Pair("FOO".into(), Zeroizing::new("bar".into()))));
         for bad in [
             "export FOO=bar", "FOO = bar", "FOO=\"bar\"", "FOO='bar'", "FOO=$(id)", "FOO=`id`", "FOO=a b", "foo=bar",
             "FOO", "FOO=", "1FOO=x", "FOO=a\\b", "FOO=a\tb",
         ] {
             assert!(parse_line(bad).is_err(), "{bad}");
         }
+        assert_eq!(format!("{:?}", parse_line("FOO=topsecret").unwrap()), "Pair(FOO, <redacted>)");
     }
 
     #[test]
@@ -503,43 +789,114 @@ mod tests {
     #[test]
     fn parse_keeps_unknown_and_drops_invalid_known() {
         let (lines, known) = parse(&format!("# hi\nOTHER_KEY=1\n{DCFC_API_KEY}=not-a-key\nbad line\n{DCFC_API_KEY}={KEY}\n"));
-        assert_eq!(known.get(DCFC_API_KEY).map(String::as_str), Some(KEY));
+        assert_eq!(known.get(DCFC_API_KEY).map(|s| s.expose_secret().to_string()).as_deref(), Some(KEY));
         assert!(!known.contains_key("OTHER_KEY"));
         assert_eq!(lines.len(), 4, "malformed line dropped");
     }
 
     #[test]
-    fn roundtrip_save_load_clear() {
+    fn age_roundtrip_save_load_clear() {
         let dir = tempfile::tempdir().unwrap();
-        let s = SecretsFile::open(dir.path());
+        let m = master();
+        let s = SecretsFile::open(dir.path(), m.clone());
         assert!(s.get(DCFC_API_KEY).is_none());
-        assert!(s.is_writable());
+        assert!(s.is_writable() && s.encrypted());
         s.set(DCFC_API_KEY, Some(KEY)).unwrap();
-        assert_eq!(s.get(DCFC_API_KEY).unwrap().expose(), KEY);
+        assert_eq!(s.get(DCFC_API_KEY).unwrap().expose_secret(), KEY);
         let path = dir.path().join(FILE_NAME);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{DCFC_API_KEY}={KEY}\n"));
+        let raw = std::fs::read(&path).unwrap();
+        assert!(raw.starts_with(b"age-encryption.org/v1"), "age binary format");
+        assert!(!String::from_utf8_lossy(&raw).contains(KEY), "never plaintext on disk");
+        assert_eq!(decrypted(&m, dir.path()), format!("{DCFC_API_KEY}={KEY}\n"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        // A fresh instance loads it (startup path).
-        assert_eq!(SecretsFile::open(dir.path()).get(DCFC_API_KEY).unwrap().last4(), "xxxx");
-        // Unknown lines survive a rewrite; clearing only removes our line.
-        std::fs::write(&path, format!("OTHER_KEY=1\n{DCFC_API_KEY}={KEY}\n")).unwrap();
-        s.reload();
-        s.set(DCFC_API_KEY, None).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "OTHER_KEY=1\n");
-        assert!(s.get(DCFC_API_KEY).is_none());
-        // Clearing the last line removes the file.
-        std::fs::write(&path, format!("{DCFC_API_KEY}={KEY}\n")).unwrap();
-        s.reload();
+        assert!(!dir.path().join(LEGACY_FILE_NAME).exists());
+        // A fresh instance with the same key loads it (startup path).
+        assert_eq!(SecretsFile::open(dir.path(), m.clone()).get(DCFC_API_KEY).unwrap().last4(), "xxxx");
+        // Clearing the last key removes the file.
         s.set(DCFC_API_KEY, None).unwrap();
         assert!(!path.exists());
+        assert!(s.get(DCFC_API_KEY).is_none());
         // Bad values never reach the file.
         assert!(matches!(s.set(DCFC_API_KEY, Some("dcfc_x\nB=1")), Err(SecretsError::Invalid(_))));
         assert!(!path.exists());
         assert!(matches!(s.set("PATH", Some("x")), Err(SecretsError::Invalid(_))));
+    }
+
+    #[test]
+    fn migrates_plaintext_and_wipes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join(LEGACY_FILE_NAME);
+        std::fs::write(&legacy, format!("# old\nOTHER_KEY=1\n{DCFC_API_KEY}={KEY}\n{ANTHROPIC_API_KEY}=sk-ant-test-xxxxxxxxxxxxxxxx\n")).unwrap();
+        // Without a key: ignored, never read, nothing written.
+        let s = SecretsFile::open(dir.path(), None);
+        assert!(s.get(DCFC_API_KEY).is_none() && s.plaintext_pending());
+        assert!(!dir.path().join(FILE_NAME).exists());
+        assert_eq!(s.set(DCFC_API_KEY, Some(KEY)), Err(SecretsError::EncryptionKeyMissing));
+        // With a key: migrated, verified, plaintext gone.
+        let m = master();
+        let s = SecretsFile::open(dir.path(), m.clone());
+        assert!(!legacy.exists(), "plaintext deleted");
+        assert!(!s.plaintext_pending());
+        assert_eq!(s.get(DCFC_API_KEY).unwrap().expose_secret(), KEY);
+        assert_eq!(s.get(ANTHROPIC_API_KEY).unwrap().last4(), "xxxx");
+        let plain = decrypted(&m, dir.path());
+        assert!(plain.contains("OTHER_KEY=1") && plain.contains(KEY));
+        // A plaintext file written after secrets.age wins for the keys it has; others are kept.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&legacy, format!("{DCFC_API_KEY}=dcfc_test_newnewnewnew\n{EIA_API_KEY}=eiatestkey000000\n")).unwrap();
+        let s = SecretsFile::open(dir.path(), m.clone());
+        assert!(!legacy.exists());
+        assert_eq!(s.get(DCFC_API_KEY).unwrap().expose_secret(), "dcfc_test_newnewnewnew");
+        assert_eq!(s.get(EIA_API_KEY).unwrap().expose_secret(), "eiatestkey000000");
+        assert_eq!(s.get(ANTHROPIC_API_KEY).unwrap().last4(), "xxxx");
+    }
+
+    #[test]
+    fn wrong_or_missing_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = master();
+        SecretsFile::open(dir.path(), m.clone()).set(DCFC_API_KEY, Some(KEY)).unwrap();
+        let before = std::fs::read(dir.path().join(FILE_NAME)).unwrap();
+        // Wrong key: nothing loaded, writes refused, file untouched.
+        let wrong = SecretsFile::open(dir.path(), master());
+        assert_eq!(wrong.load_state(), LoadState::WrongKey);
+        assert!(wrong.get(DCFC_API_KEY).is_none());
+        assert_eq!(wrong.set(EIA_API_KEY, Some("eiatestkey000000")), Err(SecretsError::KeyMismatch));
+        // Missing key: locked, writes refused.
+        let none = SecretsFile::open(dir.path(), None);
+        assert_eq!(none.load_state(), LoadState::Locked);
+        assert!(none.get(DCFC_API_KEY).is_none());
+        assert_eq!(none.set(DCFC_API_KEY, None), Err(SecretsError::EncryptionKeyMissing));
+        assert_eq!(std::fs::read(dir.path().join(FILE_NAME)).unwrap(), before);
+        // Nothing stored and no key: clearing is fine, saving is refused.
+        let empty = tempfile::tempdir().unwrap();
+        let s = SecretsFile::open(empty.path(), None);
+        assert_eq!(s.load_state(), LoadState::Empty);
+        assert_eq!(s.set(DCFC_API_KEY, None), Ok(()));
+        assert_eq!(s.set(DCFC_API_KEY, Some(KEY)), Err(SecretsError::EncryptionKeyMissing));
+        assert!(std::fs::read_dir(empty.path()).unwrap().next().is_none(), "nothing written");
+        // Volatile values (rotated refresh token without a key) live in memory only.
+        s.set_volatile(&[(TESLA_REFRESH_TOKEN, Some("rt-test-0000-aaaa"))]);
+        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose_secret(), "rt-test-0000-aaaa");
+        assert!(SecretsFile::open(empty.path(), None).get(TESLA_REFRESH_TOKEN).is_none());
+    }
+
+    #[test]
+    fn rekey_reencrypts_and_is_resumable() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = master();
+        let s = SecretsFile::open(dir.path(), old.clone());
+        s.set(DCFC_API_KEY, Some(KEY)).unwrap();
+        let new = MasterKey::generate();
+        assert_eq!(s.rekey(&new), Ok(true));
+        assert_eq!(s.rekey(&new), Ok(false), "already under the new key");
+        let reopened = SecretsFile::open(dir.path(), Some(Arc::new(new)));
+        assert_eq!(reopened.get(DCFC_API_KEY).unwrap().expose_secret(), KEY);
+        assert_eq!(SecretsFile::open(dir.path(), old).load_state(), LoadState::WrongKey);
     }
 
     #[test]
@@ -573,11 +930,12 @@ mod tests {
         assert!(validate_notify_token("short").is_err());
         assert!(validate_notify_token("has space in it").is_err());
         let dir = tempfile::tempdir().unwrap();
-        let s = SecretsFile::open(dir.path());
+        let m = master();
+        let s = SecretsFile::open(dir.path(), m.clone());
         s.set(NOTIFY_URL, Some("http://ntfy/topic-abc")).unwrap();
         s.set(NOTIFY_TOKEN, Some("tk_abcdefgh12345")).unwrap();
-        let s2 = SecretsFile::open(dir.path());
-        assert_eq!(s2.get(NOTIFY_URL).unwrap().expose(), "http://ntfy/topic-abc");
+        let s2 = SecretsFile::open(dir.path(), m);
+        assert_eq!(s2.get(NOTIFY_URL).unwrap().expose_secret(), "http://ntfy/topic-abc");
         assert_eq!(s2.get(NOTIFY_TOKEN).unwrap().last4(), "2345");
     }
 
@@ -590,28 +948,32 @@ mod tests {
         assert!(validate_fleet_token("test token with spaces").is_err());
         assert!(validate_fleet_token(&"x".repeat(5000)).is_err());
         let dir = tempfile::tempdir().unwrap();
-        let s = SecretsFile::open(dir.path());
+        let s = SecretsFile::open(dir.path(), master());
         s.set_many(&[(TESLA_REFRESH_TOKEN, Some("rt-test-0000-aaaa")), (TESLA_REFRESH_SEED, Some("0123456789abcdef"))]).unwrap();
-        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose(), "rt-test-0000-aaaa");
-        assert_eq!(s.get(TESLA_REFRESH_SEED).unwrap().expose(), "0123456789abcdef");
+        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose_secret(), "rt-test-0000-aaaa");
+        assert_eq!(s.get(TESLA_REFRESH_SEED).unwrap().expose_secret(), "0123456789abcdef");
         // A bad value aborts the whole write.
         assert!(s.set_many(&[(TESLA_REFRESH_TOKEN, Some("rt-test-0000-bbbb")), (TESLA_REFRESH_SEED, Some("nothex"))]).is_err());
-        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose(), "rt-test-0000-aaaa");
+        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose_secret(), "rt-test-0000-aaaa");
         s.set_many(&[(TESLA_REFRESH_TOKEN, None), (TESLA_REFRESH_SEED, None)]).unwrap();
         assert!(!dir.path().join(FILE_NAME).exists());
     }
 
     #[test]
     fn unwritable_dir() {
-        let s = SecretsFile::open("/nonexistent-aperture-state-dir");
+        let s = SecretsFile::open("/nonexistent-aperture-state-dir", master());
         assert!(!s.is_writable());
         assert_eq!(s.set(DCFC_API_KEY, Some(KEY)), Err(SecretsError::NotWritable));
     }
 
     #[test]
-    fn secret_debug_is_redacted() {
+    fn secret_debug_is_redacted_and_headers_sensitive() {
         let k = Secret::new(KEY);
         assert_eq!(format!("{k:?}"), "<redacted>");
         assert_eq!(k.last4(), "xxxx");
+        let h = bearer_header(&k).unwrap();
+        assert!(h.is_sensitive());
+        assert_eq!(format!("{h:?}"), "Sensitive");
+        assert!(sensitive_header("a\nb").is_none());
     }
 }

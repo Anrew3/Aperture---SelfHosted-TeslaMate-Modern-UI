@@ -135,16 +135,17 @@ pub async fn prepare(st: &AppState, input: ChatInput) -> Result<Prepared, AppErr
     if usage.spent_usd >= settings.monthly_cap_usd {
         return Err(err(StatusCode::CONFLICT, "spend_cap_reached", "This month's AI spend cap is reached; raise it in Settings"));
     }
+    let hist = super::history::History::of(st, pool);
     let (conversation_id, history, conv_car) = match input.conversation_id.as_deref().filter(|s| !s.is_empty()) {
         Some(id) => {
-            let c = store::get_conversation(pool, id).await?.ok_or_else(|| AppError::not_found("no such conversation"))?;
-            let h = store::messages(pool, id).await?.into_iter().map(|m| json!({"role": m.role, "content": m.content})).collect();
+            let c = hist.get(id).await?.ok_or_else(|| AppError::not_found("no such conversation"))?;
+            let h = hist.messages(id).await?.into_iter().map(|m| json!({"role": m.role, "content": m.content})).collect();
             (c.id, h, c.car_id)
         }
         None => {
             let id = random_id("conv", 12);
             let title: String = message.chars().take(60).collect();
-            store::create_conversation(pool, &id, &title, input.car_id, &settings.model()).await?;
+            hist.create(&id, &title, input.car_id, &settings.model()).await?;
             (id, Vec::new(), input.car_id)
         }
     };
@@ -238,7 +239,7 @@ fn send(tx: &UnboundedSender<ChatEvent>, e: ChatEvent) {
 
 async fn fail(st: &AppState, p: &Prepared, tx: &UnboundedSender<ChatEvent>, code: &str, message: String) {
     if let Some(pool) = &st.db
-        && let Err(e) = store::delete_turn(pool, &p.conversation_id, &p.turn_id).await
+        && let Err(e) = super::history::History::of(st, pool).delete_turn(&p.conversation_id, &p.turn_id).await
     {
         tracing::warn!(error = %e, "could not discard the failed AI turn");
     }
@@ -263,7 +264,8 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
     let pid = p.settings.provider;
     let context = context_block(&st, p.car, p.timezone.as_deref(), privacy, &currency).await;
     let user = json!({"role": "user", "content": [{"type": "text", "text": context}, {"type": "text", "text": p.message}]});
-    if let Err(e) = store::append_message(&pool, &p.conversation_id, &p.turn_id, "user", &user["content"], Some(&json!({"text": p.message}))).await {
+    let hist = super::history::History::of(&st, &pool);
+    if let Err(e) = hist.append(&p.conversation_id, &p.turn_id, "user", &user["content"], Some(&json!({"text": p.message}))).await {
         tracing::warn!(error = %e, "could not store the user message");
         send(&tx, ChatEvent::Error { code: "internal".into(), message: "could not store the message".into() });
         return;
@@ -325,7 +327,7 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
         if let Err(e) = store::record_usage(&pool, Some(&p.conversation_id), pid, &fin.model, &usage, priced).await {
             tracing::warn!(error = %e, "could not record AI usage");
         }
-        let _ = store::touch_conversation(&pool, &p.conversation_id, &model, cost).await;
+        let _ = hist.touch(&p.conversation_id, &model, cost).await;
 
         let stop = fin.stop_reason.clone().unwrap_or_default();
         let content = echo_content(&fin.content);
@@ -341,7 +343,7 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
             }
             "tool_use" => {
                 let assistant = json!({"role": "assistant", "content": content});
-                if store::append_message(&pool, &p.conversation_id, &p.turn_id, "assistant", &assistant["content"], None).await.is_err() {
+                if hist.append(&p.conversation_id, &p.turn_id, "assistant", &assistant["content"], None).await.is_err() {
                     return fail(&st, &p, &tx, "internal", "database error".into()).await;
                 }
                 let calls: Vec<&Value> = content.iter().filter(|b| b["type"] == "tool_use").collect();
@@ -382,7 +384,7 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
                 }
                 // All results of this assistant turn in ONE user message.
                 let results_msg = json!({"role": "user", "content": blocks});
-                if store::append_message(&pool, &p.conversation_id, &p.turn_id, "user", &results_msg["content"], None).await.is_err() {
+                if hist.append(&p.conversation_id, &p.turn_id, "user", &results_msg["content"], None).await.is_err() {
                     return fail(&st, &p, &tx, "internal", "database error".into()).await;
                 }
                 messages.push(assistant);
@@ -396,7 +398,7 @@ pub async fn run(st: AppState, p: Prepared, tx: UnboundedSender<ChatEvent>) {
             }
             _ => {
                 // end_turn, stop_sequence, pause_turn, max_tokens without a pending tool call
-                if store::append_message(&pool, &p.conversation_id, &p.turn_id, "assistant", &Value::Array(content), None).await.is_err() {
+                if hist.append(&p.conversation_id, &p.turn_id, "assistant", &Value::Array(content), None).await.is_err() {
                     return fail(&st, &p, &tx, "internal", "database error".into()).await;
                 }
                 let reason = if stop == "max_tokens" {

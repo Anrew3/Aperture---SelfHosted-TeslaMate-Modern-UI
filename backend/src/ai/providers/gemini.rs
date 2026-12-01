@@ -3,6 +3,7 @@
 //! block (`x_provider.gemini.thoughtSignature`) and sent back on the same part,
 //! in the original order, as the Gemini docs require.
 
+use secrecy::ExposeSecret;
 use std::collections::HashMap;
 
 use futures_util::future::BoxFuture;
@@ -294,7 +295,7 @@ impl Provider for Client {
             let http = super::client_for(ProviderId::Gemini)?;
             let model = req.model.trim_start_matches("models/");
             let url = format!("{}/v1beta/models/{model}:streamGenerateContent?alt=sse", self.base);
-            let headers = [("x-goog-api-key", key.expose().to_string())];
+            let headers = [("x-goog-api-key", crate::secrets_file::sensitive_header(key.expose_secret()).ok_or(ApiError::Unauthorized)?)];
             let resp = post_with_retry(&http, &url, &headers, &build_body(req), ProviderId::Gemini).await?;
             let mut acc = Accumulator::new(req.model);
             for_each_sse(

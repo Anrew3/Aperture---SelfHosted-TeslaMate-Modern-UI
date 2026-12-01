@@ -12,6 +12,7 @@ import { ApiError } from '@/api/client'
 import { EGRESS_POLICY_NOTE, visibleNotifyEvents, notifyStatusLine, notifyUrlError, targetLabel, urlPlaceholder } from '@/lib/notify'
 import { maskedKey } from '@/lib/dcfc'
 import { LoadingRows, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { isExternal, saveErrorMessage } from '@/lib/secrets'
 
 /** Write-only secret field: shows a masked chip once saved, an input while editing. */
 function SecretField({
@@ -107,8 +108,8 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
   const carControl = useCarControl().enabled
   const [pct, setPct] = useState<string | null>(null)
   const s = q.data
-  const urlReadOnly = s?.target.source === 'env' || (s ? !s.target.writable : false)
-  const tokenReadOnly = s?.token.source === 'env' || (s ? !s.target.writable : false)
+  const urlReadOnly = isExternal(s?.target.source) || (s ? !s.target.writable : false)
+  const tokenReadOnly = isExternal(s?.token.source) || (s ? !s.target.writable : false)
   const pctValue = pct ?? String(s?.unplugged_below_pct ?? '')
   const pctNum = Number(pctValue)
   const pctError = pct != null && !(Number.isInteger(pctNum) && pctNum >= 5 && pctNum <= 95) ? 'Use 5–95' : null
@@ -153,7 +154,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
               hint={
                 s.target.configured
                   ? targetLabel(s.target)
-                  : 'Send to a service on your Docker network, like http://ntfy/aperture. Stored in secrets.env, never shown again.'
+                  : 'Send to a service on your Docker network, like http://ntfy/aperture. Stored encrypted on the server, never shown again.'
               }
             >
               <SecretField
@@ -179,7 +180,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
                 </div>
               ) : null}
               <div className="mt-1.5 max-w-[340px] text-xs text-subtle">{EGRESS_POLICY_NOTE}</div>
-              {!s.target.writable && s.target.source !== 'env' ? (
+              {!s.target.writable && !isExternal(s.target.source) ? (
                 <div className="mt-1 max-w-[340px] text-xs text-warn">Mount a volume at {s.target.state_dir} to save it here, or set APERTURE_NOTIFY_URL.</div>
               ) : null}
             </SettingsRow>
@@ -250,7 +251,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
             ))}
             </> : null}
             {update.isError && !(update.error instanceof ApiError && update.error.code === 'egress_blocked') ? (
-              <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div>
+              <div className="px-4 py-2 text-xs text-danger">{saveErrorMessage(update.error)}</div>
             ) : null}
           </>
         )}

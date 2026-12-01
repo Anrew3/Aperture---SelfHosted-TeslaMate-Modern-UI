@@ -24,7 +24,7 @@ UI on the internal network, and every request needs a signed-in identity.
                           │ HTTP :8080                              allowlist :ro, no private IPs)
    ═══════════════════════╪════ aperture_internal (internal: true) ════════╪═══════════════════
                           ▼                                                │
-                     aperture  ── keys in /data/state/secrets.env (0600) ──┘
+                     aperture  ── keys in /data/state/secrets.age (0600) ──┘
                           │ ② least-privilege DB role, MQTT
                           ▼
                  TeslaMate database, mosquitto        [ntfy] [teslamateapi] [local LLM]
@@ -35,7 +35,7 @@ UI on the internal network, and every request needs a signed-in identity.
 | Asset | Where it lives | Why it matters |
 |---|---|---|
 | TeslaMate data: locations, drives, charging, home/work places | TeslaMate's Postgres; read by Aperture with the `aperture` role | Reveals where you live, work and go |
-| API keys and tokens: DCFC Tracker, AI provider, EIA, Tesla Fleet tokens | `./state/secrets.env` (mode 0600) or env vars, **only** in the Aperture container | Cost (paid APIs), and Fleet tokens can reach your Tesla account |
+| API keys and tokens: DCFC Tracker, AI provider, EIA, Tesla Fleet tokens | `./state/secrets.age` (age-encrypted, 0600), `_FILE` Docker secrets or env vars, **only** in the Aperture container | Cost (paid APIs), and Fleet tokens can reach your Tesla account |
 | Car control | Only in the `aperture-car-control` image, off until `APERTURE_CAR_CONTROL=on`; commands go to TeslaMateApi | Unlocking, opening the charge port, climate, charging |
 | Access secrets: `TS_AUTHKEY`, `NEWT_SECRET`, `TUNNEL_TOKEN`, `APERTURE_PROXY_SECRET` | `.env`, the connector containers | Let someone impersonate your access path |
 | TeslaMate's Tesla tokens | TeslaMate's `tokens` table | Aperture's DB role has **no** access to it (`REVOKE ALL`) |
@@ -160,11 +160,30 @@ box to talk to anything":
 It is enforced in code, so it complements the network layer rather than replacing it: in the default deployment
 a compromised container still meets the proxy; in the basic install it doesn't.
 
+## Secrets
+
+Details and operator steps: [`docs/SECRETS.md`](SECRETS.md).
+
+- **At rest:** keys saved in Settings live in `state/secrets.age`, age-encrypted to a master key that is mounted as a
+  Docker secret (`secrets/master.key` → `/run/secrets/aperture_master_key`), never in the state volume, the DB or the
+  logs. Ion conversations and raw Tesla charging JSON are encrypted per value in the DB (XChaCha20-Poly1305, key
+  derived from the master key). Without a master key nothing secret is written: Settings refuses to save keys, Ion
+  history stays in memory and raw JSON is skipped.
+- **In transit to Aperture:** prefer `<VAR>_FILE` Docker secrets over env values (env values are visible in
+  `docker inspect`).
+- **In memory:** `secrecy`/`zeroize` types, sensitive auth headers, and on Linux a non-dumpable process with core dumps
+  off. This raises the bar for a same-host process or a crash dump; it doesn't stop code already running inside the
+  container (scenario 5).
+- **What it buys:** a stolen `state/` backup, DB dump or disk image doesn't reveal keys or conversations unless the
+  master key leaks too, so back the two up separately. **What it doesn't:** a compromised Aperture process has the
+  decrypted keys, by design.
+
 ## Residual risks (summary)
 
 | Risk | Why it remains | What you can do |
 |---|---|---|
-| A compromised Aperture container can read the keys | It needs them to call the APIs; that is the design | Allowlist only what you use; prefer env-set keys you can rotate; Ultra Secure Mode if you need none |
+| A compromised Aperture container can read the keys | It needs them to call the APIs; that is the design | Allowlist only what you use; prefer `_FILE` keys you can rotate; Ultra Secure Mode if you need none |
+| A lost master key makes saved keys unreadable | No key escrow, by design | Back `secrets/master.key` up separately from `state/`; re-enter keys if it is lost |
 | Allowlisted hosts can be reached with any path or payload | The proxy limits *where*, not *what*, and can't see inside TLS | Trim the allowlist; keep the AI provider to one |
 | The proxy sees metadata (SNI hostnames, timing, sizes) | It must read SNI to enforce the allowlist | Accept, or use Ultra Secure Mode |
 | Code-owner review isn't enforceable | Single owner account | Watch the release notes' policy fingerprint; verify signatures |

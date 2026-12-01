@@ -67,13 +67,21 @@ services:
       APERTURE_CAR_CONTROL: ${APERTURE_CAR_CONTROL:-}
       TESLAMATEAPI_URL: ${TESLAMATEAPI_URL:-}
       TESLAMATEAPI_TOKEN: ${TESLAMATEAPI_TOKEN:-}
+    # Master key for encryption at rest (docs/SECRETS.md): /run/secrets/aperture_master_key.
+    secrets: [aperture_master_key]
     volumes:
-      # Holds secrets.env (keys entered in Settings):  mkdir -p state && sudo chown 65532:65532 state
+      # Holds secrets.age (keys entered in Settings, encrypted):  mkdir -p state && sudo chown 65532:65532 state
       - ./state:/data/state
       - ./tiles:/data/tiles:ro                     # optional offline basemap (basemap.pmtiles)
 
 volumes:
   aperture-ts-state:
+
+secrets:
+  # mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
+  # chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
+  aperture_master_key:
+    file: ./secrets/master.key
 
 networks:
   # TeslaMate's compose network (`docker network ls`; usually <teslamate-folder>_default).

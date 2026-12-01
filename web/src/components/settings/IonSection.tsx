@@ -12,6 +12,7 @@ import { money } from '@/lib/format'
 import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
 import { McpSection } from './McpSection'
 import { useBlockedLabel } from './useBlocked'
+import { isExternal, saveErrorMessage, sourceLabel } from '@/lib/secrets'
 
 const PROVIDER_SHORT: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', local: 'Local' }
 const KEY_PLACEHOLDER: Record<AiProvider, string> = { anthropic: 'sk-ant-…', openai: 'sk-…', gemini: 'API key', local: 'optional' }
@@ -109,14 +110,14 @@ export function IonSection({ part = 'all' }: { part?: Part }) {
             <SettingsRow
               sid="ion.key"
               label={s.provider === 'local' ? 'API key (optional)' : 'API key'}
-              hint={p.key.configured ? (p.key.source === 'env' ? 'Set via environment variable' : 'Saved in secrets.env on the server') : 'Stored on the server only; never shown again'}
+              hint={p.key.configured ? (isExternal(p.key.source) ? sourceLabel(p.key) : 'Saved encrypted on the server') : 'Stored on the server only; never shown again'}
             >
               <KeyField
                 key={s.provider}
                 configured={p.key.configured}
                 last4={p.key.last4}
-                env={p.key.source === 'env'}
-                readOnly={s.keys_writable ? null : 'Mount a writable state volume to save keys from Settings, or set the key via environment.'}
+                source={p.key.source}
+                readOnly={s.keys_writable ? null : 'Mount a writable state volume to save keys from Settings, or set the key via environment or _FILE.'}
                 placeholder={KEY_PLACEHOLDER[s.provider]}
                 ariaLabel={`${p.label} API key`}
                 pending={update.isPending}
@@ -217,7 +218,7 @@ export function IonSection({ part = 'all' }: { part?: Part }) {
               </p>
             </div>
             </> : null}
-            {update.isError ? <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
+            {update.isError ? <div className="px-4 py-2 text-xs text-danger">{saveErrorMessage(update.error)}</div> : null}
           </>
         )}
     </SettingsGroup>

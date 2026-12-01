@@ -1,4 +1,4 @@
-import type { CarCommandName, SecurityPatch, SecuritySettings, Settings } from '@/api/types'
+import type { CarCommandName, EncryptionStatus, SecurityPatch, SecuritySettings, Settings } from '@/api/types'
 import { param } from './auth'
 
 /**
@@ -50,6 +50,13 @@ export function mockInternet(): boolean {
   return !mockUltraLocked() && !security.ultra_secure && security.internet_access
 }
 
+// Encryption at rest (docs/API.md "Secrets & encryption"). ?mockEncryption=off → no master key.
+export function mockEncryption(): EncryptionStatus {
+  if (param('mockEncryption', 'aperture.mockEncryption') === 'off')
+    return { at_rest: false, master_key: 'missing', scheme: 'age', plaintext_pending: false, ion_history: false, tesla_raw_json: false }
+  return { at_rest: true, master_key: 'present', scheme: 'age', plaintext_pending: false, ion_history: true, tesla_raw_json: true }
+}
+
 export function mockSecurity(): SecuritySettings {
   const c = mockCarControlConfigured()
   const locked = mockUltraLocked()
@@ -61,6 +68,7 @@ export function mockSecurity(): SecuritySettings {
     effective: { internet: mockInternet(), vehicle_controls: mockCarControl().car_control === 'enabled' },
     car_control: c.car_control,
     car_control_reason: c.car_control_reason,
+    encryption: mockEncryption(),
   }
 }
 

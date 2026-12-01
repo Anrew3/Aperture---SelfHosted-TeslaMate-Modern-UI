@@ -1,5 +1,6 @@
 import type { ChargeSummary, CostSource, DcfcSettings, DcfcStatus, FxConverted, PriceUnit, SuggestionStatus } from '@/api/types'
 import { money, relative } from './format'
+import { externalReason, sourceLabel } from './secrets'
 
 /** DCFC Tracker prices are always USD. */
 export const DCFC_CURRENCY = 'USD'
@@ -22,13 +23,13 @@ export function maskedKey(last4: string | null): string {
 }
 
 export function keySourceLabel(key: DcfcSettings['key']): string {
-  if (!key.configured) return 'Not set'
-  return key.source === 'env' ? 'Set via environment' : 'Saved in Settings'
+  return sourceLabel(key)
 }
 
 /** Why a key cannot be saved from Settings, or null when it can. */
 export function keyReadOnlyReason(s: DcfcSettings): string | null {
-  if (s.key.source === 'env') return 'Set via the APERTURE_DCFC_API_KEY environment variable. Change it there.'
+  const ext = externalReason(s.key.source, 'APERTURE_DCFC_API_KEY')
+  if (ext) return ext
   if (!s.key.writable)
     return `Mount a volume at ${s.key.state_dir || '/data/state'} to save keys from Settings, or set APERTURE_DCFC_API_KEY.`
   return null

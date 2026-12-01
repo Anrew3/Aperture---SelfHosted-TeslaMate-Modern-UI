@@ -44,7 +44,7 @@ describe('notifyUrlError', () => {
 describe('labels', () => {
   const target = { configured: true, source: 'settings' as const, host: 'ntfy', writable: true, state_dir: '/data/state' }
   it('shows only the host', () => {
-    expect(targetLabel(target)).toBe('ntfy · saved in secrets.env')
+    expect(targetLabel(target)).toBe('ntfy · saved in Settings')
     expect(targetLabel({ ...target, source: 'env' })).toContain('APERTURE_NOTIFY_URL')
     expect(targetLabel({ ...target, configured: false })).toBe('Not configured')
   })

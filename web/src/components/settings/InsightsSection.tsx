@@ -18,6 +18,7 @@ import { currencySymbol, money, relative, shortDate } from '@/lib/format'
 import type { LengthUnit } from '@/lib/units'
 import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
 import { useBlockedLabel } from './useBlocked'
+import { externalReason, isExternal, saveErrorMessage, sourceLabel } from '@/lib/secrets'
 
 function Row({ label, hint, children, sid }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; sid?: string }) {
   return (
@@ -89,9 +90,9 @@ const shortDay = (d: string) => shortDate(`${d}T12:00:00Z`)
 /** EIA key input: write-only, only ••••last4 is ever shown (same pattern as the DCFC key). */
 function EiaKey({ f }: { f: FuelStatus }) {
   const update = useUpdateFuel()
-  const env = f.eia.key.source === 'env'
+  const env = isExternal(f.eia.key.source)
   const readOnly = env
-    ? 'Set via the APERTURE_EIA_API_KEY environment variable. Change it there.'
+    ? externalReason(f.eia.key.source, 'APERTURE_EIA_API_KEY')
     : !f.eia.key.writable
       ? `Mount a volume at ${f.eia.key.state_dir || '/data/state'} to save keys from Settings, or set APERTURE_EIA_API_KEY.`
       : null
@@ -101,7 +102,7 @@ function EiaKey({ f }: { f: FuelStatus }) {
       label="EIA API key"
       hint={
         f.eia.key.configured ? (
-          env ? 'Set via environment' : 'Saved in Settings'
+          sourceLabel(f.eia.key)
         ) : (
           <>
             Free key from{' '}
@@ -115,7 +116,7 @@ function EiaKey({ f }: { f: FuelStatus }) {
       <KeyField
         configured={f.eia.key.configured}
         last4={f.eia.key.last4}
-        env={env}
+        source={f.eia.key.source}
         readOnly={env ? null : readOnly}
         placeholder="Your EIA API key"
         ariaLabel="EIA API key"
@@ -124,7 +125,7 @@ function EiaKey({ f }: { f: FuelStatus }) {
         onSave={(v, done) => update.mutate({ eia_api_key: v }, { onSuccess: done })}
         onRemove={() => update.mutate({ clear_eia_key: true })}
       />
-      {update.isError ? <div className="mt-1 text-xs text-danger">{(update.error as Error).message}</div> : null}
+      {update.isError ? <div className="mt-1 text-xs text-danger">{saveErrorMessage(update.error)}</div> : null}
     </Row>
   )
 }

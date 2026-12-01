@@ -28,7 +28,7 @@ Aperture can open its **own, optional** connection to Tesla for two extras that 
 | Tesla Fleet API (direct) | `fleet-api.prd.na.vn.cloud.tesla.com`, `fleet-api.prd.eu.vn.cloud.tesla.com` or `fleet-api.prd.cn.vn.cloud.tesla.cn`, plus `fleet-auth.prd.vn.cloud.tesla.com` (China: `auth.tesla.cn`) | Tesla's pay-per-use pricing with a $10/month credit ([billing](https://developer.tesla.com/docs/fleet-api/billing-and-limits)) | Supercharger history |
 
 <Note>
-Tokens are saved to `$APERTURE_STATE_DIR/secrets.env` (mode 0600). They are never stored in the database, never shown
+Tokens are saved encrypted to `$APERTURE_STATE_DIR/secrets.age` (mode 0600; needs the master key, see docs/SECRETS.md). They are never stored in the database, never shown
 again (Settings shows only the last four characters) and never logged. An environment variable always wins over the file.
 </Note>
 
@@ -86,9 +86,9 @@ own public fleet-telemetry server, which Aperture does not support.
    in the environment and enter only the client id in Settings.
 5. Click **Test connection**.
 
-Tesla refresh tokens are **single use**. Every refresh returns a new one, and Aperture saves it to `secrets.env`
+Tesla refresh tokens are **single use**. Every refresh returns a new one, and Aperture saves it to `secrets.age`
 straight away, before using it. Keep the state directory writable. If you set the refresh token through the
-environment, Aperture still stores the rotated token in `secrets.env`, and uses it only while your environment value
+environment, Aperture still stores the rotated token in `secrets.age`, and uses it only while your environment value
 stays the same. Changing the environment variable always starts over from the new value. If Tesla rejects the token
 (for example after a password change), sign in again and enter the new refresh token.
 

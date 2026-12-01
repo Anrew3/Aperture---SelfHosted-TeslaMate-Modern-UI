@@ -56,7 +56,7 @@ pub async fn get_fuel(State(st): State<AppState>, ApiQuery(q): ApiQuery<FuelQuer
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FuelPatch {
-    /// Write-only. Saved to `secrets.env`, never returned.
+    /// Write-only. Saved to `secrets.age`, never returned.
     pub eia_api_key: Option<String>,
     pub clear_eia_key: Option<bool>,
 }
@@ -98,8 +98,9 @@ pub async fn put_fuel(State(st): State<AppState>, ApiJson(p): ApiJson<FuelPatch>
                 ));
             }
             Err(SecretsError::Invalid(m)) => return Err(AppError::bad_request(m)),
+            Err(e) => return Err(crate::secrets_file::encryption_error(&e).unwrap_or_else(|| AppError::internal("internal error"))),
         }
-        tracing::info!(action = if clear { "cleared" } else { "saved" }, "EIA API key updated in secrets.env");
+        tracing::info!(action = if clear { "cleared" } else { "saved" }, "EIA API key updated in secrets.age");
         if !clear {
             st.fuel.wake(true);
         }

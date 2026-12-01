@@ -150,8 +150,9 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<AiSett
                 ));
             }
             Err(SecretsError::Invalid(m)) => return Err(AppError::bad_request(m)),
+            Err(e) => return Err(crate::secrets_file::encryption_error(&e).unwrap_or_else(|| AppError::internal("internal error"))),
         }
-        tracing::info!(provider = key_provider.as_str(), action = if clear { "cleared" } else { "saved" }, "AI provider key updated in secrets.env");
+        tracing::info!(provider = key_provider.as_str(), action = if clear { "cleared" } else { "saved" }, "AI provider key updated in secrets.age");
     }
     s.apply(&p);
     s.save(&st.kv).await;
@@ -188,7 +189,7 @@ pub async fn chat(State(st): State<AppState>, ApiJson(input): ApiJson<agent::Cha
 
 pub async fn list_conversations(State(st): State<AppState>) -> ApiResult<Json<Vec<store::Conversation>>> {
     let pool = ready(&st).await?;
-    Ok(Json(store::list_conversations(pool, 50).await?))
+    Ok(Json(crate::ai::history::History::of(&st, pool).list(50).await?))
 }
 
 #[derive(Serialize)]
@@ -199,15 +200,16 @@ pub struct ConversationDetail {
 
 pub async fn get_conversation(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<ConversationDetail>> {
     let pool = ready(&st).await?;
-    let conversation = store::get_conversation(pool, &id).await?.ok_or_else(|| AppError::not_found("no such conversation"))?;
-    let msgs = store::messages(pool, &id).await?;
+    let hist = crate::ai::history::History::of(&st, pool);
+    let conversation = hist.get(&id).await?.ok_or_else(|| AppError::not_found("no such conversation"))?;
+    let msgs = hist.messages(&id).await?;
     let props = store::list_proposals(pool, None, Some(&id), 500).await?;
     Ok(Json(ConversationDetail { messages: agent::view_messages(&st, &msgs, &props), conversation }))
 }
 
 pub async fn delete_conversation(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
     let pool = ready(&st).await?;
-    if store::delete_conversation(pool, &id).await? { Ok(StatusCode::NO_CONTENT) } else { Err(AppError::not_found("no such conversation")) }
+    if crate::ai::history::History::of(&st, pool).delete(&id).await? { Ok(StatusCode::NO_CONTENT) } else { Err(AppError::not_found("no such conversation")) }
 }
 
 // ------------------------------------------------------------ proposals

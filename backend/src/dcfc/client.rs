@@ -158,7 +158,7 @@ impl Client {
                 .get(&url)
                 .map_err(|e| DcfcError::Network(e.to_string()))?
                 .query(query)
-                .bearer_auth(key.expose())
+                .header(reqwest::header::AUTHORIZATION, crate::secrets_file::auth_header(key))
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
                 .await

@@ -2,9 +2,10 @@ import * as D from '@radix-ui/react-dialog'
 import { Link } from '@tanstack/react-router'
 import { ArrowUp, Check, Loader2, SquarePen, Square, X, AlertCircle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAiSettings, useProposalAction } from '@/api/queries'
+import { useQuery } from '@tanstack/react-query'
+import { qk, useAiSettings, useProposalAction } from '@/api/queries'
 import type { AiProposal } from '@/api/types'
-import { ApiError } from '@/api/client'
+import { ApiError, api } from '@/api/client'
 import { useApp } from '@/hooks/app'
 import { applyEvent, newAssistantTurn, replaceProposal, streamChat, type ChatTurn } from '@/lib/aiStream'
 import { cn } from '@/lib/utils'
@@ -83,6 +84,9 @@ export function AskSheet() {
   const abort = useRef<AbortController | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const action = useProposalAction()
+  // Only while the sheet is open: is Ion history saved (needs the encryption master key)?
+  const security = useQuery({ queryKey: qk.security, queryFn: api.security, staleTime: 30_000, enabled: open })
+  const noHistory = security.data?.encryption?.ion_history === false
 
   const s = settings.data
   const provider = s?.providers.find((p) => p.id === s.provider)
@@ -264,6 +268,11 @@ export function AskSheet() {
               )}
             </div>
             <div className="mt-1.5 px-2 text-[11px] text-subtle">Ion proposes changes; nothing is saved until you tap Apply.</div>
+            {noHistory ? (
+              <div className="mt-0.5 px-2 text-[11px] text-subtle" data-no-history>
+                History isn't saved: no encryption key
+              </div>
+            ) : null}
           </form>
         </D.Content>
       </D.Portal>

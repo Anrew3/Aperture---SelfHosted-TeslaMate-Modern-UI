@@ -123,7 +123,7 @@ impl TeslaMateApi {
             .post(&format!("{}{path}", self.base))
             .map_err(|e| egress_error(&e))?
             .timeout(self.timeout)
-            .bearer_auth(self.token.expose())
+            .header(reqwest::header::AUTHORIZATION, crate::secrets_file::auth_header(&self.token))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send()

@@ -1,9 +1,15 @@
 //! Configuration from environment variables. Secrets are never logged:
-//! `Debug` on [`Config`] redacts them.
+//! `Debug` on [`Config`] redacts them, and they are held as `secrecy` types.
+//!
+//! Every secret variable in [`SECRET_VARS`] can also be given as `<VAR>_FILE` (the
+//! Postgres/Docker secrets convention): the plain variable wins, then the file's content
+//! (trailing CR/LF trimmed), then `secrets.age` for the keys Settings can save.
 
-use std::{fmt, net::SocketAddr, path::PathBuf};
+use std::{cell::RefCell, collections::BTreeSet, fmt, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use anyhow::{Context, bail};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
+use zeroize::Zeroizing;
 use axum::http::HeaderName;
 use sqlx::postgres::PgConnectOptions;
 
@@ -80,7 +86,7 @@ pub struct MqttConfig {
     pub host: String,
     pub port: u16,
     pub username: Option<String>,
-    pub password: Option<String>,
+    pub password: Option<SecretString>,
     pub namespace: Option<String>,
 }
 
@@ -106,7 +112,8 @@ pub struct Config {
     pub auth: AuthMode,
     pub allowed_users: Vec<String>,
     pub password_hash: Option<String>,
-    pub session_secret: Option<Vec<u8>>,
+    /// HMAC key of the password-mode session cookie.
+    pub session_secret: Option<SecretSlice<u8>>,
     pub cookie_secure: bool,
     /// `pangolin` / `proxy_header` modes.
     pub proxy: Option<ProxyAuthConfig>,
@@ -120,24 +127,31 @@ pub struct Config {
     pub tiles_dir: PathBuf,
     /// Skip creating the `aperture` schema/table (in-memory app settings only).
     pub no_migrate: bool,
-    /// Writable state volume holding `secrets.env` (`APERTURE_STATE_DIR`, default `/data/state`).
+    /// Writable state volume holding `secrets.age` (`APERTURE_STATE_DIR`, default `/data/state`).
     pub state_dir: PathBuf,
-    /// `APERTURE_DCFC_API_KEY` from the real process env (beats `secrets.env`).
+    /// `APERTURE_DCFC_API_KEY` from the real process env (beats `secrets.age`).
     pub dcfc_api_key: Option<crate::secrets_file::Secret>,
-    /// `APERTURE_EIA_API_KEY` from the real process env (beats `secrets.env`).
+    /// `APERTURE_EIA_API_KEY` from the real process env (beats `secrets.age`).
     pub eia_api_key: Option<crate::secrets_file::Secret>,
     /// Car control kill switch (`APERTURE_CAR_CONTROL`, default off).
     pub car_control: CarControlConfig,
-    /// `APERTURE_NOTIFY_URL` (ntfy topic URL or webhook) from the real process env (beats `secrets.env`).
+    /// `APERTURE_NOTIFY_URL` (ntfy topic URL or webhook) from the real process env (beats `secrets.age`).
     pub notify_url: Option<crate::secrets_file::Secret>,
     /// `APERTURE_NOTIFY_TOKEN` (optional bearer token) from the real process env.
     pub notify_token: Option<crate::secrets_file::Secret>,
     /// AI provider keys from the process env (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`),
-    /// keyed by variable name. They win over `secrets.env`; never logged.
+    /// keyed by variable name. They win over `secrets.age`; never logged.
     pub ai_keys: std::collections::HashMap<&'static str, crate::secrets_file::Secret>,
     /// Tesla Fleet tokens from the process env (`APERTURE_{MYTESLAMATE,TESLEMETRY}_TOKEN`,
-    /// `APERTURE_TESLA_REFRESH_TOKEN`), keyed by variable name. They win over `secrets.env`; never logged.
+    /// `APERTURE_TESLA_REFRESH_TOKEN`), keyed by variable name. They win over `secrets.age`; never logged.
     pub fleet_tokens: std::collections::HashMap<&'static str, crate::secrets_file::Secret>,
+    /// Secret variables whose value came from `<VAR>_FILE` (names only; source `file`).
+    pub file_secrets: BTreeSet<&'static str>,
+    /// Where the master key is read from (`APERTURE_MASTER_KEY_FILE`, default the Docker secret).
+    pub master_key_path: PathBuf,
+    /// The age master identity, when the key file exists. `None`: no encryption at rest
+    /// (Settings cannot save secrets, Ion history and raw Tesla JSON are not stored).
+    pub master_key: Option<Arc<crate::vault::MasterKey>>,
 }
 
 impl fmt::Debug for Config {
@@ -165,12 +179,59 @@ impl fmt::Debug for Config {
             .field("notify_token", &self.notify_token.as_ref().map(|_| "<redacted>"))
             .field("ai_keys", &self.ai_keys.keys().collect::<Vec<_>>())
             .field("fleet_tokens", &self.fleet_tokens.keys().collect::<Vec<_>>())
+            .field("file_secrets", &self.file_secrets)
+            .field("master_key_path", &self.master_key_path)
+            .field("master_key", &self.master_key.as_ref().map(|_| "<present>"))
             .finish()
     }
 }
 
 fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Secret variables that also accept `<VAR>_FILE`.
+pub const SECRET_VARS: &[&str] = &[
+    "APERTURE_SESSION_SECRET",
+    "APERTURE_PASSWORD_HASH",
+    "APERTURE_PROXY_SECRET",
+    "DATABASE_URL",
+    "DATABASE_PASS",
+    "MQTT_PASSWORD",
+    "TESLAMATEAPI_TOKEN",
+    crate::secrets_file::ANTHROPIC_API_KEY,
+    crate::secrets_file::OPENAI_API_KEY,
+    crate::secrets_file::GEMINI_API_KEY,
+    crate::secrets_file::LOCAL_AI_API_KEY,
+    crate::secrets_file::DCFC_API_KEY,
+    crate::secrets_file::EIA_API_KEY,
+    crate::secrets_file::NOTIFY_URL,
+    crate::secrets_file::NOTIFY_TOKEN,
+    crate::secrets_file::MYTESLAMATE_TOKEN,
+    crate::secrets_file::TESLEMETRY_TOKEN,
+    crate::secrets_file::TESLA_REFRESH_TOKEN,
+];
+
+/// Largest `_FILE` read (secrets are short; this bounds a mistaken path).
+const MAX_SECRET_FILE: u64 = 64 * 1024;
+
+/// Reads a `_FILE` secret: content with trailing CR/LF trimmed (the Docker convention).
+pub fn read_secret_file(var: &str, path: &str) -> anyhow::Result<Zeroizing<String>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).map_err(|e| anyhow::anyhow!("{var}_FILE: cannot open the file ({:?})", e.kind()))?;
+    let mut buf = Zeroizing::new(String::new());
+    f.take(MAX_SECRET_FILE + 1)
+        .read_to_string(&mut buf)
+        .map_err(|e| anyhow::anyhow!("{var}_FILE: cannot read the file ({:?})", e.kind()))?;
+    if buf.len() as u64 > MAX_SECRET_FILE {
+        bail!("{var}_FILE: the file is larger than {MAX_SECRET_FILE} bytes");
+    }
+    let trimmed = buf.trim_end_matches(['\n', '\r']).len();
+    buf.truncate(trimmed);
+    if buf.is_empty() {
+        bail!("{var}_FILE: the file is empty");
+    }
+    Ok(buf)
 }
 
 fn parse_bool(name: &str, v: &str) -> anyhow::Result<bool> {
@@ -187,7 +248,43 @@ impl Config {
     }
 
     /// Builds the config from an arbitrary lookup (used by tests).
-    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+    pub fn from_lookup(raw: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        // `<VAR>_FILE` for secret variables, resolved lazily so only variables that are
+        // actually consulted are looked up (car control reads nothing while off).
+        let file_secrets: RefCell<BTreeSet<&'static str>> = RefCell::new(BTreeSet::new());
+        let file_error: RefCell<Option<anyhow::Error>> = RefCell::new(None);
+        let get = |name: &str| -> Option<String> {
+            if let Some(v) = raw(name) {
+                return Some(v);
+            }
+            let var = SECRET_VARS.iter().find(|v| **v == name)?;
+            let path = raw(&format!("{name}_FILE"))?;
+            match read_secret_file(name, &path) {
+                Ok(v) => {
+                    file_secrets.borrow_mut().insert(var);
+                    Some(v.to_string())
+                }
+                Err(e) => {
+                    file_error.borrow_mut().get_or_insert(e);
+                    None
+                }
+            }
+        };
+        let cfg = Self::build(&get, &raw);
+        if let Some(e) = file_error.into_inner() {
+            return Err(e);
+        }
+        let mut cfg = cfg?;
+        cfg.file_secrets = file_secrets.into_inner();
+        Ok(cfg)
+    }
+
+    /// True when `var` was read from `<var>_FILE`.
+    pub fn from_file(&self, var: &str) -> bool {
+        self.file_secrets.contains(var)
+    }
+
+    fn build(get: &impl Fn(&str) -> Option<String>, raw: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let (db, db_display) = if let Some(url) = get("DATABASE_URL") {
             let opts: PgConnectOptions =
                 url.parse().context("DATABASE_URL is not a valid postgres URL")?;
@@ -210,7 +307,8 @@ impl Config {
                 .port(port)
                 .database(&name)
                 .username(&get("DATABASE_USER").unwrap_or_else(|| "teslamate".into()));
-            if let Some(pass) = get("DATABASE_PASS") {
+            if let Some(pass) = get("DATABASE_PASS").map(Zeroizing::new) {
+                // sqlx keeps its own copy (PgConnectOptions has no secret type).
                 opts = opts.password(&pass);
             }
             (Some(opts), format!("{host}:{port}/{name}"))
@@ -227,7 +325,7 @@ impl Config {
                     .context("MQTT_PORT must be a port number")?
                     .unwrap_or(1883),
                 username: get("MQTT_USERNAME"),
-                password: get("MQTT_PASSWORD"),
+                password: get("MQTT_PASSWORD").map(SecretString::from),
                 namespace: get("MQTT_NAMESPACE"),
             }),
             None => None,
@@ -260,7 +358,7 @@ impl Config {
             .unwrap_or_default();
 
         let password_hash = get("APERTURE_PASSWORD_HASH");
-        let session_secret = get("APERTURE_SESSION_SECRET").map(|s| s.into_bytes());
+        let session_secret: Option<SecretSlice<u8>> = get("APERTURE_SESSION_SECRET").map(|s| s.into_bytes().into());
         let cookie_secure = match get("APERTURE_COOKIE_SECURE") {
             Some(v) => parse_bool("APERTURE_COOKIE_SECURE", &v)?,
             None => true,
@@ -277,7 +375,7 @@ impl Config {
         };
 
         let proxy = match auth {
-            AuthMode::Pangolin | AuthMode::ProxyHeader => Some(proxy_config(auth, &get)?),
+            AuthMode::Pangolin | AuthMode::ProxyHeader => Some(proxy_config(auth, get)?),
             _ => None,
         };
         let tailscale_trusted = match (auth, get("APERTURE_TRUSTED_PROXIES")) {
@@ -291,7 +389,7 @@ impl Config {
             _ => Vec::new(),
         };
         let cf = match auth {
-            AuthMode::CloudflareAccess => Some(cf_config(&get)?),
+            AuthMode::CloudflareAccess => Some(cf_config(get)?),
             _ => None,
         };
         let logout_url = match get("APERTURE_LOGOUT_URL") {
@@ -334,7 +432,7 @@ impl Config {
             None => None,
         };
 
-        let car_control = car_control_config(&get)?;
+        let car_control = car_control_config(get)?;
         let mut ai_keys = std::collections::HashMap::new();
         for var in crate::secrets_file::AI_KEYS {
             if let Some(k) = get(var) {
@@ -368,13 +466,18 @@ impl Config {
                 argon2::PasswordHash::new(hash)
                     .map_err(|_| anyhow::anyhow!("APERTURE_PASSWORD_HASH is not a valid PHC string"))?;
                 match &session_secret {
-                    Some(s) if s.len() >= 32 => {}
+                    Some(s) if s.expose_secret().len() >= 32 => {}
                     Some(_) => bail!("APERTURE_SESSION_SECRET must be at least 32 characters"),
                     None => bail!("APERTURE_AUTH=password requires APERTURE_SESSION_SECRET"),
                 }
             }
             _ => {}
         }
+
+        let master_key_path = crate::vault::configured_path(raw);
+        let master_key = crate::vault::MasterKey::load_configured(&master_key_path, &state_dir)
+            .map_err(|e| anyhow::anyhow!("master key {}: {e}", master_key_path.display()))?
+            .map(Arc::new);
 
         Ok(Config {
             db,
@@ -400,6 +503,9 @@ impl Config {
             notify_token,
             ai_keys,
             fleet_tokens,
+            file_secrets: BTreeSet::new(),
+            master_key_path,
+            master_key,
         })
     }
 
@@ -452,7 +558,7 @@ fn proxy_config(auth: AuthMode, get: &impl Fn(&str) -> Option<String>) -> anyhow
         Some(v) => proxy_auth::parse_cidr_list(&v).map_err(|e| anyhow::anyhow!("APERTURE_TRUSTED_PROXIES: {e}"))?,
         None => Vec::new(),
     };
-    let secret = get("APERTURE_PROXY_SECRET").map(String::into_bytes);
+    let secret: Option<SecretSlice<u8>> = get("APERTURE_PROXY_SECRET").map(|s| s.into_bytes().into());
     let secret_header = match get("APERTURE_PROXY_SECRET_HEADER") {
         Some(h) if secret.is_none() => {
             bail!("APERTURE_PROXY_SECRET_HEADER ({h}) is set but APERTURE_PROXY_SECRET is not")
@@ -467,7 +573,7 @@ fn proxy_config(auth: AuthMode, get: &impl Fn(&str) -> Option<String>) -> anyhow
         );
     }
     if let Some(s) = &secret
-        && s.len() < proxy_auth::MIN_SECRET_LEN
+        && s.expose_secret().len() < proxy_auth::MIN_SECRET_LEN
     {
         bail!("APERTURE_PROXY_SECRET must be at least {} characters", proxy_auth::MIN_SECRET_LEN);
     }
@@ -767,11 +873,80 @@ mod tests {
     #[test]
     fn notify_env() {
         let c = cfg(&[("APERTURE_NOTIFY_URL", "http://ntfy/secret-topic"), ("APERTURE_NOTIFY_TOKEN", "tk_testtoken123")]).unwrap();
-        assert_eq!(c.notify_url.as_ref().unwrap().expose(), "http://ntfy/secret-topic");
+        assert_eq!(c.notify_url.as_ref().unwrap().expose_secret(), "http://ntfy/secret-topic");
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("secret-topic") && !dbg.contains("tk_testtoken123"));
         assert!(cfg(&[("APERTURE_NOTIFY_URL", "ftp://ntfy/t")]).is_err());
         assert!(cfg(&[("APERTURE_NOTIFY_TOKEN", "a b")]).is_err());
+    }
+
+    #[test]
+    fn file_variants_precedence_and_trim() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = |name: &str, content: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, content).unwrap();
+            p.display().to_string()
+        };
+        let ant = f("ant", "sk-ant-test-fromfilexxxxxxxxxx\r\n\n");
+        let sess = f("sess", "0123456789abcdef0123456789abcdef\n"); // gitleaks:allow (test literal)
+        let mqtt = f("mqtt", "mqtt-test-pass\n");
+        let dbp = f("db", "db-test-pass\n");
+        // _FILE alone: used, trailing newlines trimmed, source "file".
+        let c = cfg(&[
+            ("APERTURE_ANTHROPIC_API_KEY_FILE", &ant),
+            ("APERTURE_SESSION_SECRET_FILE", &sess),
+            ("MQTT_HOST", "mosquitto"),
+            ("MQTT_USERNAME", "u"),
+            ("MQTT_PASSWORD_FILE", &mqtt),
+            ("DATABASE_HOST", "database"),
+            ("DATABASE_PASS_FILE", &dbp),
+        ])
+        .unwrap();
+        assert_eq!(c.ai_keys["APERTURE_ANTHROPIC_API_KEY"].expose_secret(), "sk-ant-test-fromfilexxxxxxxxxx");
+        assert!(c.from_file("APERTURE_ANTHROPIC_API_KEY") && c.from_file("MQTT_PASSWORD") && c.from_file("DATABASE_PASS"));
+        assert_eq!(c.session_secret.as_ref().unwrap().expose_secret().len(), 32);
+        assert_eq!(c.mqtt.as_ref().unwrap().password.as_ref().unwrap().expose_secret(), "mqtt-test-pass");
+        let dbg = format!("{c:?}");
+        for leak in ["fromfile", "mqtt-test-pass", "db-test-pass", "0123456789abcdef"] {
+            assert!(!dbg.contains(leak), "{leak} in {dbg}");
+        }
+        // The plain variable wins over _FILE (source "env").
+        let c = cfg(&[("APERTURE_ANTHROPIC_API_KEY", "sk-ant-test-fromenvxxxxxxxxxxx"), ("APERTURE_ANTHROPIC_API_KEY_FILE", &ant)]).unwrap();
+        assert_eq!(c.ai_keys["APERTURE_ANTHROPIC_API_KEY"].expose_secret(), "sk-ant-test-fromenvxxxxxxxxxxx");
+        assert!(!c.from_file("APERTURE_ANTHROPIC_API_KEY"));
+        // A missing or empty _FILE refuses to start; the error names the variable, never content.
+        let e = cfg(&[("APERTURE_DCFC_API_KEY_FILE", "/nonexistent/aperture-test")]).unwrap_err().to_string();
+        assert!(e.contains("APERTURE_DCFC_API_KEY_FILE"), "{e}");
+        assert!(cfg(&[("APERTURE_EIA_API_KEY_FILE", &f("empty", "\n"))]).is_err());
+        // Validation still applies to file values.
+        assert!(cfg(&[("APERTURE_DCFC_API_KEY_FILE", &f("bad", "not-a-key\n"))]).is_err());
+        // Non-secret variables have no _FILE variant.
+        assert_eq!(cfg(&[("APERTURE_BIND_FILE", &f("bind", "0.0.0.0:1\n"))]).unwrap().bind.to_string(), "127.0.0.1:8080");
+    }
+
+    #[test]
+    fn master_key_file() {
+        let keys = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let k = crate::vault::MasterKey::generate();
+        let p = keys.path().join("master.key");
+        std::fs::write(&p, format!("# test\n{}\n", k.identity_string().expose_secret())).unwrap();
+        let ps = p.display().to_string();
+        let ss = state.path().display().to_string();
+        let c = cfg(&[("APERTURE_MASTER_KEY_FILE", &ps), ("APERTURE_STATE_DIR", &ss)]).unwrap();
+        assert_eq!(c.master_key.as_ref().unwrap().recipient(), k.recipient());
+        assert!(!format!("{c:?}").contains("AGE-SECRET-KEY"));
+        // Missing file: encryption off, still starts.
+        let c = cfg(&[("APERTURE_MASTER_KEY_FILE", "/nonexistent/aperture-master.key")]).unwrap();
+        assert!(c.master_key.is_none());
+        // Garbage or a key inside the state dir: refuses to start.
+        std::fs::write(&p, "not a key").unwrap();
+        assert!(cfg(&[("APERTURE_MASTER_KEY_FILE", &ps)]).is_err());
+        let inside = state.path().join("master.key");
+        std::fs::write(&inside, k.identity_string().expose_secret()).unwrap();
+        let e = cfg(&[("APERTURE_MASTER_KEY_FILE", &inside.display().to_string()), ("APERTURE_STATE_DIR", &ss)]).unwrap_err().to_string();
+        assert!(e.contains("state directory"), "{e}");
     }
 
     #[test]

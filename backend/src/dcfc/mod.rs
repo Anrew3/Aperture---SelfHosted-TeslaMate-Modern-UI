@@ -46,8 +46,19 @@ const MAX_CANDIDATES: usize = 3;
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum KeySource {
+    /// The plain environment variable.
     Env,
+    /// `<VAR>_FILE` (Docker secret).
+    File,
+    /// `secrets.age` (saved in Settings).
     Settings,
+}
+
+impl KeySource {
+    /// `Env` or `File` for a value that came from the process configuration.
+    pub fn of(cfg: &Config, var: &str) -> Self {
+        if cfg.from_file(var) { KeySource::File } else { KeySource::Env }
+    }
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -153,10 +164,10 @@ impl Dcfc {
     }
 }
 
-/// The effective API key: real process env first, then `secrets.env`.
+/// The effective API key: real process env (or `_FILE`) first, then `secrets.age`.
 pub fn resolve_key(cfg: &Config, secrets: &SecretsFile) -> Option<(Secret, KeySource)> {
     if let Some(k) = &cfg.dcfc_api_key {
-        return Some((k.clone(), KeySource::Env));
+        return Some((k.clone(), KeySource::of(cfg, DCFC_API_KEY)));
     }
     secrets.get(DCFC_API_KEY).map(|k| (k, KeySource::Settings))
 }

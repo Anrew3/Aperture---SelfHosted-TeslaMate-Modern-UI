@@ -6,6 +6,7 @@
 //! ntfy topic is a secret) and the token never appear in errors or logs:
 //! reqwest errors are stripped of their URL before they are formatted.
 
+use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -77,10 +78,10 @@ impl Sender {
         let client = egress::internal(Purpose::Notifications).map_err(|e| SendError::Blocked(e.to_string()))?;
         // The error never echoes the URL (it may contain a secret topic).
         let mut req = client
-            .post(url.expose())
+            .post(url.expose_secret())
             .map_err(|_| SendError::Blocked("the URL is not an allowed private-network address".into()))?;
         if let Some(t) = token {
-            req = req.bearer_auth(t.expose());
+            req = req.header(reqwest::header::AUTHORIZATION, crate::secrets_file::auth_header(t));
         }
         req = match provider {
             Provider::Ntfy => req

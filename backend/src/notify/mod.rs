@@ -4,7 +4,7 @@
 //! when notifications are enabled and a target URL is configured, each enabled
 //! event is POSTed to **exactly** that URL (ntfy topic or webhook). Nothing is
 //! sent otherwise. The URL and the optional token come from the process env or
-//! `$APERTURE_STATE_DIR/secrets.env`; they are never stored in the database,
+//! `$APERTURE_STATE_DIR/secrets.age`; they are never stored in the database,
 //! returned by the API (only the host and the token's last 4) or logged.
 
 pub mod machine;
@@ -106,10 +106,10 @@ pub struct NotifySettingsPatch {
     pub provider: Option<Provider>,
     pub events: Option<EventTogglesPatch>,
     pub unplugged_below_pct: Option<f64>,
-    /// Write-only. Saved to `secrets.env`, never returned.
+    /// Write-only. Saved to `secrets.age`, never returned.
     pub url: Option<String>,
     pub clear_url: Option<bool>,
-    /// Write-only. Saved to `secrets.env`, never returned.
+    /// Write-only. Saved to `secrets.age`, never returned.
     pub token: Option<String>,
     pub clear_token: Option<bool>,
 }
@@ -176,19 +176,19 @@ impl NotifySettings {
     }
 }
 
-/// The target URL: process env beats `secrets.env`.
+/// The target URL: process env (or `_FILE`) beats `secrets.age`.
 pub fn resolve_url(cfg: &Config, secrets: &SecretsFile) -> Option<(Secret, KeySource)> {
     cfg.notify_url
         .clone()
-        .map(|u| (u, KeySource::Env))
+        .map(|u| (u, KeySource::of(cfg, NOTIFY_URL)))
         .or_else(|| secrets.get(NOTIFY_URL).map(|u| (u, KeySource::Settings)))
 }
 
-/// The optional bearer token: process env beats `secrets.env`.
+/// The optional bearer token: process env (or `_FILE`) beats `secrets.age`.
 pub fn resolve_token(cfg: &Config, secrets: &SecretsFile) -> Option<(Secret, KeySource)> {
     cfg.notify_token
         .clone()
-        .map(|t| (t, KeySource::Env))
+        .map(|t| (t, KeySource::of(cfg, NOTIFY_TOKEN)))
         .or_else(|| secrets.get(NOTIFY_TOKEN).map(|t| (t, KeySource::Settings)))
 }
 

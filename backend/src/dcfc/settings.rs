@@ -1,5 +1,5 @@
 //! DCFC integration settings in `aperture.settings` (the API key is NOT here;
-//! it lives in the process env or `$APERTURE_STATE_DIR/secrets.env`).
+//! it lives in the process env or `$APERTURE_STATE_DIR/secrets.age`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,7 +43,7 @@ pub struct DcfcSettingsPatch {
     pub enabled: Option<bool>,
     pub mode: Option<Mode>,
     pub use_member_rate: Option<bool>,
-    /// Write-only. Saved to `secrets.env`, never returned.
+    /// Write-only. Saved to `secrets.age`, never returned.
     pub api_key: Option<String>,
     pub clear_key: Option<bool>,
 }

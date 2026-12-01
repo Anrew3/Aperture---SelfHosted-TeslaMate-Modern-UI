@@ -8,6 +8,8 @@ import {
 import type { IconName, SectionId } from '@/lib/settingsNav'
 import { sectionPath } from '@/lib/settingsNav'
 import { maskedKey } from '@/lib/dcfc'
+import { isExternal, sourceBadge } from '@/lib/secrets'
+import type { SecretSource } from '@/api/types'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -207,12 +209,12 @@ export function MaskedKey({ last4 }: { last4: string | null }) {
 
 /**
  * Write-only key: ••••last4 with Replace / Remove once saved, an input while editing. `readOnly`
- * (set via env, or no writable state dir) hides Replace/Remove and shows the reason.
+ * (set via env or _FILE, or no writable state dir) hides Replace/Remove and shows the reason.
  */
 export function KeyField({
   configured,
   last4,
-  env,
+  source,
   readOnly,
   placeholder,
   ariaLabel,
@@ -224,7 +226,8 @@ export function KeyField({
 }: {
   configured: boolean
   last4: string | null
-  env?: boolean
+  /** env / file → badge, no Replace/Remove */
+  source?: SecretSource
   readOnly?: string | null
   placeholder: string
   ariaLabel: string
@@ -239,11 +242,13 @@ export function KeyField({
   const [editing, setEditing] = useState(false)
   const [touched, setTouched] = useState(false)
   const error = touched && validate ? validate(value) : null
+  const env = isExternal(source)
+  const badge = sourceBadge(source)
   if (configured && !editing) {
     return (
       <div className="flex flex-wrap items-center gap-2">
         {chip ?? <MaskedKey last4={last4} />}
-        {env ? <Badge tone="neutral">Set via environment</Badge> : null}
+        {badge ? <Badge tone="neutral">{badge}</Badge> : null}
         {!readOnly && !env ? (
           <>
             <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>

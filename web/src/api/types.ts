@@ -43,6 +43,22 @@ export interface SecuritySettings {
   /** as configured at startup (compile time + env), ignoring the runtime block */
   car_control: CarControlStatus
   car_control_reason: CarControlReason | null
+  /** read-only; docs/API.md "Secrets & encryption" */
+  encryption: EncryptionStatus
+}
+/** Where a secret comes from: env var, `<VAR>_FILE`, or saved in Settings (secrets.age). */
+export type SecretSource = 'env' | 'file' | 'settings' | null
+export interface EncryptionStatus {
+  /** true when the master key is loaded: secrets.age, Ion history and raw Tesla JSON are encrypted */
+  at_rest: boolean
+  master_key: 'present' | 'missing'
+  scheme: 'age'
+  /** a legacy plaintext secrets.env exists and is ignored until a master key is configured */
+  plaintext_pending: boolean
+  /** Ion conversations are stored (encrypted); false without a master key (memory only) */
+  ion_history: boolean
+  /** raw Tesla charging-history JSON is stored (encrypted); false without a master key */
+  tesla_raw_json: boolean
 }
 export interface SecurityPatch {
   ultra_secure?: boolean
@@ -647,7 +663,7 @@ export interface DcfcSettings {
   fx_enabled: boolean
   key: {
     configured: boolean
-    source: 'env' | 'settings' | null
+    source: SecretSource
     /** never the key itself */
     last4: string | null
     /** whether a key entered here can be saved (state dir writable) */
@@ -744,7 +760,7 @@ export interface FuelStatus {
     enabled: boolean
     area: EiaArea
     grade: FuelGrade
-    key: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null; writable: boolean; state_dir: string }
+    key: { configured: boolean; source: SecretSource; last4: string | null; writable: boolean; state_dir: string }
     last_sync: ISO | null
     last_error: string | null
     running: boolean
@@ -944,13 +960,13 @@ export interface NotificationSettings {
   unplugged_below_pct: number
   target: {
     configured: boolean
-    source: 'env' | 'settings' | null
+    source: SecretSource
     /** host only; never the path (ntfy topic) or query */
     host: string | null
     writable: boolean
     state_dir: string
   }
-  token: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null }
+  token: { configured: boolean; source: SecretSource; last4: string | null }
   last_sent: ISO | null
   last_error: string | null
 }
@@ -1001,7 +1017,7 @@ export interface AiProviderView {
   /** fixed host; null for local */
   host: string | null
   key_required: boolean
-  key: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null }
+  key: { configured: boolean; source: SecretSource; last4: string | null }
   model: string
   models: AiModelInfo[]
   priced: boolean
@@ -1486,7 +1502,7 @@ export interface FleetProviderInfo {
 }
 export interface FleetSecretView {
   configured: boolean
-  source: 'env' | 'settings' | null
+  source: SecretSource
   /** never the token */
   last4: string | null
 }

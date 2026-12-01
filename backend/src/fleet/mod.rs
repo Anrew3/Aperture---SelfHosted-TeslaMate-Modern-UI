@@ -412,7 +412,8 @@ async fn sync_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, restart: bo
             let pg = history::parse_page(&v, PAGE_SIZE);
             for item in &pg.items {
                 let car = store::car_for(&vins, n_cars as usize, item.vin.as_deref().or(Some(vin.as_str())));
-                let new = store::upsert(pool, car, item).await.map_err(db_err)?;
+                let fields = c.cfg.master_key.as_ref().map(|k| k.fields());
+                let new = store::upsert(pool, car, item, fields).await.map_err(db_err)?;
                 res.fetched += 1;
                 res.new += u32::from(new);
                 last_start = Some(last_start.map_or(item.start, |t| t.max(item.start)));

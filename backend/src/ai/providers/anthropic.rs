@@ -5,6 +5,7 @@
 //! point the client at a local mock through a `#[cfg(test)]` seam). The key is
 //! sent in `x-api-key` and never logged.
 
+use secrecy::ExposeSecret;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
@@ -266,9 +267,10 @@ impl Default for Client {
 impl Client {
     async fn run(&self, key: &Secret, req: &ChatRequest<'_>, on_delta: DeltaFn<'_>) -> Result<Final, ApiError> {
         let body = build_body(req);
-        let mut headers = vec![("x-api-key", key.expose().to_string()), ("anthropic-version", API_VERSION.to_string())];
+        let api_key = crate::secrets_file::sensitive_header(key.expose_secret()).ok_or(ApiError::Unauthorized)?;
+        let mut headers = vec![("x-api-key", api_key), ("anthropic-version", reqwest::header::HeaderValue::from_static(API_VERSION))];
         if supports_fallback(req.model) {
-            headers.push(("anthropic-beta", FALLBACK_BETA.to_string()));
+            headers.push(("anthropic-beta", reqwest::header::HeaderValue::from_static(FALLBACK_BETA)));
         }
         let http = super::client_for(ProviderId::Anthropic)?;
         let resp = post_with_retry(&http, &format!("{}/v1/messages", self.base), &headers, &body, ProviderId::Anthropic).await?;

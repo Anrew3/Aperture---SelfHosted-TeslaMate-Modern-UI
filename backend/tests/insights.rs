@@ -2,6 +2,8 @@
 //! `teslamate_insights` database (`tests/fixtures/seed_insights.sql`, loaded by
 //! `scripts/test-db.sh`). DB tests are skipped unless `TEST_DATABASE_URL` is set.
 
+mod common;
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex as StdMutex},
@@ -37,7 +39,7 @@ async fn pool() -> Option<PgPool> {
 }
 
 async fn app_with(pool: Option<PgPool>, state_dir: &str) -> Router {
-    let m: HashMap<String, String> = [
+    let mut m: HashMap<String, String> = [
         ("APERTURE_AUTH", "none"),
         ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles"),
         ("APERTURE_STATE_DIR", state_dir),
@@ -45,6 +47,7 @@ async fn app_with(pool: Option<PgPool>, state_dir: &str) -> Router {
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
+    let _key = common::with_master_key(&mut m, std::path::Path::new(state_dir));
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     // In-memory app settings: tests never write into the fixture's aperture schema.
     let kv = KvStore::memory_only();
@@ -264,7 +267,7 @@ async fn notification_settings_never_leak_the_target() {
     assert_eq!(v["token"]["last4"], "xxxx");
     assert_eq!(v["enabled"], true, "saving the first URL enables notifications");
     assert_eq!(v["events"]["sentry_triggered"], false);
-    let file = std::fs::read_to_string(dir.path().join("secrets.env")).unwrap();
+    let file = common::read_secrets(dir.path());
     assert!(file.contains("APERTURE_NOTIFY_URL=http://10.0.0.7:8080/hidden-topic-name"));
 
     // Notifications are listed as an internal egress purpose while a URL is configured.

@@ -9,6 +9,7 @@
 //! * Privacy: tool results pass through [`privacy::Privacy`].
 
 pub mod agent;
+pub mod history;
 pub mod mcp;
 pub mod privacy;
 pub mod proposals;
@@ -46,6 +47,8 @@ pub struct Ai {
     schema: OnceCell<bool>,
     /// sha256(token) → (client id, client name, verified at)
     token_cache: Mutex<HashMap<[u8; 32], (String, String, Instant)>>,
+    /// Conversations kept in memory when there is no master key (nothing persisted).
+    pub memory: history::MemHistory,
 }
 
 impl std::fmt::Debug for Ai {
@@ -69,6 +72,7 @@ impl Ai {
             registry: tools::Registry::build(opts),
             schema: OnceCell::new(),
             token_cache: Mutex::new(HashMap::new()),
+            memory: history::MemHistory::default(),
         }
     }
 }
@@ -149,10 +153,10 @@ impl Ai {
     }
 }
 
-/// A provider's effective API key: real process env first, then `secrets.env`.
+/// A provider's effective API key: real process env (or `_FILE`) first, then `secrets.age`.
 pub fn resolve_key(cfg: &Config, secrets: &SecretsFile, p: ProviderId) -> Option<(Secret, KeySource)> {
     if let Some(k) = cfg.ai_keys.get(p.key_var()) {
-        return Some((k.clone(), KeySource::Env));
+        return Some((k.clone(), KeySource::of(cfg, p.key_var())));
     }
     secrets.get(p.key_var()).map(|k| (k, KeySource::Settings))
 }

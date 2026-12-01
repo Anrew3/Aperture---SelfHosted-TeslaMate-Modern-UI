@@ -105,8 +105,9 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<DcfcSe
             Ok(()) => {}
             Err(SecretsError::NotWritable) => return Err(not_writable(&st)),
             Err(SecretsError::Invalid(m)) => return Err(AppError::bad_request(m)),
+            Err(e) => return Err(crate::secrets_file::encryption_error(&e).unwrap_or_else(|| AppError::internal("internal error"))),
         }
-        tracing::info!(action = if clear { "cleared" } else { "saved" }, "DCFC API key updated in secrets.env");
+        tracing::info!(action = if clear { "cleared" } else { "saved" }, "DCFC API key updated in secrets.age");
         // Saving the first key turns the integration on unless told otherwise.
         if !clear && !had_key && p.enabled.is_none() {
             s.enabled = true;

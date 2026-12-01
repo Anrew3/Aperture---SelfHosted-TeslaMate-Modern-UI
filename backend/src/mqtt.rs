@@ -311,7 +311,9 @@ pub async fn run(cfg: MqttConfig, hub: Arc<LiveHub>) {
     opts.set_clean_session(true);
     opts.set_max_packet_size(256 * 1024, 64 * 1024);
     if let Some(user) = &cfg.username {
-        opts.set_credentials(user.clone(), cfg.password.clone().unwrap_or_default());
+        // rumqttc takes an owned String (no secret type): exposed only here.
+        let pass = cfg.password.as_ref().map(|p| secrecy::ExposeSecret::expose_secret(p).to_string()).unwrap_or_default();
+        opts.set_credentials(user.clone(), pass);
     }
     let (client, mut eventloop) = AsyncClient::new(opts, 64);
     let mut backoff = Duration::from_secs(1);

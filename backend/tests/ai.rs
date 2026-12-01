@@ -7,6 +7,8 @@
 //! used are the obvious fakes below.
 #![allow(clippy::disallowed_methods)] // test-only HTTP client for the MCP endpoint
 
+mod common;
+
 use std::{
     collections::{HashMap, VecDeque},
     io::Write,
@@ -264,11 +266,8 @@ async fn app_with(pool: &PgPool, base: &str, env: &[(&str, &str)]) -> TestApp {
     // The mocks are plain http on loopback; let egress clients reach them (debug builds only).
     aperture::egress::testing::allow_loopback();
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("secrets.env"),
-        format!("APERTURE_ANTHROPIC_API_KEY={KEY}\nAPERTURE_OPENAI_API_KEY={OKEY}\nAPERTURE_GEMINI_API_KEY={GKEY}\n"),
-    )
-    .unwrap();
+    // A legacy plaintext file: migrated into secrets.age (and deleted) when the state is built.
+    common::write_legacy(dir.path(), &format!("APERTURE_ANTHROPIC_API_KEY={KEY}\nAPERTURE_OPENAI_API_KEY={OKEY}\nAPERTURE_GEMINI_API_KEY={GKEY}\n"));
     let mut m: HashMap<String, String> = HashMap::new();
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
@@ -276,9 +275,14 @@ async fn app_with(pool: &PgPool, base: &str, env: &[(&str, &str)]) -> TestApp {
     for (k, v) in env {
         m.insert(k.to_string(), v.to_string());
     }
+    let _key = (!m.contains_key("APERTURE_MASTER_KEY_FILE")).then(|| common::with_master_key(&mut m, dir.path()));
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     let kv = KvStore::init(Some(pool.clone()), false).await;
     let st = AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_ai_test_base_urls(base, base, base);
+    assert!(
+        m.get("APERTURE_MASTER_KEY_FILE").is_some_and(|p| p.starts_with("/nonexistent")) || !dir.path().join("secrets.env").exists(),
+        "the plaintext file is migrated and deleted"
+    );
     TestApp { router: build_router(st.clone()), st, base: base.to_string(), _dir: dir }
 }
 
@@ -1219,4 +1223,95 @@ async fn car_command_proposal_applies_through_car_control() {
     assert_eq!(log[0]["command"], "set_charge_limit");
     assert_eq!(log[0]["via"], "agent", "{log}");
     assert_key_not_logged();
+}
+
+#[tokio::test]
+async fn history_encrypted_at_rest_or_memory_only_migration_and_rekey() {
+    let pool = db_or_skip!();
+    let _g = LOCK.lock().await;
+    reset(&pool).await;
+    let _ = sqlx::query("DELETE FROM aperture.tesla_charging_sessions").execute(&pool).await;
+    let (base, mock) = start_mock().await;
+
+    // With a master key: title and messages are stored as v1 envelopes, readable through the API.
+    let a = app(&pool, &base).await;
+    enable(&a, json!({})).await;
+    mock.push(text_turn("The garage code answer is 42", "end_turn", usage(10, 0, 0)));
+    let (_, ev, _) = chat(&a.router, json!({"message": "secret question about my garage"})).await;
+    assert_eq!(ev.last().unwrap().0, "done", "{ev:?}");
+    let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations").fetch_all(&pool).await.unwrap();
+    assert_eq!(titles.len(), 1);
+    assert!(titles[0].starts_with("v1:") && !titles[0].contains("about my garage"));
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT content::text, display::text FROM aperture.ai_messages").fetch_all(&pool).await.unwrap();
+    assert!(rows.len() >= 2);
+    for (c, d) in &rows {
+        // Phrases with spaces: base64 never contains a space, so a match can't be a coincidence.
+        assert!(c.starts_with("\"v1:") && !c.contains("about my garage") && !c.contains("answer is 42"), "{c}");
+        assert!(d.as_deref().is_none_or(|d| d.starts_with("\"v1:") && !d.contains("about my garage")));
+    }
+    let (_, list, _) = call(&a.router, Method::GET, "/api/v1/ai/conversations", None).await;
+    assert_eq!(list[0]["title"], "secret question about my garage");
+    let id = list[0]["id"].as_str().unwrap().to_string();
+    let (_, detail, _) = call(&a.router, Method::GET, &format!("/api/v1/ai/conversations/{id}"), None).await;
+    let texts: Vec<&str> = detail["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, vec!["secret question about my garage", "The garage code answer is 42"]);
+    let (_, sec, _) = call(&a.router, Method::GET, "/api/v1/security", None).await;
+    assert_eq!(sec["encryption"]["master_key"], "present");
+    assert_eq!((sec["encryption"]["at_rest"].as_bool(), sec["encryption"]["ion_history"].as_bool()), (Some(true), Some(true)));
+    assert!(!log_text().contains("garage"), "conversation content is never logged");
+
+    // Without a master key: env keys work, nothing is persisted, saving a key is refused.
+    let b = app_with(&pool, &base, &[("APERTURE_MASTER_KEY_FILE", "/nonexistent/aperture-test-master.key"), ("APERTURE_ANTHROPIC_API_KEY", KEY)]).await;
+    let (_, sec, _) = call(&b.router, Method::GET, "/api/v1/security", None).await;
+    assert_eq!(sec["encryption"]["master_key"], "missing");
+    assert_eq!((sec["encryption"]["ion_history"].as_bool(), sec["encryption"]["plaintext_pending"].as_bool()), (Some(false), Some(true)));
+    let (s, v, raw) = call(&b.router, Method::PUT, "/api/v1/ai/settings", Some(json!({"api_key": OKEY, "provider": "openai"}))).await;
+    assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("encryption_key_missing")), "{v}");
+    assert!(!raw.contains(OKEY));
+    assert!(!b._dir.path().join("secrets.age").exists(), "never written without a key");
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(&pool).await.unwrap();
+    mock.push(text_turn("In memory only", "end_turn", usage(10, 0, 0)));
+    let (_, ev, _) = chat(&b.router, json!({"message": "do not store this"})).await;
+    assert_eq!(ev.last().unwrap().0, "done", "{ev:?}");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM aperture.ai_messages").fetch_one(&pool).await.unwrap();
+    assert_eq!(before, after, "no message rows without a master key");
+    let (_, list, _) = call(&b.router, Method::GET, "/api/v1/ai/conversations", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["title"], "do not store this");
+
+    // Migration: plaintext rows (written before the key existed) are encrypted in place.
+    sqlx::query("INSERT INTO aperture.ai_conversations (id, title, model) VALUES ('conv_legacy', 'old plaintext title', 'm')").execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO aperture.ai_messages (conversation_id, turn_id, role, content, display) VALUES ('conv_legacy', 't', 'user', \
+         '[{\"type\":\"text\",\"text\":\"old plaintext msg\"}]', '{\"text\":\"old plaintext msg\"}')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let old = common::master_key(a._dir.path());
+    let s = aperture::encrypted_fields::encrypt_plaintext(&pool, old.fields()).await.unwrap();
+    assert_eq!(s.rewritten, 3, "title, content, display");
+    assert_eq!(aperture::encrypted_fields::encrypt_plaintext(&pool, old.fields()).await.unwrap().rewritten, 0, "idempotent");
+    let plain: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM aperture.ai_messages WHERE content::text LIKE '%plaintext%' OR display::text LIKE '%plaintext%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(plain, 0);
+    let (_, detail, _) = call(&a.router, Method::GET, "/api/v1/ai/conversations/conv_legacy", None).await;
+    assert_eq!(detail["conversation"]["title"], "old plaintext title");
+    assert_eq!(detail["messages"][0]["text"], "old plaintext msg");
+
+    // Rekey: everything moves to the new key; a second run has nothing to do.
+    let new = aperture::vault::MasterKey::generate();
+    let s = aperture::encrypted_fields::rekey(&pool, old.fields(), new.fields()).await.unwrap();
+    assert!(s.rewritten >= 5, "{s:?}");
+    assert_eq!(aperture::encrypted_fields::rekey(&pool, old.fields(), new.fields()).await.unwrap().rewritten, 0);
+    let t: String = sqlx::query_scalar("SELECT title FROM aperture.ai_conversations WHERE id = 'conv_legacy'").fetch_one(&pool).await.unwrap();
+    assert_eq!(new.fields().open_str(aperture::encrypted_fields::AI_TITLE.aad, &t).unwrap(), "old plaintext title");
+    assert!(old.fields().open_str(aperture::encrypted_fields::AI_TITLE.aad, &t).is_err());
+    assert_key_not_logged();
+    reset(&pool).await;
 }

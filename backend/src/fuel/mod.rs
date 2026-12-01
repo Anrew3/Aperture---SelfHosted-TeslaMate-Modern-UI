@@ -16,6 +16,7 @@ pub mod fx;
 pub mod store;
 pub mod units;
 
+use secrecy::ExposeSecret;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -238,10 +239,10 @@ pub async fn usd_rate_series_for(pool: &PgPool, currency: &str, day: NaiveDate) 
 
 // ---------------------------------------------------------------- key
 
-/// The effective EIA key: real process env first, then `secrets.env`.
+/// The effective EIA key: real process env (or `_FILE`) first, then `secrets.age`.
 pub fn resolve_key(cfg: &Config, secrets: &SecretsFile) -> Option<(Secret, KeySource)> {
     if let Some(k) = &cfg.eia_api_key {
-        return Some((k.clone(), KeySource::Env));
+        return Some((k.clone(), KeySource::of(cfg, EIA_API_KEY)));
     }
     secrets.get(EIA_API_KEY).map(|k| (k, KeySource::Settings))
 }
@@ -358,9 +359,9 @@ impl Fuel {
     pub async fn fetch_eia(&self, key: &Secret, area: EiaArea, grade: FuelGrade, start: NaiveDate) -> Result<Vec<(NaiveDate, f64)>, String> {
         let mut out = Vec::new();
         let mut offset = 0;
-        let scrub = |m: String| m.replace(key.expose(), "***");
+        let scrub = |m: String| m.replace(key.expose_secret(), "***");
         for _ in 0..EIA_MAX_PAGES {
-            let url = eia::data_url(&self.eia_base, key.expose(), area, grade, start, offset);
+            let url = eia::data_url(&self.eia_base, key.expose_secret(), area, grade, start, offset);
             let (status, body) = fetch(Purpose::EiaFuel, &url, egress::DEFAULT_JSON_LIMIT).await.map_err(scrub)?;
             match status {
                 200 => {}

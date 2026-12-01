@@ -10,13 +10,39 @@ use tracing_subscriber::{EnvFilter, fmt};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Before anything holds a secret: no core dumps, not ptrace-able by same-user processes (Linux).
+    let hardening = aperture::hardening::apply();
     fmt()
         .with_env_filter(EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| EnvFilter::new("info,tower_http=info,sqlx=warn")))
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_writer(std::io::stderr)
         .init();
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None | Some("serve") => {}
+        Some("keygen") => return keygen(),
+        Some("rekey") => return rekey(&args[1..]).await,
+        Some("-h" | "--help" | "help") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Some(other) => anyhow::bail!("unknown command {other:?}\n{USAGE}"),
+    }
+    tracing::info!("process hardening: {hardening}");
+
     let cfg = Config::from_env()?;
+    match &cfg.master_key {
+        Some(k) => tracing::info!(recipient = %k.recipient(), "encryption at rest: on (age master key loaded)"),
+        None => tracing::warn!(
+            path = %cfg.master_key_path.display(),
+            "encryption at rest: OFF (no master key). Secrets can come only from env/_FILE; Ion history is not saved; \
+             raw Tesla charging JSON is skipped. See docs/SECRETS.md"
+        ),
+    }
+    if !cfg.file_secrets.is_empty() {
+        tracing::info!(vars = ?cfg.file_secrets, "secrets read from _FILE");
+    }
     // Ultra Secure Mode (APERTURE_ULTRA_SECURE=on): internet off and locked, controls off.
     if aperture::egress::init_ultra_secure_from_env() {
         tracing::warn!("Ultra Secure Mode is on (APERTURE_ULTRA_SECURE): no vehicle controls, no internet access");
@@ -61,7 +87,20 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let bind = cfg.bind;
+    let master_key = cfg.master_key.clone();
     let state = AppState::new(cfg, pool.clone(), live, kv);
+    if state.secrets.load_state() == aperture::secrets_file::LoadState::WrongKey {
+        anyhow::bail!(
+            "secrets.age in {} cannot be decrypted with the master key at {}: restore the original key file \
+             (or move secrets.age away and re-enter the keys in Settings)",
+            state.cfg.state_dir.display(),
+            state.cfg.master_key_path.display()
+        );
+    }
+    // Encrypt Ion history / raw Tesla JSON rows written before the master key existed.
+    if let (Some(p), Some(k)) = (&pool, master_key) {
+        tokio::spawn(aperture::encrypted_fields::migrate_on_startup(p.clone(), k));
+    }
     // Settings → Privacy & Security: Ultra Secure Mode, Internet Access, Vehicle Controls.
     aperture::ultra_secure::SecurityState::load_and_apply(&state.kv).await;
     // Only the AI provider selected for Ion (if it is enabled) may be contacted.
@@ -114,6 +153,62 @@ async fn main() -> anyhow::Result<()> {
         p.close().await;
     }
     tracing::info!("stopped");
+    Ok(())
+}
+
+const USAGE: &str = "usage: aperture [serve]
+       aperture keygen                       print a new age master key (identity) to stdout
+       aperture rekey --new-key-file PATH    re-encrypt secrets.age and the encrypted DB fields to a new master key
+                                             (stop the server first; the current key is read from APERTURE_MASTER_KEY_FILE)";
+
+/// `aperture keygen`: a new age X25519 identity on stdout (nothing else is written).
+fn keygen() -> anyhow::Result<()> {
+    use secrecy::ExposeSecret;
+    use std::io::Write;
+    let k = aperture::vault::MasterKey::generate();
+    let id = k.identity_string();
+    let out = zeroize::Zeroizing::new(format!(
+        "# created: {}\n# public key: {}\n{}\n",
+        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+        k.recipient(),
+        id.expose_secret()
+    ));
+    let mut so = std::io::stdout().lock();
+    so.write_all(out.as_bytes())?;
+    so.flush()?;
+    Ok(())
+}
+
+/// `aperture rekey --new-key-file PATH`: re-encrypts `secrets.age` and every encrypted DB value
+/// from the current master key to the new one. Resumable: values already under the new key are skipped.
+async fn rekey(args: &[String]) -> anyhow::Result<()> {
+    let new_path = match args {
+        [flag, p] if flag == "--new-key-file" => std::path::PathBuf::from(p),
+        [a] if a.starts_with("--new-key-file=") => std::path::PathBuf::from(&a["--new-key-file=".len()..]),
+        _ => anyhow::bail!("usage: aperture rekey --new-key-file PATH"),
+    };
+    let cfg = Config::from_env()?;
+    let Some(old) = cfg.master_key.clone() else {
+        anyhow::bail!("no current master key at {} (APERTURE_MASTER_KEY_FILE)", cfg.master_key_path.display());
+    };
+    let new = aperture::vault::MasterKey::load_configured(&new_path, &cfg.state_dir)
+        .map_err(|e| anyhow::anyhow!("new key {}: {e}", new_path.display()))?
+        .ok_or_else(|| anyhow::anyhow!("new key file {} does not exist", new_path.display()))?;
+    if new.recipient() == old.recipient() {
+        anyhow::bail!("the new key is the same as the current key");
+    }
+    if let Some(opts) = cfg.db.clone() {
+        let pool = PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(10)).connect_with(opts).await.context("connecting to the database")?;
+        let s = aperture::encrypted_fields::rekey(&pool, old.fields(), new.fields()).await.context("re-encrypting database fields")?;
+        eprintln!("database: {} values re-encrypted, {} already under the new key", s.rewritten, s.skipped);
+        pool.close().await;
+    } else {
+        eprintln!("database: not configured, skipped");
+    }
+    let secrets = aperture::secrets_file::SecretsFile::open(&cfg.state_dir, Some(old));
+    let rewrote = secrets.rekey(&new).map_err(|e| anyhow::anyhow!("secrets.age: {e}"))?;
+    eprintln!("secrets.age: {}", if rewrote { "re-encrypted" } else { "nothing to do" });
+    eprintln!("done. Now replace the master key file with {} and restart Aperture.", new_path.display());
     Ok(())
 }
 

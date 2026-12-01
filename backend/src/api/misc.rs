@@ -115,6 +115,8 @@ pub struct SecurityView {
     effective: SecurityEffective,
     car_control: &'static str,
     car_control_reason: Option<&'static str>,
+    /// `EncryptionStatus` (docs/API.md "Secrets & encryption").
+    encryption: crate::vault::EncryptionStatus,
 }
 
 fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
@@ -131,6 +133,7 @@ fn security_view(st: &AppState, s: SecurityState) -> SecurityView {
         },
         car_control: configured.status,
         car_control_reason: configured.reason,
+        encryption: crate::vault::EncryptionStatus::new(st.cfg.master_key.is_some(), st.secrets.plaintext_pending()),
     }
 }
 
