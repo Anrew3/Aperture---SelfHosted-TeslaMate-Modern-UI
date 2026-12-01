@@ -51,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         // Warm the Cloudflare Access key cache (the only outbound call, only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
     }
+    let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
     tracing::info!("listening on http://{bind}");
@@ -59,6 +60,7 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await?;
 
+    dcfc_task.abort();
     if let Some(t) = mqtt_task {
         t.abort();
     }

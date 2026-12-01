@@ -86,7 +86,7 @@ const DRIVE: &[&str] = &[
 const CHARGE: &[&str] = &[
     "id", "car_id", "start_date", "end_date", "duration_min", "place", "kind", "fast_charger_brand", "energy_added_kwh",
     "energy_used_kwh", "charger_efficiency", "start_battery_level", "end_battery_level", "start_range_km",
-    "end_range_km", "power_max_kw", "outside_temp_avg", "cost", "cost_per_kwh",
+    "end_range_km", "power_max_kw", "outside_temp_avg", "cost", "cost_per_kwh", "cost_source", "price_suggestion",
 ];
 
 #[tokio::test]
@@ -123,7 +123,7 @@ async fn read_endpoints() {
     let sum = get(&app, "/api/v1/cars/1/summary").await;
     assert_keys(&sum, &["car_id", "odometer_km", "lifetime", "last_30d", "last_drive", "last_charge"]);
     assert_eq!(sum["lifetime"]["drives"], 4);
-    assert_eq!(sum["lifetime"]["charges"], 4);
+    assert_eq!(sum["lifetime"]["charges"], 5);
     assert!(sum["lifetime"]["efficiency_wh_km"].as_f64().unwrap() > 100.0);
     assert_keys(&sum["last_drive"], DRIVE);
     assert_eq!(sum["last_drive"]["id"], 4);
@@ -171,16 +171,19 @@ async fn read_endpoints() {
 
     let ch = get(&app, "/api/v1/cars/1/charges").await;
     let items = ch["items"].as_array().unwrap();
-    assert_eq!(items.len(), 4);
+    assert_eq!(items.len(), 5);
     assert_keys(&items[0], CHARGE);
     let dc = get(&app, "/api/v1/cars/1/charges?kind=dc").await;
-    assert_eq!(dc["items"].as_array().unwrap().len(), 2);
+    assert_eq!(dc["items"].as_array().unwrap().len(), 3);
     let sc = dc["items"].as_array().unwrap().iter().find(|c| c["fast_charger_brand"] == "Tesla").unwrap();
     assert_eq!(sc["cost"], 0.0);
     assert_eq!(sc["kind"], "dc");
+    assert_eq!(sc["cost_source"], "teslamate", "free Supercharging");
     let home = get(&app, "/api/v1/cars/1/charges?geofence_id=1").await;
     assert_eq!(home["items"][0]["kind"], "ac");
     assert_eq!(home["items"][0]["cost"], 9.85);
+    assert_eq!(home["items"][0]["cost_source"], "geofence");
+    assert!(home["items"][0]["price_suggestion"].is_null());
     let eff = home["items"][0]["charger_efficiency"].as_f64().unwrap();
     assert!((0.9..0.95).contains(&eff), "{eff}");
 
@@ -191,12 +194,12 @@ async fn read_endpoints() {
 
     let cs = get(&app, "/api/v1/cars/1/charges/stats?bucket=month").await;
     assert_keys(&cs, &["totals", "buckets", "by_location", "soc_start_histogram", "soc_end_histogram"]);
-    assert_eq!(cs["totals"]["sessions"], 4);
+    assert_eq!(cs["totals"]["sessions"], 5);
     assert!(cs["totals"]["free_kwh"].as_f64().unwrap() > 30.0);
     assert!(cs["totals"]["ac_kwh"].as_f64().unwrap() > 30.0);
     assert!(cs["totals"]["dc_kwh"].as_f64().unwrap() > 60.0);
     assert_eq!(cs["totals"]["cost"], 9.85);
-    assert_eq!(cs["by_location"].as_array().unwrap().len(), 4);
+    assert_eq!(cs["by_location"].as_array().unwrap().len(), 5);
 
     let gf = get(&app, "/api/v1/geofences").await;
     let gf = gf.as_array().unwrap();
@@ -404,9 +407,11 @@ async fn costs() {
     assert_eq!(s, StatusCode::OK, "{c}");
     assert_keys(&c, CHARGE);
     assert_eq!(c["cost"], 12.35);
+    assert_eq!(c["cost_source"], "manual");
     let (s, c) = call(&app, Method::PATCH, "/api/v1/charges/3", Some(json!({"cost": null}))).await;
     assert_eq!(s, StatusCode::OK);
     assert!(c["cost"].is_null());
+    assert!(c["cost_source"].is_null());
     let (s, _) = call(&app, Method::PATCH, "/api/v1/charges/3", Some(json!({"cost": -1}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _) = call(&app, Method::PATCH, "/api/v1/charges/999", Some(json!({"cost": 1}))).await;

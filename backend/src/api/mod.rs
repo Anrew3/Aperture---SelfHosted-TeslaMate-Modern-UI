@@ -2,6 +2,7 @@
 
 mod cars;
 mod charges;
+mod dcfc;
 mod drives;
 mod geofences;
 mod heatmap;
@@ -117,6 +118,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/cars/{id}/charges", get(charges::list))
         .route("/api/v1/cars/{id}/charges/stats", get(charges::stats))
         .route("/api/v1/charges/{id}", get(charges::detail).patch(charges::patch))
+        .route("/api/v1/charges/{id}/price-suggestion", get(dcfc::get_suggestion))
+        .route("/api/v1/charges/{id}/price-suggestion/accept", post(dcfc::accept))
+        .route("/api/v1/charges/{id}/price-suggestion/reject", post(dcfc::reject))
+        .route("/api/v1/charges/{id}/price-suggestion/undo", post(dcfc::undo))
+        .route("/api/v1/integrations/dcfc", get(dcfc::get_settings).put(dcfc::put_settings))
+        .route("/api/v1/integrations/dcfc/test", post(dcfc::test))
+        .route("/api/v1/integrations/dcfc/status", get(dcfc::status))
+        .route("/api/v1/integrations/dcfc/sync", post(dcfc::sync))
         .route("/api/v1/geofences", get(geofences::list).post(geofences::create))
         .route("/api/v1/geofences/impact", post(geofences::impact))
         .route("/api/v1/geofences/{id}", axum::routing::put(geofences::update).delete(geofences::delete))

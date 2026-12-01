@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn key_validation() {
         assert!(validate_dcfc_key(KEY).is_ok());
-        assert!(validate_dcfc_key("sk_test_xxxxxxxxxxxx").is_err());
+        assert!(validate_dcfc_key("other_prefix_notakey1").is_err());
         assert!(validate_dcfc_key("dcfc_short").is_err());
         assert!(validate_dcfc_key("dcfc_test_xxxx\nEVIL=1").is_err());
         assert!(validate_dcfc_key("dcfc_test_xxxx;rm -rf").is_err());

@@ -63,6 +63,12 @@ pub async fn patch(State(st): State<AppState>, Id(id): Id, ApiJson(body): ApiJso
     if !charges::set_cost(pool, id, body.cost).await? {
         return Err(AppError::not_found("no such charge"));
     }
+    // Remember a manual edit for `cost_source` (best effort: the table may be absent).
+    if st.dcfc.ensure_schema(pool, st.cfg.no_migrate).await
+        && let Err(e) = crate::dcfc::store::set_manual(pool, id, body.cost.map(|c| crate::db::round(c, 2))).await
+    {
+        tracing::warn!(error = %e, "could not record manual cost source");
+    }
     let rk = db::range_kind(pool).await?;
     charges::get(pool, rk, id).await?.map(Json).ok_or_else(|| AppError::not_found("no such charge"))
 }
