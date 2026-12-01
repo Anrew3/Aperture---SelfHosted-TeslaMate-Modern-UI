@@ -1082,7 +1082,8 @@ interface CommandLogEntry {
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
-- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). Tailscale auth on a non-loopback bind needs `APERTURE_TRUSTED_PROXIES` (the tailscale sidecar's address; the header is then accepted only from that socket peer) or `APERTURE_ALLOW_NON_LOOPBACK=1` (`none` always needs loopback).
+- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings) and the one-time copy
+  described in "Aperture's database". Tailscale auth on a non-loopback bind needs `APERTURE_TRUSTED_PROXIES` (the tailscale sidecar's address; the header is then accepted only from that socket peer) or `APERTURE_ALLOW_NON_LOOPBACK=1` (`none` always needs loopback).
   `cloudflare_access`, `pangolin` and `proxy_header` bind non-loopback by design and are protected as described below.
 - Cache headers: `/api/*` → `no-store` (SSE: `no-cache`); `index.html` / SPA fallback → `no-store`;
   hashed `/assets/*` → `public, max-age=31536000, immutable`; `/tiles/*` → `private, max-age=3600, no-transform`
@@ -1364,6 +1365,70 @@ started, `automation.available` is false and the UI shows nothing of it). A Rust
 - Unplugging, leaving the geofence, editing the departure plan, or pausing resets the state machine; pausing sends
   nothing (the car keeps doing what it does). Without car control the plan is advisory only.
 
+## Aperture's database
+
+Aperture keeps **its own** data (settings, time-of-use schedules, cost sources, DCFC/Tesla bill/AI/fuel/vehicle
+caches, the command log, the mirror's bookkeeping: every table in schema `aperture`) in **its own** Postgres, not in
+TeslaMate's. TeslaMate's official backup is a `pg_dump` of its whole database and its restore recreates only the
+`public` and `private` schemas, so a schema of ours inside it trips the restore. TeslaMate's database only ever
+receives the edits TeslaMate's own UI can make: `geofences`, `charging_processes.cost` / `geofence_id`,
+`drives.start_geofence_id` / `end_geofence_id`.
+
+- Env (Aperture's database): `APERTURE_DB_URL`, or `APERTURE_DB_HOST` + `APERTURE_DB_PORT` (5432) +
+  `APERTURE_DB_NAME` (`aperture`) + `APERTURE_DB_USER` (`aperture`) + `APERTURE_DB_PASS`. `APERTURE_DB_URL` and
+  `APERTURE_DB_PASS` are secrets (env or `_FILE`). `DATABASE_*` stays TeslaMate's database.
+- Layouts (`backend/src/appdb/`):
+  - **separate** (`APERTURE_SOURCE=teslamate` with `APERTURE_DB_*`; the default deployment): two databases, two pools
+    (`AppState.db` = TeslaMate's, `AppState.app_db` = Aperture's). The schema name `aperture` is kept inside
+    Aperture's database. Aperture needs no `CREATE` in TeslaMate's database, only what the schema check lists (plus,
+    once, `SELECT` on the legacy schema for the copy below). Startup refuses an `APERTURE_DB_*` that points at a
+    TeslaMate database (one with `public.schema_migrations`).
+  - **legacy** (`teslamate` without `APERTURE_DB_*`): the `aperture` schema inside TeslaMate's database, as before
+    (one pool). Deprecated: one warning line at startup; everything keeps working.
+  - **mirror** (`APERTURE_SOURCE=teslamateapi`): one database, Aperture's, holding the TeslaMate-shaped mirror tables
+    and the `aperture` schema. Configured with `APERTURE_DB_*`; the older `DATABASE_*` names are still accepted (one
+    warning line at startup).
+- No query joins the two databases. Code that needs both reads Aperture's rows first and passes them to TeslaMate's
+  query as arrays (`= ANY($n)`, `UNNEST`), or the other way round, and merges in Rust. Writes that touch both use
+  `appdb::Tx2`: one transaction when the database is shared (legacy, mirror; atomic as before), otherwise two
+  transactions committed in a fixed order chosen so a crash between the commits leaves a state the readers and the
+  background jobs tolerate:
+  - Cost provenance (`aperture.cost_sources`, a suggestion's `applied_cost`, a bill's `applied_cost`) is only trusted
+    while it equals TeslaMate's `charging_processes.cost` (`cost_source` is otherwise `null`), so a leftover row is
+    ignored.
+  - Time-of-use background pricing: the `schedule` source commits first, then the cost (`cost IS NULL` is re-checked;
+    the next run prices a missed session again with the same result).
+  - Tesla bill applied: `cost_sources = tesla` commits first, then the cost, then the bill's status; the next sync
+    retries anything not yet `applied`.
+  - Enabling a schedule (moving the geofence's flat price into `saved_flat`) and a geofence edit while a schedule is
+    enabled: Aperture's side first. Disabling or deleting a schedule (restoring the flat price) and deleting a
+    geofence: TeslaMate's side first.
+  - DCFC: auto-apply and accept write the cost first (the suggestion then stays `pending`; accepting again answers
+    `cost already set`); undo marks the suggestion `undone` first.
+  - Geofence recalculation: the costs first (old sources no longer match the new costs and are ignored; removing
+    sources first could drop the `manual` protection of costs not yet rewritten). A manual cost edit (`PATCH
+    /charges/:id`): the `manual` source first, then the cost.
+  - Ion proposals: TeslaMate's side first (the proposal stays `pending`; applying it again reports it stale), except
+    the two "moves into Aperture" cases above.
+  Row locks keep one order on every path, so the two transactions cannot deadlock each other: a proposal row first
+  (Ion), then a suggestion row (DCFC), then TeslaMate's row (geofence, session), then a geofence's schedule row.
+- **Move from the legacy layout** (automatic): at startup in `teslamate` mode with `APERTURE_DB_*`, when Aperture's
+  database has no `aperture.app_meta` row `migrated_from_teslamate` and TeslaMate's database is reachable, every
+  known `aperture.*` table is copied from TeslaMate's database (one read-only snapshot) into Aperture's (one
+  transaction, dependency order, `ON CONFLICT DO NOTHING`, sequences moved past the copied ids). Values are copied
+  as stored: encrypted fields keep their envelopes and need the same master key. The marker records each legacy
+  table's row count; with no legacy schema it records that there was nothing to copy. A failed copy is logged and
+  retried at the next start (Aperture runs on its own database meanwhile). Nothing in TeslaMate's database is
+  changed or dropped by the copy. Tables a newer Aperture added and this one does not know are not copied (logged).
+- CLI `aperture drop-legacy-schema --yes` (same env as the server, separate layout only): drops schema `aperture`
+  from TeslaMate's database after the move. Refuses (exit 1, nothing dropped) without `--yes`, without the marker,
+  when the legacy schema has a table the copy did not know, or when any legacy table's row count differs from the
+  count recorded at the copy (e.g. an older Aperture kept writing there). Exit 0 also when there is nothing to drop.
+  It needs to own the schema (the `aperture` role created by `deploy/sql/aperture-role.sql` does).
+- `aperture rekey` re-encrypts the fields in Aperture's database (`APERTURE_DB_*`, else `DATABASE_*`).
+- Backups: back up **both** databases (TeslaMate's as TeslaMate documents; Aperture's `aperture-db` volume, e.g.
+  `pg_dump -Fc aperture`), plus `state/` and, separately, the master key.
+
 ## TeslaMate schema check
 
 Aperture's SQL is checked at runtime, so a TeslaMate migration that drops or renames something Aperture uses must not
@@ -1379,6 +1444,8 @@ table; `INSERT/UPDATE/DELETE geofences`, `UPDATE drives`, `UPDATE charging_proce
   ("TeslaMate's database is missing something Aperture needs. See Settings → About."), not `db_error`.
 - UI: when `status === "mismatch"`, a banner names the affected features and links to Settings → About, which lists
   every problem.
+- With Aperture's own database (`APERTURE_DB_*`, see "Aperture's database") nothing else is needed in TeslaMate's
+  database: no `CREATE` on it, no schema of Aperture's in it.
 - CLI: `aperture schema-check` (same `DATABASE_*` env as the server) prints the report and exits 0 when it is `ok`,
   1 on a mismatch, 2 when the database is unreachable. CI runs it against a database migrated by the real TeslaMate image.
 - There is no supported-version range: Aperture checks the shape it needs, not TeslaMate's version number.
@@ -1398,8 +1465,9 @@ talks to the user's own TeslaMateApi.
   - `APERTURE_TMAPI_USER` (basic): default = the first DNS label of a `*.api.myteslamate.com` host; required otherwise.
   - `APERTURE_TMAPI_TOKEN` (required; secret: env or `_FILE`): the password/token. Sent only in the `Authorization`
     header (never `?token=`), never logged, never returned (`token_last4` only).
-  - `DATABASE_*`: **Aperture's own** Postgres (the bundled `aperture-db` service: internal network only, no published
-    port, password from a `_FILE` secret). `MQTT_*` is ignored in this mode.
+  - `APERTURE_DB_*`: **Aperture's own** Postgres (the bundled `aperture-db` service: internal network only, no
+    published port, password from a `_FILE` secret); see "Aperture's database". The older `DATABASE_*` names still
+    work here (with a startup warning). `MQTT_*` is ignored in this mode.
 - Safety: at startup Aperture refuses to run in this mode against a database that has TeslaMate's `schema_migrations`
   but no `aperture.mirror_meta` row (it never writes a mirror into a real TeslaMate database). On an empty database it
   creates TeslaMate's table layout in `public` (`backend/src/mirror/schema.sql`, same shape the TeslaMate schema check
@@ -1489,7 +1557,7 @@ Full operator guide: docs/SECRETS.md.
 - **Lookup order** for every secret: plain env var (source `env`), then `<VAR>_FILE` (source `file`; the Postgres/Docker
   secrets convention: the file's content with trailing CR/LF trimmed), then `$APERTURE_STATE_DIR/secrets.age` (source
   `settings`). `_FILE` is the preferred way to pass secrets. Covered: `APERTURE_SESSION_SECRET`, `APERTURE_PROXY_SECRET`,
-  `APERTURE_PASSWORD_HASH`, `DATABASE_URL`, `DATABASE_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, the AI keys
+  `APERTURE_PASSWORD_HASH`, `DATABASE_URL`, `DATABASE_PASS`, `APERTURE_DB_URL`, `APERTURE_DB_PASS`, `MQTT_PASSWORD`, `TESLAMATEAPI_TOKEN`, the AI keys
   (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`), `APERTURE_DCFC_API_KEY`, `APERTURE_EIA_API_KEY`,
   `APERTURE_NOTIFY_URL`, `APERTURE_NOTIFY_TOKEN`, `APERTURE_{MYTESLAMATE,TESLEMETRY}_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN`.
   Setting both `VAR` and `VAR_FILE` uses `VAR`; an unreadable `_FILE` refuses to start.
