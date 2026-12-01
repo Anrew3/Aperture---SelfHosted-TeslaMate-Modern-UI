@@ -124,6 +124,21 @@ const LOCS: Record<string, Loc> = {
   },
 }
 
+// Road-trip stops (public city centres, made-up addresses) and their highway waypoints from Home.
+const ROAD: Record<string, Loc> = {
+  gilroy: { key: 'gilroy', lat: 37.0058, lon: -121.5683, address: '10 Outlet Example Way, Gilroy, CA', away: true },
+  monterey: { key: 'monterey', lat: 36.6002, lon: -121.8947, address: '4 Cannery Sample Row, Monterey, CA', away: true },
+  vacaville: { key: 'vacaville', lat: 38.3566, lon: -121.9877, address: '6 Supercharge Pl, Vacaville, CA', away: true },
+  sacramento: { key: 'sacramento', lat: 38.5816, lon: -121.4944, address: '15 Capitol Demo Mall, Sacramento, CA', away: true },
+}
+const ROAD_WPS: Record<string, [number, number][]> = {
+  'home-gilroy': [[37.7712, -122.4335], [37.745, -122.405], [37.6, -122.38], [37.45, -122.15], [37.33, -121.89], [37.2, -121.73], [37.0058, -121.5683]],
+  'gilroy-monterey': [[37.0058, -121.5683], [36.9, -121.6], [36.76, -121.75], [36.6002, -121.8947]],
+  'home-vacaville': [[37.7712, -122.4335], [37.7855, -122.3935], [37.8155, -122.3165], [37.9, -122.3], [38.05, -122.2], [38.25, -122.05], [38.3566, -121.9877]],
+  'vacaville-sacramento': [[38.3566, -121.9877], [38.45, -121.8], [38.55, -121.6], [38.5816, -121.4944]],
+}
+const rev = (w: [number, number][]) => [...w].reverse()
+
 function placeFor(loc: Loc): Place {
   const g = geofences.find((f) => haversineKm(f.latitude, f.longitude, loc.lat, loc.lon) * 1000 <= f.radius)
   const r = mulberry32(Math.round(loc.lat * 1e5) ^ Math.round(loc.lon * 1e5))
@@ -198,9 +213,9 @@ export function computeCost(c: Pick<ChargeSummary, 'energy_used_kwh' | 'energy_a
   return round(fee + g.cost_per_unit * (c.duration_min ?? 0), 2)
 }
 
-function addDrive(from: Loc, to: Loc, start: number, soc: number, r: () => number): { end: number; soc: number } {
+function addDrive(from: Loc, to: Loc, start: number, soc: number, r: () => number, wps?: [number, number][]): { end: number; soc: number } {
   const id = drives.length + 1
-  const waypoints = routeWaypoints(from, to, r)
+  const waypoints = wps ?? routeWaypoints(from, to, r)
   const highway = !!(from.away || to.away)
   const dist = round(polylineKm(waypoints) * between(r, 1.12, 1.3), 2)
   const avgSpeed = highway ? between(r, 55, 78) : between(r, 18, 32)
@@ -306,6 +321,9 @@ function addCharge(at: Loc, start: number, soc: number, kind: 'ac' | 'dc', brand
   return { end: start + durationMin * 60_000, soc: endSoc }
 }
 
+/** days-ago → road trip */
+const ROAD_TRIP_DAYS: Record<number, 'monterey' | 'sacramento'> = { 230: 'monterey', 150: 'sacramento', 62: 'monterey', 16: 'sacramento' }
+
 function buildTimeline() {
   const r = rand
   const DAYS = 300
@@ -313,6 +331,7 @@ function buildTimeline() {
   let loc: Loc = LOCS.home
   const cityDest = [LOCS.gym, LOCS.grocery, LOCS.park, LOCS.work]
   const trips = [LOCS.paloalto, LOCS.sanmateo, LOCS.berkeley, LOCS.oakland, LOCS.sausalito, LOCS.hmb, LOCS.dalycity]
+  let busyUntil = 0
   for (let d = DAYS; d >= 1; d--) {
     const dayStart = new Date(NOW - d * DAY)
     dayStart.setUTCHours(15, 0, 0, 0) // ~07:00/08:00 Pacific
@@ -327,6 +346,29 @@ function buildTimeline() {
     } else if (!weekday && r() < 0.55) {
       if (r() < 0.5) plan.push(pick(r, trips), LOCS.home)
       else plan.push(pick(r, cityDest), LOCS.home)
+    }
+    if (base < busyUntil) plan.length = 0
+    // A few weekend road trips with DC stops on the way (own RNG).
+    const road = ROAD_TRIP_DAYS[d]
+    if (road && loc.key === 'home') {
+      const rr = mulberry32(d * 7919)
+      plan.length = 0
+      const [stop, dest] = road === 'monterey' ? [ROAD.gilroy, ROAD.monterey] : [ROAD.vacaville, ROAD.sacramento]
+      const k1 = `home-${stop.key}`
+      const k2 = `${stop.key}-${dest.key}`
+      // out: Home → DC stop → destination
+      let res = addDrive(LOCS.home, stop, t, Math.max(soc, 78), rr, ROAD_WPS[k1])
+      let c = addCharge(stop, res.end + 4 * 60_000, res.soc, 'dc', 'Tesla', 80, rr)
+      res = addDrive(stop, dest, c.end + 6 * 60_000, c.soc, rr, ROAD_WPS[k2])
+      // back the next day: destination → DC stop → Home
+      const back = res.end + 20 * 3_600_000
+      c = addCharge(dest, res.end + 2 * 3_600_000, res.soc, 'ac', null, 90, rr)
+      res = addDrive(dest, stop, back, c.soc, rr, rev(ROAD_WPS[k2]))
+      c = addCharge(stop, res.end + 3 * 60_000, res.soc, 'dc', 'Tesla', 75, rr)
+      res = addDrive(stop, LOCS.home, c.end + 5 * 60_000, c.soc, rr, rev(ROAD_WPS[k1]))
+      busyUntil = res.end
+      soc = res.soc
+      loc = LOCS.home
     }
     for (const dest of plan) {
       if (dest.key === loc.key) continue
@@ -363,7 +405,7 @@ function buildTimeline() {
       }
     }
     // Overnight home charging
-    if (loc.key === 'home' && soc < 77) {
+    if (loc.key === 'home' && soc < 77 && base + 9 * 3600_000 > busyUntil) {
       const night = base + 9 * 3600_000 + between(r, 0, 120) * 60_000 // ~23:00 local
       const c = addCharge(LOCS.home, night, soc, 'ac', null, 80, r)
       soc = c.soc
@@ -684,7 +726,7 @@ export function liveStateAt(now = Date.now()): LiveState {
     is_climate_on: false, is_preconditioning: false, inside_temp: round(tempOut + 4, 1), outside_temp: tempOut,
     tpms_pressure_fl: 2.9, tpms_pressure_fr: 2.9, tpms_pressure_rl: 2.95, tpms_pressure_rr: 2.925,
     active_route_destination: null, active_route_minutes_to_arrival: null, active_route_miles_to_arrival: null,
-    active_route_km_to_arrival: null, active_route_energy_at_arrival: null, active_route_traffic_minutes_delay: null,
+    active_route_km_to_arrival: null, active_route_energy_at_arrival: null, active_route_traffic_minutes_delay: null, center_display_state: null,
   }
   let soc: number
   if (tick < P_CHARGE) {

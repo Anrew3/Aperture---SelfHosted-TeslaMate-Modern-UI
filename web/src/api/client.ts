@@ -4,6 +4,8 @@ import type {
   DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
+  BatteryHealth, EnergyBreakdown, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
+  TripDetail, TripSummary, VampireDrain,
 } from './types'
 
 export const API_BASE = '/api/v1'
@@ -177,4 +179,18 @@ export const api = {
     q: RangeQuery & { drive_ids?: number[]; resolution: number; metric: HeatMetric },
     signal?: AbortSignal,
   ) => request<Heatmap>(`/cars/${id}/heatmap`, { query: { ...q }, signal }),
+  // ---- Insights pack
+  insightSettings: () => request<InsightSettings>('/insights/settings'),
+  updateInsightSettings: (s: Partial<InsightSettings>) => request<InsightSettings>('/insights/settings', { method: 'PUT', body: s }),
+  battery: (id: number) => request<BatteryHealth>(`/cars/${id}/insights/battery`),
+  vampire: (id: number, q: RangeQuery) => request<VampireDrain>(`/cars/${id}/insights/vampire`, { query: { ...q } }),
+  energyBreakdown: (id: number, q: RangeQuery) => request<EnergyBreakdown>(`/cars/${id}/insights/energy`, { query: { ...q } }),
+  savings: (id: number, q: RangeQuery) => request<Savings>(`/cars/${id}/insights/savings`, { query: { ...q } }),
+  recap: (id: number, q: { year: number } | { month: string }) => request<Recap>(`/cars/${id}/insights/recap`, { query: { ...q } }),
+  trips: (id: number, q: RangeQuery) => request<{ items: TripSummary[] }>(`/cars/${id}/trips`, { query: { ...q } }),
+  trip: (id: number) => request<TripDetail>(`/trips/${id}`),
+  notifications: () => request<NotificationSettings>('/integrations/notifications'),
+  updateNotifications: (body: NotificationSettingsInput) =>
+    request<NotificationSettings>('/integrations/notifications', { method: 'PUT', body }),
+  testNotifications: () => request<NotificationTestResult>('/integrations/notifications/test', { method: 'POST' }),
 }

@@ -6,6 +6,7 @@ import type {
 } from '@/api/types'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import { mockCarControl } from './control'
+import { insightHandlers } from './insights'
 import {
   car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
   haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -813,4 +814,6 @@ export const handlers = [
     const res = heatmap(new URL(request.url))
     return res instanceof Response ? res : HttpResponse.json(res)
   }),
+
+  ...insightHandlers,
 ]
