@@ -15,6 +15,7 @@ use crate::{
     notify::Notifier,
     secrets_file::SecretsFile,
     settings::KvStore,
+    vehicle::Vehicle,
 };
 
 #[derive(Clone)]
@@ -40,6 +41,8 @@ pub struct AppState {
     pub ai: Arc<Ai>,
     /// Time-of-use geofence schedules (schema guard + background job wake-up).
     pub tariffs: Arc<crate::tariff::store::Tariffs>,
+    /// Vehicle profile: NHTSA endpoints (opt-in) and their cache.
+    pub vehicle: Arc<Vehicle>,
 }
 
 impl AppState {
@@ -75,12 +78,21 @@ impl AppState {
             notify: Arc::new(Notifier::new()),
             ai: Arc::new(Ai::new(crate::ai::tools::RegistryOptions::from_state(ai_commands))),
             tariffs: Arc::new(crate::tariff::store::Tariffs::new()),
+            vehicle: Arc::new(Vehicle::default()),
         }
     }
 
     /// Points the DCFC client at another base URL (integration tests' local mock).
     pub fn with_dcfc_base_url(mut self, url: impl Into<String>) -> Self {
         self.dcfc = Arc::new(Dcfc::new(url));
+        self
+    }
+
+    /// Test hook (debug builds only): NHTSA vPIC / recalls pointed at local mocks.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_nhtsa_test_base_urls(mut self, vpic: &str, recalls: &str) -> Self {
+        self.vehicle = Arc::new(Vehicle::new(crate::vehicle::nhtsa::Nhtsa::new(vpic, recalls)));
         self
     }
 

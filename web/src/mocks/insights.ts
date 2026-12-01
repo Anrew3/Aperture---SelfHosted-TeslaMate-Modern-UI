@@ -9,7 +9,9 @@ import {
   DEFAULT_INSIGHT_SETTINGS, INSIGHT_BOUNDS, batteryFromPoints, computeSavings, groupTrips, median, monthRange, validateInsightSetting, yearRange,
 } from '@/lib/insights'
 import { isInternalNotifyUrl } from '@/lib/notify'
+import { withNominal } from '@/lib/vehicle'
 import { car, charges, drivePath, drives, haversineKm, mulberry32 } from './data'
+import { MOCK_SPEC } from './vehicle'
 
 const API_PATH = API_BASE
 const latency = () => delay(120 + Math.random() * 200)
@@ -90,18 +92,23 @@ export function batteryHealth(): BatteryHealth {
   }
   const b = batteryFromPoints(points, 1 / eff)
   const toRange = (k: number | null) => (k == null ? null : r1(k / eff))
-  return {
-    car_id: car.id,
-    samples: points.length,
-    baseline_capacity_kwh: b.baseline_capacity_kwh,
-    baseline_range_at_100_km: toRange(b.baseline_capacity_kwh),
-    current_capacity_kwh: b.current_capacity_kwh,
-    current_range_at_100_km: toRange(b.current_capacity_kwh),
-    health_pct: b.health_pct,
-    degradation_pct: b.degradation_pct,
-    months: b.months,
-    points,
-  }
+  return withNominal(
+    {
+      car_id: car.id,
+      samples: points.length,
+      baseline_capacity_kwh: b.baseline_capacity_kwh,
+      baseline_range_at_100_km: toRange(b.baseline_capacity_kwh),
+      current_capacity_kwh: b.current_capacity_kwh,
+      current_range_at_100_km: toRange(b.current_capacity_kwh),
+      nominal_capacity_kwh: null,
+      basis: 'estimate',
+      health_pct: b.health_pct,
+      degradation_pct: b.degradation_pct,
+      months: b.months,
+      points,
+    },
+    MOCK_SPEC.usable_kwh,
+  )
 }
 
 // ---------------------------------------------------------------- vampire

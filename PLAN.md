@@ -266,6 +266,22 @@ The backend stays **100% Rust**; the model runs at the AI provider the user sele
 - **UI:** floating "Ask Ion" pill + ⌘K action → side sheet chat with tool chips and proposal cards; Settings → Ion
   (provider, key, model, effort, spend cap, location sharing) and MCP clients.
 
+## 5f. Vehicle profile from the VIN
+Who the car is, decoded **offline** from TeslaMate's `cars.vin` (`backend/src/vehicle/`).
+- **Decoder** (`vin.rs`): check digit (49 CFR 565.15) and the Tesla code tables from Tesla's Part 565 VIN filings with
+  NHTSA and Tesla's service manuals: WMI, model, body, restraints, battery/energy type (position 7: `E` electric, `F`
+  LFP), drive unit, model year, plant. Codes not in those tables are "unknown", never guessed.
+- **Spec table** (`specs.json`, compiled in, sources per row, "approx" where usable capacity is a secondary
+  measurement): nominal usable kWh, chemistry, EPA range, rated Wh/km, peak DC kW, battery and drive-unit warranty,
+  wheel/tyre sizes by `wheel_type`. Matched on model + model year, narrowed by VIN codes, `trim_badging`, `marketing_name`.
+- **Uses**: battery health against the nominal capacity (real degradation %, estimate fallback); chemistry-aware
+  charging advice (also an Ion tool); DC sessions' peak vs the rated peak; rated vs real efficiency; warranty tracker
+  (delivery date from the earliest TeslaMate data, overridable in Settings); the Insights → Vehicle tab.
+- **NHTSA** (opt-in, both off by default): VIN decode via vPIC (sends the VIN; cached permanently by hash) and recalls
+  by make/model/year (no VIN; cached 24 h), only through `egress::external(Purpose::NhtsaVpic | NhtsaRecalls)`.
+- The VIN is never logged, never sent to Ion/MCP and only ever returned masked (last 6).
+- Service API for other features: `vehicle::profile(pool, car_id) -> Option<VehicleProfile>` (offline).
+
 ## 6. Public-repo secret policy (hard limit)
 The repo is public. No tokens, keys, passwords, hostnames, IPs, tailnet names, VINs or real coordinates are ever
 committed. These are enforced by: `CLAUDE.md` rules, `.gitignore` (env files, pmtiles, data), a gitleaks pre-commit hook

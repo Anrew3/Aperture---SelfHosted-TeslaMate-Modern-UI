@@ -50,7 +50,8 @@ export const car: Car = {
   name: 'Demo',
   model: '3',
   trim_badging: 'LR AWD',
-  vin: '5YJ3E1EA0XF000000',
+  // The API only ever returns the masked VIN (fake demo car).
+  vin: '***********000000',
   efficiency: CAR_EFF,
   exterior_color: 'MidnightSilver',
   wheel_type: 'Aero18',

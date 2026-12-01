@@ -53,7 +53,8 @@ interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_
 
 interface Car {
   id: number; name: string | null; model: string | null; trim_badging: string | null;
-  vin: string | null; efficiency: number | null /* kWh/km from cars.efficiency */;
+  vin: string | null /* MASKED: "***********" + the last 6 characters; the full VIN is never returned */;
+  efficiency: number | null /* kWh/km from cars.efficiency */;
   exterior_color: string | null; wheel_type: string | null;
   free_supercharging: boolean;
   battery_capacity_kwh: number | null; // estimate: from recent charges, (energy_added / ΔSoC%) × 100, median of last 20 with ΔSoC ≥ 20; else null
@@ -274,7 +275,10 @@ interface BatteryHealth {
   baseline_range_at_100_km: number | null;
   current_capacity_kwh: number | null;    // median of the samples in the last 3 months with data
   current_range_at_100_km: number | null;
-  health_pct: number | null;              // current / baseline × 100 (≤ 100)
+  nominal_capacity_kwh: number | null;    // usable capacity when new, from the vehicle spec table (VehicleSpec.usable_kwh)
+  basis: "nominal" | "estimate";          // what health_pct compares against
+  health_pct: number | null;              // current / nominal × 100 when a spec matched (basis "nominal"), else
+                                          // current / baseline × 100 (basis "estimate"); ≤ 100
   degradation_pct: number | null;         // 100 − health_pct
   months: BatteryMonth[];                 // oldest first
   points: [number, number][];             // [unix_ms, capacity_kwh] per charge, ≤ 1000 (downsampled)
@@ -355,6 +359,100 @@ interface Recap {
   longest_trip: TripSummary | null; longest_drive: DriveSummary | null;
   most_efficient_drive: DriveSummary | null;   // lowest Wh/km among drives ≥ 10 km
   buckets: { start: ISO; distance_km: number; energy_kwh: number; cost: number | null }[]; // days (month) or months (year)
+}
+
+// ---- Vehicle profile (PLAN.md §5f): offline VIN decode + a reviewed spec table compiled into the backend.
+// NHTSA lookups are opt-in (VehicleSettings, both off by default). The VIN never leaves the backend unmasked.
+type Chemistry = "lfp" | "nca" | "nmc" | "unknown"; // from VIN position 7 (F = LFP per Tesla), else the spec row
+interface VinCode { code: string; label: string /* "unknown" when the code is not in the reviewed table; never guessed */; known: boolean }
+interface VinDecode {
+  valid_format: boolean;     // 17 characters, A–Z / 0–9 without I, O, Q
+  check_digit_ok: boolean;   // position 9 (49 CFR 565.15)
+  manufacturer: VinCode;     // positions 1–3 (WMI), e.g. 5YJ / 7SA / 7G2 / LRW / XP7
+  region: string | null;     // "North America" | "Asia" | "Europe"
+  model: VinCode;            // 4: S | 3 | X | Y | C (Cybertruck) | R | T
+  body: VinCode;             // 5: body type / line / drive side
+  restraints: VinCode;       // 6
+  battery: VinCode;          // 7: battery / energy type
+  chemistry_hint: Chemistry; // only when the position-7 code itself names a chemistry, else "unknown"
+  drive_unit: VinCode;       // 8: motor / drive unit
+  motors: number | null;
+  model_year: number | null; // 10 (Tesla years 2008..next year only)
+  plant: VinCode;            // 11
+}
+type Confidence = "exact" | "approx";
+interface Warranty { years: number; km: number | null /* null = unlimited */; min_retention_pct: number | null }
+interface WheelSpec { wheel_type: string; diameter_in: number | null; tyre_front: string | null; tyre_rear: string | null; confidence: Confidence }
+interface VehicleSpec {
+  id: string; label: string /* "Model 3 Long Range AWD (2021–2023)" */;
+  usable_kwh: number /* nominal usable capacity when new */; chemistry: Chemistry;
+  epa_range_km: number | null; rated_wh_km: number | null /* battery side: usable_kwh / epa_range_km */;
+  peak_dc_kw: number | null; battery_warranty: Warranty; drive_unit_warranty: Warranty;
+  confidence: Confidence /* "approx" when sources disagree or are secondary */; sources: string[] /* URLs */;
+  matched_on: string[] /* subset of "model" | "year" | "battery_code" | "drive_code" | "trim_badging" | "marketing_name" */;
+}
+interface NhtsaCheck { field: "model" | "model_year" | "plant"; offline: string | null; nhtsa: string | null; agree: boolean | null }
+interface NhtsaDecode {
+  fetched_at: ISO; make: string | null; model: string | null; model_year: number | null; series: string | null; trim: string | null;
+  body_class: string | null; drive_type: string | null; plant_city: string | null; plant_country: string | null;
+  electrification_level: string | null; battery_type: string | null; battery_kwh: number | null; error_code: string | null;
+  cross_check: NhtsaCheck[];
+  filled: string[] /* profile fields that came from NHTSA because the offline decode was "unknown" */;
+}
+interface VehicleProfile {
+  car_id: number; name: string | null;
+  vin_masked: string | null;          // "***********" + last 6
+  model_name: string | null;          // "Model 3"
+  model_year: number | null; factory: string | null; drive_unit: string | null; battery: string | null;
+  chemistry: Chemistry; chemistry_source: "vin" | "spec" | "nhtsa" | null;
+  vehicle_class: "sedan" | "suv" | "pickup" | "roadster" | "truck" | null; // e.g. for a comparison petrol vehicle
+  trim_badging: string | null; marketing_name: string | null; wheel_type: string | null;
+  decode: VinDecode | null;           // null when TeslaMate has no VIN
+  spec: VehicleSpec | null;           // null when no row matches (needs model + model year)
+  wheels: WheelSpec | null;
+  nhtsa: NhtsaDecode | null;          // cached NHTSA decode (fetched while nhtsa_vin_decode was on); else null
+}
+interface ChargeAdvice {
+  chemistry: Chemistry; daily_limit_pct: number /* LFP 100, NCA/NMC 80, unknown 80 */; weekly_full: boolean /* LFP */;
+  headline: string; detail: string;
+}
+interface SlowSession {
+  charge_id: number; start_date: ISO; place_name: string | null /* geofence name, else address */; geofence_id: number | null;
+  fast_charger_brand: string | null;
+  start_battery_level: number | null; power_max_kw: number; ratio_pct: number /* power_max / rated peak × 100 */;
+}
+interface ChargingCurveCheck {
+  rated_peak_kw: number | null; threshold_pct: number /* 50 */; min_start_soc: number /* 40 */;
+  sessions: number /* finished DC sessions starting at ≤ min_start_soc with a peak */;
+  median_peak_kw: number | null; median_ratio_pct: number | null;
+  slow: SlowSession[] /* peak < threshold_pct of the rated peak; newest first, ≤ 20 */; slow_count: number;
+}
+interface EfficiencyCheck {
+  rated_wh_km: number | null; real_wh_km: number | null /* lifetime driving, battery side (like DriveSummary) */;
+  ratio_pct: number | null /* real / rated × 100 */; distance_km: number;
+}
+interface WarrantyItem { years: number; km: number | null; ends_on: string /* YYYY-MM-DD */; days_left: number; km_left: number | null; active: boolean }
+interface WarrantyStatus {
+  delivery_date: string /* YYYY-MM-DD */; delivery_source: "override" | "teslamate" /* earliest TeslaMate data */;
+  odometer_km: number | null; battery: WarrantyItem; drive_unit: WarrantyItem;
+}
+interface VehicleSettings { nhtsa_vin_decode: boolean /* default false; sends the VIN */; nhtsa_recalls: boolean /* default false; sends make + model + year */ }
+interface VehicleReport {
+  profile: VehicleProfile; advice: ChargeAdvice; charging_curve: ChargingCurveCheck; efficiency: EfficiencyCheck;
+  warranty: WarrantyStatus | null /* null without a spec or any TeslaMate data */;
+  battery: { nominal_capacity_kwh: number | null; current_capacity_kwh: number | null; health_pct: number | null;
+             degradation_pct: number | null; basis: "nominal" | "estimate" };
+  delivery_override: string | null /* YYYY-MM-DD */;
+  settings: VehicleSettings; nhtsa_error: string | null /* last decode error, e.g. "blocked by the egress policy" */;
+}
+interface Recall {
+  campaign: string /* NHTSA campaign number */; report_date: string | null /* YYYY-MM-DD */;
+  component: string | null; summary: string | null; consequence: string | null; remedy: string | null;
+  park_it: boolean; park_outside: boolean; ota: boolean | null;
+}
+interface RecallList {
+  enabled: boolean; make: "TESLA"; model: string | null /* "Model 3" */; model_year: number | null;
+  fetched_at: ISO | null; items: Recall[] /* newest first */; error: string | null;
 }
 
 // ---- Notifications (opt-in egress, PLAN.md §5c)
@@ -540,6 +638,11 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/insights/recap` | `Recap` | exactly one of `year=YYYY` or `month=YYYY-MM` (UTC) |
 | GET | `/api/v1/cars/:id/trips` | `{ items: TripSummary[] }` | `from,to`; newest first (no pagination: trips are few) |
 | GET | `/api/v1/trips/:id` | `TripDetail` | `id` = first drive id; 404 when that drive does not start a trip |
+| GET | `/api/v1/cars/:id/vehicle` | `VehicleReport` | offline decode + spec + checks; when `nhtsa_vin_decode` is on and nothing is cached, decodes once via NHTSA (cached permanently) |
+| PUT | `/api/v1/cars/:id/vehicle` | `VehicleReport` | body `{delivery_date: "YYYY-MM-DD" \| null}` (warranty start override; null = earliest TeslaMate data) |
+| GET | `/api/v1/cars/:id/vehicle/recalls` | `RecallList` | `enabled: false, items: []` while `nhtsa_recalls` is off; else NHTSA by make/model/year, cached 24 h |
+| GET | `/api/v1/vehicle/settings` | `VehicleSettings` | |
+| PUT | `/api/v1/vehicle/settings` | `VehicleSettings` | body `Partial<VehicleSettings>`; updates the egress guard immediately |
 | GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
 | PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `set_via_env` |
 | POST | `/api/v1/integrations/notifications/test` | `NotificationTestResult` | sends one test message; 400 `notify_not_configured`, 502 `notify_failed` |
@@ -632,7 +735,8 @@ interface CommandLogEntry {
     `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, and the insights `get_battery_health`,
-    `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `list_trips`, `get_recap`. Proposal-only (they write
+    `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `list_trips`, `get_recap`, and the vehicle tools
+    `get_vehicle_profile` and `get_charging_advice` (decoded model info only, never the VIN). Proposal-only (they write
     nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `propose_geofence_schedule` (set, enable
     or disable a geofence's time-of-use schedule; apply-only, not undoable), `accept_dcfc_suggestion`,
     `propose_departure_plan`, and `propose_car_command`, which exists **only** in `car-control` builds with
@@ -663,6 +767,19 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
     strided to ≤ 3000 points). No full scans of `positions`.
   - Drive energy is `(start − end rated range) × cars.efficiency`, like `DriveSummary.energy_kwh`.
   - Trip ids are the first drive's id; changing `trip_gap_hours` / `trip_min_km` can change which trips exist.
+- Vehicle profile (PLAN.md §5f):
+  - `backend/src/vehicle/`: `vin.rs` (offline decoder, check digit), `specs.rs` + `specs.json` (reviewed spec table,
+    sources per row), `nhtsa.rs` (opt-in clients), `analysis.rs` (advice, charging curve, efficiency, warranty).
+    Service API for other features: `vehicle::profile(pool, car_id) -> Option<VehicleProfile>` (offline: reads the
+    cached NHTSA decode only, never the network).
+  - Spec matching: `cars.model` or VIN position 4, and the model year (VIN position 10, else NHTSA) are required; VIN
+    positions 7/8, `trim_badging` and `marketing_name` narrow the row. No year → no spec (battery health then falls back
+    to the estimate).
+  - NHTSA: only `egress::external(Purpose::NhtsaVpic | NhtsaRecalls)`. `egress::set_public_data_enabled` follows
+    `VehicleSettings` at startup and on every change, so a disabled lookup is blocked by the guard. VIN decodes are cached
+    in `aperture.vehicle_vin_decodes` (keyed by sha256 of the VIN; the VIN itself is not stored), recalls in
+    `aperture.vehicle_recalls` for 24 h. The VIN is never logged, never sent to Ion/MCP (tools get the decoded model
+    only) and never returned unmasked; recalls send `make=TESLA`, the model name and the year only.
 - Notifications (opt-in, **private network only**):
   - Owner rule: ntfy/webhook targets are services on the private Docker network, never the public internet. The only
     outbound internet traffic in the app is the DCFC API and the AI provider API.

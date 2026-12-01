@@ -31,10 +31,19 @@ function BatteryPage() {
       <Card data-reveal>
         <CardBody className="grid gap-8 px-8 py-10 md:grid-cols-[1.2fr_1fr] md:items-end">
           <div>
-            <SpecBlock size="hero" loading={q.isLoading} value={b?.health_pct} format={(v) => num(v, 1)} unit="%" caption="Battery capacity vs. new" />
+            <SpecBlock
+              size="hero"
+              loading={q.isLoading}
+              value={b?.health_pct}
+              format={(v) => num(v, 1)}
+              unit="%"
+              caption={b?.basis === 'nominal' ? 'Battery capacity vs. nominal when new' : 'Battery capacity vs. new'}
+            />
             <p className="mt-4 max-w-md text-[15px] text-muted">
               {b && b.degradation_pct != null
-                ? `Your battery holds about ${num(b.current_capacity_kwh, 1)} kWh, ${num(b.degradation_pct, 1)}% less than the ${num(b.baseline_capacity_kwh, 1)} kWh it held in its first months.`
+                ? b.basis === 'nominal'
+                  ? `Your battery holds about ${num(b.current_capacity_kwh, 1)} kWh, ${num(b.degradation_pct, 1)}% less than the ${num(b.nominal_capacity_kwh, 1)} kWh this model had when new.`
+                  : `Your battery holds about ${num(b.current_capacity_kwh, 1)} kWh, ${num(b.degradation_pct, 1)}% less than the ${num(b.baseline_capacity_kwh, 1)} kWh it held in its first months.`
                 : 'Estimated from your charging sessions once there is enough data.'}
             </p>
           </div>
@@ -42,7 +51,7 @@ function BatteryPage() {
         </CardBody>
       </Card>
       <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
-        <StatTile label="Capacity now" loading={q.isLoading} value={b?.current_capacity_kwh} format={(v) => num(v, 1)} unit="kWh" sub={b?.baseline_capacity_kwh != null ? `new ≈ ${num(b.baseline_capacity_kwh, 1)} kWh` : undefined} />
+        <StatTile label="Capacity now" loading={q.isLoading} value={b?.current_capacity_kwh} format={(v) => num(v, 1)} unit="kWh" sub={b?.nominal_capacity_kwh != null ? `nominal ${num(b.nominal_capacity_kwh, 1)} kWh` : b?.baseline_capacity_kwh != null ? `new ≈ ${num(b.baseline_capacity_kwh, 1)} kWh` : undefined} />
         <StatTile label="Degradation" loading={q.isLoading} value={b?.degradation_pct} format={(v) => num(v, 1)} unit="%" />
         <StatTile
           label="Range at 100%"
@@ -82,7 +91,8 @@ function MethodNote({ units }: { units: Units }) {
     <p className="max-w-3xl text-[13px] leading-relaxed text-subtle" data-reveal>
       How it works: for every charge that ends at 50% or more, Aperture extrapolates the rated range to 100% ({distanceLabel(units.length)} at the end of the charge ÷ state of charge),
       preferring TeslaMate’s usable battery level, and multiplies it by your car’s consumption factor. The monthly median smooths out temperature and calibration noise; “new” is the best month among
-      the first three with data. It is an estimate, not a battery test.
+      the first three with data. When Aperture recognises your model from its VIN, health is measured against that model’s nominal usable capacity instead (see the Vehicle tab).
+      It is an estimate, not a battery test.
     </p>
   )
 }
