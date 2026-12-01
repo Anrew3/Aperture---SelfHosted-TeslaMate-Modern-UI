@@ -1,4 +1,4 @@
-//! Aperture-owned tables for Ask Aperture and the MCP server (schema `aperture`).
+//! Aperture-owned tables for Ion and the MCP server (schema `aperture`).
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;

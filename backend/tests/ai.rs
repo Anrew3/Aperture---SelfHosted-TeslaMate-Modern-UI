@@ -810,7 +810,7 @@ async fn proposals_never_write_until_apply_and_undo() {
     assert_eq!(proposal["kind"], "charge_cost");
     assert_eq!(proposal["status"], "pending");
     assert_eq!(proposal["after"]["cost"], 12.34);
-    assert_eq!(proposal["source_label"], "Ask Aperture");
+    assert_eq!(proposal["source_label"], "Ion");
     let tool_result = &mock.requests()[1].2["messages"][2]["content"][0]["content"];
     assert!(tool_result.as_str().unwrap().contains("pending_user_approval"));
     assert_eq!(cost_of(&pool, CHARGE).await, None, "proposing never writes");

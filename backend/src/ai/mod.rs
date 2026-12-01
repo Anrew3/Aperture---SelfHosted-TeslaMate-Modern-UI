@@ -1,6 +1,6 @@
 //! Ion: Aperture's in-app assistant, on the AI provider the user selects
 //! (Anthropic by default, OpenAI, Google Gemini, or a local OpenAI-compatible
-//! server), plus an MCP server that exposes the same tools (PLAN.md §5c, docs/API.md).
+//! server), plus an MCP server that exposes the same tools (PLAN.md §5e, docs/API.md).
 //!
 //! * Egress: only the Rust backend talks to the selected provider, through the
 //!   egress guard (`egress::external` with the provider's fixed host, or
@@ -121,7 +121,7 @@ impl Ai {
                 match store::ensure_schema(pool).await {
                     Ok(()) => true,
                     Err(e) => {
-                        tracing::warn!(error = %e, "could not create AI tables; Ask Aperture is unavailable");
+                        tracing::warn!(error = %e, "could not create AI tables; Ion is unavailable");
                         false
                     }
                 }

@@ -1,4 +1,4 @@
-//! The tool registry shared by Ask Aperture (the in-app agent) and the MCP
+//! The tool registry shared by Ion (the in-app agent) and the MCP
 //! server. One trait, one registry: both surfaces see the same tools.
 //!
 //! * **Read** tools only query TeslaMate / Aperture data, through

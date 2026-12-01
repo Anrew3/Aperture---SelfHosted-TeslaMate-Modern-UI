@@ -241,6 +241,31 @@ never returned (only the host and the token's last 4) and never logged. Settings
 
 UI: one **Insights** entry in the nav with sub-tabs (Battery · Energy · Trips · Wrapped · Report), so the top nav stays small.
 
+## 5e. Ion: AI assistant, MCP server and Claude skill
+**Ion** ("Ask Ion") is an in-app assistant that answers questions about the owner's TeslaMate data and proposes changes.
+The backend stays **100% Rust**; the model runs at the AI provider the user selects.
+
+- **Providers** (one `Provider` trait, `backend/src/ai/providers/`): Anthropic (default, Claude Opus 5.5 / Sonnet 5.5 /
+  Haiku 5.5), OpenAI (Responses API), Google Gemini, and a **local** OpenAI-compatible server (Ollama, LM Studio) on the
+  private network. Per provider: one key (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`, env or `secrets.env`,
+  never in the DB / UI / logs) and a model (curated list with prices, or custom text with "price unknown").
+- **Egress:** only the selected provider's fixed host (`egress::external(Purpose::AiProvider(p))`; no configurable base
+  URL), or the internal client for Local. Nothing while Ion is off. The MCP server is inbound only.
+- **Safety: propose → the owner taps Apply.** Every write tool only stores a proposal (before/after diff). Only
+  `POST /api/v1/ai/proposals/:id/apply` executes it, through the existing service functions in one transaction with an
+  audit row; undo where the feature supports it. Car commands are proposals too and exist only when car control is
+  compiled in and switched on; applying runs `CarControl::execute` (allowlist, rate limit, command log).
+- **Agent loop:** manual tool-use loop, ≤ 12 calls per message, monthly spend cap checked before each call (per-provider
+  price table), streamed to the UI over SSE. Prompt caching: static system prompt + sorted tools; volatile context (time,
+  car state) in the user turn.
+- **Privacy:** by default coordinates are rounded to ~1 km and addresses reduced to the city before anything reaches the
+  provider; VINs and drive paths are never sent.
+- **MCP:** `/mcp` (official `rmcp` SDK, Streamable HTTP) exposes the same tools to Claude Desktop / Claude Code over
+  Tailscale with per-client bearer tokens (argon2 hashes). Off unless enabled. A Claude skill in
+  `integrations/claude-skill/aperture/` teaches the workflows.
+- **UI:** floating "Ask Ion" pill + ⌘K action → side sheet chat with tool chips and proposal cards; Settings → Ion
+  (provider, key, model, effort, spend cap, location sharing) and MCP clients.
+
 ## 6. Public-repo secret policy (hard limit)
 The repo is public. No tokens, keys, passwords, hostnames, IPs, tailnet names, VINs or real coordinates are ever
 committed. These are enforced by: `CLAUDE.md` rules, `.gitignore` (env files, pmtiles, data), a gitleaks pre-commit hook

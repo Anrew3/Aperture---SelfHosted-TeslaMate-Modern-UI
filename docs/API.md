@@ -332,24 +332,37 @@ interface NotificationSettings {
 //   url /* write-only */, clear_url: true, token /* write-only */, clear_token: true }
 interface NotificationTestResult { ok: true; status: number /* upstream HTTP status */ }
 
-// ---- "Ask Aperture" AI assistant + MCP server (PLAN.md §5c). Money in USD.
-type AiModel = "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5";
+// ---- Ion: the AI assistant ("Ask Ion") + MCP server (PLAN.md §5e). Money in USD.
+type AiProvider = "anthropic" | "openai" | "gemini" | "local";
 type AiEffort = "low" | "medium" | "high";
-interface AiModelInfo { id: AiModel; label: string; input_usd_per_mtok: number; output_usd_per_mtok: number }
+interface AiModelInfo { id: string; label: string; input_usd_per_mtok: number; output_usd_per_mtok: number; cache_read_usd_per_mtok: number | null }
 interface AiUsage {
   month: string /* "2026-11" (UTC) */; spent_usd: number; cap_usd: number; remaining_usd: number;
   requests: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+  unpriced_requests: number /* calls to models without a known price (local / custom): not in spent_usd */;
+}
+interface AiProviderView {
+  id: AiProvider; label: string;
+  host: string | null /* fixed host (api.anthropic.com | api.openai.com | generativelanguage.googleapis.com); null = local */;
+  key_required: boolean /* false for local */;
+  key: { configured: boolean; source: "env" | "settings" | null; last4: string | null };
+  model: string /* the model Ion uses with this provider */;
+  models: AiModelInfo[] /* curated list (empty for local); any other id may be typed */;
+  priced: boolean /* price of `model` known → counted by the spend cap */;
 }
 interface AiSettings {
-  enabled: boolean; model: AiModel /* default claude-opus-5-5 */; effort: AiEffort /* default medium */;
-  monthly_cap_usd: number /* 0..1000, default 10; 0 blocks every call */;
+  enabled: boolean;
+  provider: AiProvider /* default anthropic */; model: string /* of the selected provider; default claude-opus-5-5 */;
+  local_url: string | null /* OpenAI-compatible server on the internal network, e.g. http://ollama:11434 */;
+  effort: AiEffort /* default medium */;
+  monthly_cap_usd: number /* 0..1000, default 10; 0 blocks every priced call */;
   share_precise_locations: boolean /* default false: coordinates rounded to ~1 km, addresses reduced to the city */;
   mcp_enabled: boolean /* default false: /mcp answers 404 */;
-  key: { configured: boolean; source: "env" | "settings" | null; last4: string | null; writable: boolean; state_dir: string };
-  usage: AiUsage; models: AiModelInfo[];
+  providers: AiProviderView[]; keys_writable: boolean; state_dir: string; usage: AiUsage;
 }
-// PUT body (all optional): { enabled, model, effort, monthly_cap_usd, share_precise_locations, mcp_enabled,
-//                            api_key /* write-only, sk-ant-… */, clear_key: true }
+// PUT body (all optional): { enabled, provider, model /* for `provider`, else the current one */, local_url /* "" clears */,
+//   effort, monthly_cap_usd, share_precise_locations, mcp_enabled,
+//   api_key /* write-only, for `provider` (else the current one) */, clear_key: true }
 
 interface AiConversation { id: string; title: string; car_id: number | null; model: string; spent_usd: number; created_at: ISO; updated_at: ISO }
 interface AiToolActivity { id: string; name: string; label: string; ok: boolean | null /* null while running */ }
@@ -360,7 +373,8 @@ interface AiMessage {
 }
 interface AiConversationDetail { conversation: AiConversation; messages: AiMessage[] }
 
-type AiProposalKind = "charge_cost" | "geofence_create" | "geofence_update" | "geofence_delete" | "dcfc_accept" | "departure_plan";
+type AiProposalKind = "charge_cost" | "geofence_create" | "geofence_update" | "geofence_delete" | "dcfc_accept" | "departure_plan"
+  | "car_command" /* car-control builds with car control on only; not undoable */;
 type AiProposalStatus = "pending" | "applied" | "dismissed" | "undone" | "expired";
 interface AiProposal {
   id: string; kind: AiProposalKind; status: AiProposalStatus;
@@ -368,7 +382,7 @@ interface AiProposal {
   before: Record<string, unknown> | null; after: Record<string, unknown> | null /* flat field → value maps for the diff */;
   target: { type: "charge" | "geofence" | "car"; id: number | null };
   undoable: boolean /* applied and the feature supports undo */;
-  source: "chat" | "mcp"; source_label: string /* "Ask Aperture" | MCP client name */;
+  source: "chat" | "mcp"; source_label: string /* "Ion" | "MCP: <client name>" */;
   conversation_id: string | null; error: string | null;
   created_at: ISO; applied_at: ISO | null; expires_at: ISO /* created + 7 days */;
 }
@@ -448,7 +462,7 @@ interface CommandLogEntry {
 | GET | `/api/v1/integrations/dcfc/status` | `DcfcStatus` | |
 | POST | `/api/v1/integrations/dcfc/sync` | 202 `DcfcStatus` | starts a run now (new sessions + retries) in the background |
 | GET | `/api/v1/ai/settings` | `AiSettings` | never contains the key |
-| PUT | `/api/v1/ai/settings` | `AiSettings` | key → `$APERTURE_STATE_DIR/secrets.env`; 400 bad key/model/effort/cap; 409 `state_not_writable` / `key_set_via_env` |
+| PUT | `/api/v1/ai/settings` | `AiSettings` | keys → `$APERTURE_STATE_DIR/secrets.env`; 400 bad key/model/effort/cap/`egress_blocked` (local_url not internal); 409 `state_not_writable` / `key_set_via_env` |
 | GET | `/api/v1/ai/conversations` | `AiConversation[]` | newest first, ≤ 50 |
 | GET | `/api/v1/ai/conversations/:id` | `AiConversationDetail` | |
 | DELETE | `/api/v1/ai/conversations/:id` | 204 | deletes its messages; proposals and the audit log stay |
@@ -517,43 +531,59 @@ interface CommandLogEntry {
     currency USD; otherwise suggestions only.
   - Background job: every 15 min when enabled and configured (≤ 25 sessions/run, sequential, single in-flight request, stops when
     < 100 requests remain today), nightly retry (03:00 UTC) of sessions that found no price (≤ 5 attempts). 429 honours `Retry-After`.
-- Ask Aperture (PLAN.md §5c):
-  - Key: env `APERTURE_ANTHROPIC_API_KEY` (source `env`) beats `secrets.env` (source `settings`), exactly like the DCFC key.
-    Keys must match `sk-ant-[A-Za-z0-9_-]+`; never stored in the DB, returned, or logged.
-  - Egress: only `POST https://api.anthropic.com/v1/messages` (reqwest + rustls), only when `enabled` and a key is set.
-    Headers `x-api-key`, `anthropic-version: 2026-10-21`, `anthropic-beta: server-side-fallback-2026-07-01` (not for Haiku).
-  - Request: the selected model, `stream: true`, `max_tokens: 16000`, `thinking: {type: "adaptive"}`, `output_config: {effort}`,
-    `tool_choice: {type: "auto"}`, every tool `strict: true` (`additionalProperties: false`, every property `required`,
-    optional values nullable), tools sorted by name, `fallbacks: "default"` (not for Haiku, which has no server-side
-    fallback). Never `temperature`, `top_p`, `top_k`, `budget_tokens` or `thinking.type = "disabled"`. Prompt caching: a
+- Ion (PLAN.md §5e):
+  - Providers (one Rust trait, `backend/src/ai/providers/`): **Anthropic** (default; Messages API), **OpenAI** (Responses
+    API, `store: false`, reasoning items passed back), **Google Gemini** (`streamGenerateContent?alt=sse`, thought
+    signatures passed back on their parts), **Local** (OpenAI-compatible Chat Completions, e.g. Ollama / LM Studio).
+  - Keys: `APERTURE_ANTHROPIC_API_KEY`, `APERTURE_OPENAI_API_KEY`, `APERTURE_GEMINI_API_KEY`, `APERTURE_LOCAL_AI_API_KEY`
+    (optional) in the process env (source `env`) beat `secrets.env` (source `settings`), exactly like the DCFC key. Never
+    stored in the DB, returned (only `last4`), or logged.
+  - Egress: only through the egress guard. Cloud providers use `egress::external(Purpose::AiProvider(p))` with their fixed
+    host (no configurable base URL); Local uses `egress::internal` (private addresses only; `local_url` is checked with
+    `egress::validate_internal_url` on save). `egress::select_ai_provider` is set at startup and on every settings change,
+    so only the selected provider is reachable, and none while Ion is off.
+  - Anthropic request: the selected model, `stream: true`, `max_tokens: 16000`, `thinking: {type: "adaptive"}`,
+    `output_config: {effort}`, `tool_choice: {type: "auto"}`, every tool `strict: true` (`additionalProperties: false`,
+    every property `required`, optional values nullable), tools sorted by name, `fallbacks: "default"` + beta
+    `server-side-fallback-2026-07-01` (Opus 5.5 / Sonnet 5.5; Haiku 5.5 has no server-side fallback), `anthropic-version:
+    2026-10-21`. Never `temperature`, `top_p`, `top_k`, `budget_tokens` or `thinking.type = "disabled"`. Prompt caching: a
     `cache_control` breakpoint on the static system prompt (caches tools + system) and one on the last message block.
-    The current time, the user's timezone and the car's live state go in the **user turn**, never the system prompt.
-    Assistant content (thinking and `fallback` blocks included) is stored and sent back unchanged.
-  - Agent loop: ≤ 12 model calls per user message; all `tool_result`s of one assistant turn go back in one user message
-    (`is_error: true` for failed tools). The month-to-date spend is checked before every call. Spend = usage × the model
-    price table (input, output, cache write = 1.25 × input, cache read), summed over `usage.iterations` when a server-side
-    fallback ran. `refusal`: the turn is discarded and an `error` event `refusal` is sent. `max_tokens` with an unfinished
-    tool call is discarded the same way; otherwise the text is kept and a `notice` is sent.
+    OpenAI: `instructions`, strict function tools, `reasoning.effort`, `max_output_tokens`. Gemini: `systemInstruction`,
+    `functionDeclarations` (OpenAPI-subset schema), `toolConfig.functionCallingConfig.mode: AUTO`, `thinkingLevel`
+    (Gemini 3+). Local: conservative Chat Completions fields only.
+  - The current time, the user's time zone and the car's live state go in the **user turn**, never the system prompt.
+    Conversations are stored in one canonical (Anthropic-shaped) form; provider-specific data (Anthropic thinking and
+    `fallback` blocks, OpenAI reasoning items, Gemini thought signatures) is kept and sent back unchanged to its provider.
+  - Agent loop: ≤ 12 model calls per user message; all tool results of one assistant turn go back together (one user
+    message / one Gemini turn; `is_error` for failed tools). The month-to-date spend is checked before every call.
+    Spend = usage × the provider's price table (input, output, cached input; Anthropic cache writes 1.25 × input), summed
+    over `usage.iterations` after an Anthropic fallback. Models without a known price (local / custom ids) are recorded
+    with `priced = false` and cannot be counted by the cap (the UI says so). `refusal`: the turn is discarded and an `error`
+    event `refusal` is sent. `max_tokens` with an unfinished tool call is discarded the same way; otherwise the text is
+    kept and a `notice` is sent.
   - Privacy: unless `share_precise_locations`, tool results round coordinates to 0.01° (~1 km), reduce addresses to the
     city, cap heat-map cells at H3 resolution 7, and never include VINs or drive paths.
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
     `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
-    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`. Proposal-only (they write nothing):
-    `propose_charge_cost`, `propose_geofence` (create/update/delete), `accept_dcfc_suggestion`, `propose_departure_plan`.
-    A proposal is stored in `aperture.ai_proposals`; only `POST /ai/proposals/:id/apply` (user session + `X-Aperture`)
+    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, and the insights `get_battery_health`,
+    `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `list_trips`, `get_recap`. Proposal-only (they write
+    nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `accept_dcfc_suggestion`,
+    `propose_departure_plan`, and `propose_car_command`, which exists **only** in `car-control` builds with
+    `APERTURE_CAR_CONTROL=on` (otherwise it is not in the tool list at all).
+  - A proposal is stored in `aperture.ai_proposals`; only `POST /ai/proposals/:id/apply` (user session + `X-Aperture`)
     executes it, through the same service functions as the normal endpoints, in one transaction with an
-    `aperture.ai_audit` row, after checking the target still matches `before` (else 409 `proposal_stale`). Pending
-    proposals expire after 7 days. Undo: charge cost, geofence create/update/delete (undoing a delete re-creates the
-    geofence with a new id), DCFC accept, departure plan. Future car-command tools are proposals too and are not
-    registered at all while car control is disabled.
-  - Storage: `aperture.ai_conversations`, `ai_messages` (raw API content), `ai_proposals`, `ai_audit`, `ai_usage`, `mcp_clients`.
+    `aperture.ai_audit` row, after checking the target still matches `before` (else 409 `proposal_stale`). Car commands
+    run through `CarControl::execute` (allowlist, rate limit, command log with `via: "agent"`). Pending proposals expire
+    after 7 days. Undo: charge cost, geofence create/update/delete (undoing a delete re-creates the geofence with a new id),
+    DCFC accept, departure plan.
+  - Storage: `aperture.ai_conversations`, `ai_messages` (canonical content), `ai_proposals`, `ai_audit`, `ai_usage`, `mcp_clients`.
 
 ## MCP server
 
 `/mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) over Streamable HTTP (official Rust SDK `rmcp`,
-stateless, JSON responses). It exposes the same tool registry as Ask Aperture: write tools only create proposals that the
+stateless, JSON responses). It exposes the same tool registry as Ion: write tools only create proposals that the
 user applies in the UI. See `integrations/claude-skill/aperture/README.md` for client setup.
-- Off unless `AiSettings.mcp_enabled` (404 `mcp_disabled`). It does not need an Anthropic key.
+- Off unless `AiSettings.mcp_enabled` (404 `mcp_disabled`). It is inbound only and needs no AI provider or key.
 - Auth: `Authorization: Bearer apmcp_…` per client, created in Settings (only an argon2 hash is stored; the last-used
   time is kept; revoked or unknown tokens get 401 with `WWW-Authenticate: Bearer`). The normal auth layer still applies
   first (the `Tailscale-User-Login` of `tailscale serve`, Cloudflare Access, the SSO proxy). In `password` mode the

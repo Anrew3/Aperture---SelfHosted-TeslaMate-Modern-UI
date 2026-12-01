@@ -36,7 +36,7 @@ pub struct AppState {
     pub control: Option<Arc<crate::control::CarControl>>,
     /// Notifications (POSTs only to the configured URL, only when enabled).
     pub notify: Arc<Notifier>,
-    /// Ask Aperture + MCP (talks to api.anthropic.com only when enabled with a key).
+    /// Ion (AI assistant) + MCP. Talks only to the selected AI provider, through the egress guard.
     pub ai: Arc<Ai>,
 }
 

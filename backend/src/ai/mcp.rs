@@ -1,6 +1,6 @@
 //! MCP server at `/mcp` (official Rust SDK `rmcp`, Streamable HTTP, stateless).
 //!
-//! It exposes the same [`super::tools::Registry`] as Ask Aperture; proposal
+//! It exposes the same [`super::tools::Registry`] as Ion; proposal
 //! tools only create proposals that the user applies in the UI. Inbound only:
 //! the MCP server makes no outbound calls.
 //!

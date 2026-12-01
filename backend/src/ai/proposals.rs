@@ -84,7 +84,7 @@ pub async fn create(ctx: &ToolCtx, p: NewProposal) -> Result<ToolOutput, ToolErr
         return Err(ToolError::Failed("proposal storage is unavailable".into()));
     }
     let (source, label, conversation_id) = match &ctx.origin {
-        Origin::Chat { conversation_id } => ("chat", "Ask Aperture".to_string(), Some(conversation_id.clone())),
+        Origin::Chat { conversation_id } => ("chat", "Ion".to_string(), Some(conversation_id.clone())),
         Origin::Mcp { client_name } => ("mcp", client_name.clone(), None),
     };
     let row = ProposalRow {
