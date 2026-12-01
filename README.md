@@ -81,6 +81,9 @@ cosign verify ghcr.io/apertureev/aperture:<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+v0.1.0 was signed with the older cosign v2 format; with cosign v3 add `--new-bundle-format=false` to that command.
+Later releases verify with the command above as is.
+
 ## Development
 
 ```sh
