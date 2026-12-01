@@ -35,6 +35,10 @@ Prefer a browser-only setup with single sign-on? Aperture also runs behind **Pan
 or **Cloudflare Tunnel + Access** (`APERTURE_AUTH=cloudflare_access`). You sign in once at the proxy and land on the
 dashboard. See [`docs/ACCESS.md`](docs/ACCESS.md) and `deploy/pangolin/` or `deploy/cloudflare/`.
 
+Want the network to enforce the egress policy too, even against a modified Aperture? [`deploy/hardened/`](deploy/hardened/README.md)
+puts Aperture on a Docker network with no internet route, behind `aperture-egress`, a small allowlist-only CONNECT
+proxy ([`egress-proxy/`](egress-proxy/)). It works with all three access modes.
+
 ### Charging prices from DCFC Tracker (optional)
 When a DC fast-charging session has no price from TeslaMate or a geofence, Aperture can look up the station's price
 with the [DCFC Tracker API](https://dcfctracker.com/developers) (Pro plan, bring your own key) and either suggest it
