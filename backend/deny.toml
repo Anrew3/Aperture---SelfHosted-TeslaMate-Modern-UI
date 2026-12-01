@@ -50,6 +50,7 @@ allow = [
   "CDLA-Permissive-2.0", # webpki-roots (Mozilla CA bundle data)
   "ISC",
   "MIT",
+  "NCSA",                # libfuzzer-sys (backend/fuzz only, never in the shipped binary)
   "Unicode-3.0",
   "Unlicense",
   "Zlib",

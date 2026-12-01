@@ -1,4 +1,7 @@
 /backend/target/
+/backend/fuzz/target/
+/backend/fuzz/artifacts/
+/backend/fuzz/coverage/
 /web/node_modules/
 /web/dist/
 /data/

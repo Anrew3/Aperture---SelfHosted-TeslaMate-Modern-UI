@@ -1,0 +1,3 @@
+ANTHROPIC_API_KEY=sk-ant-demo000000000000000000
+DCFC_API_KEY=demo
+NOTIFY_URL=https://ntfy.example.com/demo
