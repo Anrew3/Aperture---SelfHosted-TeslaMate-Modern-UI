@@ -555,6 +555,9 @@ async fn local_provider_is_unpriced_and_internal_only() {
     let (_, v, _) = call(&a.router, Method::GET, "/api/v1/ai/settings", None).await;
     assert_eq!(v["usage"]["unpriced_requests"], 2);
     assert_eq!(v["usage"]["spent_usd"], 0.0);
+    let (_, h, _) = call(&a.router, Method::GET, "/api/v1/health", None).await;
+    assert!(h["egress"]["internal"].as_array().unwrap().iter().any(|p| p == "ai_local"), "{h}");
+    assert_eq!(h["egress"]["ai_host"], "local", "{h}");
     assert_key_not_logged();
 }
 

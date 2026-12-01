@@ -132,7 +132,7 @@ function Dashboard() {
       {s ? (
         <section>
           <SectionTitle eyebrow="Right now" title="Vehicle." />
-          <div className="grid items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
             <VehicleStatusCard s={s} units={units} />
             <ChargingCard s={s} />
             <div className="space-y-5">
@@ -142,7 +142,7 @@ function Dashboard() {
           </div>
         </section>
       ) : isLoading ? (
-        <section className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        <section className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-72 rounded-xl" />
           ))}

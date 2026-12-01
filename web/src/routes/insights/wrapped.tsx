@@ -95,7 +95,7 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
         <Big value={r.cost} format={(v) => money(v, units.currency, { digits: 0 })} />
       </Section>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Section eyebrow="Saved vs petrol" tone="tile" caption={`A petrol car would have needed ${num(r.savings.petrol_litres)} L costing ${money(r.savings.petrol_cost, units.currency, { digits: 0 })}.`}>
           <Big value={r.savings.saved} format={(v) => money(v, units.currency, { digits: 0 })} accent />
         </Section>
@@ -118,7 +118,7 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
         </Section>
       ) : null}
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {r.longest_trip ? (
           <Highlight
             eyebrow="Longest trip"

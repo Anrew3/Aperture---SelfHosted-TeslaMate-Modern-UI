@@ -176,24 +176,6 @@ pub fn resolve_token(cfg: &Config, secrets: &SecretsFile) -> Option<(Secret, Key
         .or_else(|| secrets.get(NOTIFY_TOKEN).map(|t| (t, KeySource::Settings)))
 }
 
-/// Adds the `notifications` internal purpose to an egress summary while a
-/// notification URL is configured (`egress::status` lists only the purposes it
-/// knows; `egress.rs` is integrity-locked, so this is added here).
-pub fn with_egress_status(st: &AppState, mut s: crate::egress::EgressStatus) -> crate::egress::EgressStatus {
-    let name = crate::egress::Purpose::Notifications.as_str();
-    if resolve_url(&st.cfg, &st.secrets).is_some() && !s.internal.contains(&name) {
-        s.internal.push(name);
-    }
-    s
-}
-
-/// Startup line for this purpose (complements `egress::log_startup`).
-pub fn log_egress_startup(st: &AppState) {
-    if resolve_url(&st.cfg, &st.secrets).is_some() {
-        tracing::info!("egress: internal purpose notifications configured (private Docker network only)");
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct DeliveryStatus {
     pub last_sent: Option<DateTime<Utc>>,
