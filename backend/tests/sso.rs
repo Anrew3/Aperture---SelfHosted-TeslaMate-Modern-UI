@@ -165,6 +165,8 @@ impl Jwks {
 }
 
 async fn cf_app(jwks: &Jwks, extra: &[(&str, &str)], min_refresh: Duration) -> Router {
+    // The JWKS mock is plain http on loopback; let egress clients reach it (debug builds only).
+    aperture::egress::testing::allow_loopback();
     let mut env = vec![
         ("APERTURE_AUTH", "cloudflare_access"),
         ("APERTURE_BIND", "0.0.0.0:8080"),

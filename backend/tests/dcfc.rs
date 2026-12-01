@@ -136,6 +136,8 @@ async fn detail(State(m): State<Arc<Mock>>, headers: HeaderMap, AxPath(id): AxPa
 }
 
 async fn start_mock() -> (String, Arc<Mock>) {
+    // The mock is plain http on loopback; let egress clients reach it (debug builds only).
+    aperture::egress::testing::allow_loopback();
     let m = Arc::new(Mock::default());
     let app = Router::new()
         .route("/api/v1/usage", get(usage))

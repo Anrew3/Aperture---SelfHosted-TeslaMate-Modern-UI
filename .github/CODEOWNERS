@@ -1,0 +1,10 @@
+# Changes to the network policy and its integrity checks need the owner's review
+# (enforced when branch protection requires review from Code Owners).
+/backend/src/egress.rs           @Anrew3
+/backend/build.rs                @Anrew3
+/backend/clippy.toml             @Anrew3
+/security/                       @Anrew3
+/scripts/check-egress-lock.sh    @Anrew3
+/.githooks/                      @Anrew3
+/.github/workflows/              @Anrew3
+/.github/CODEOWNERS              @Anrew3

@@ -1,0 +1,12 @@
+name: egress-integrity
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  egress-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Fails when backend/src/egress.rs or its allowlist differs from security/egress.lock.
+      - name: Check egress lock
+        run: bash scripts/check-egress-lock.sh

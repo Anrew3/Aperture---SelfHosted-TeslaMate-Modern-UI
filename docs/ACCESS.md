@@ -12,9 +12,12 @@ to Pangolin or to Cloudflare Access) and land straight on the dashboard, with no
 | `APERTURE_AUTH` | `tailscale` | `pangolin` | `cloudflare_access` |
 | How Aperture knows who you are | `Tailscale-User-Login` from `tailscale serve` (loopback only) | `Remote-Email` / `Remote-User`, trusted only from newt's IP **and** with a shared-secret header | signed RS256 JWT, verified on every request |
 | Sign out | n/a (device-level) | Pangolin dashboard (optional `APERTURE_LOGOUT_URL`) | `/cdn-cgi/access/logout` |
-| Outbound calls from Aperture | none | none | Cloudflare's JWKS (`https://<team>/cdn-cgi/access/certs`) only |
+| Outbound calls for sign-in | none | none | Cloudflare's JWKS (`https://<team>/cdn-cgi/access/certs`) only |
 
 All three honour `APERTURE_ALLOWED_USERS` as a second allowlist on top of the proxy's own policy.
+
+For everything Aperture itself may contact (DCFC Tracker, the AI provider, ntfy, TeslaMateApi), see
+[NETWORK.md](NETWORK.md).
 
 ---
 
@@ -105,7 +108,9 @@ How the signing keys are handled:
 - Keys are cached and refreshed hourly.
 - A token with an unknown `kid` (after a key rotation) triggers an immediate refetch, at most once every 30 s.
 - If a fetch fails, the cached keys stay in use. Cloudflare rotates keys every 6 weeks and keeps the old key valid for 7 days.
-- This fetch is Aperture's only outbound call. It uses rustls with the bundled Mozilla roots, so no system CA store is needed.
+- The fetch goes through the egress guard: only `https://<team>.cloudflareaccess.com` on port 443, no redirects, and a
+  256 KiB size cap. The team domain must end in `.cloudflareaccess.com`. It uses rustls with the bundled Mozilla roots,
+  so no system CA store is needed. See [NETWORK.md](NETWORK.md).
 
 **Sign out:** the UI sends you to `/cdn-cgi/access/logout`. This ends your Access session for **every** application
 in your Cloudflare team, not just Aperture.

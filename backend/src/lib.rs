@@ -1,5 +1,8 @@
 //! Aperture: a modern, self-hosted UI backend for TeslaMate.
 
+// Outbound HTTP clients are built only in `egress` (see clippy.toml).
+#![deny(clippy::disallowed_methods)]
+
 /// `format!` for SQL built only from trusted fragments (never user input).
 #[macro_export]
 macro_rules! sqlf {
@@ -13,6 +16,7 @@ pub mod config;
 pub mod cost;
 pub mod db;
 pub mod dcfc;
+pub mod egress;
 pub mod error;
 pub mod geo;
 pub mod heatmap;

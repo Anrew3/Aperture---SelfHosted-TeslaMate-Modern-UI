@@ -48,7 +48,9 @@ for you to confirm or apply it automatically. Only the backend contacts `dcfctra
 - The key is never stored in the database, never returned by the API and never logged.
 
 ### Offline maps (optional)
-The app never contacts the internet (except `dcfctracker.com`, from the backend, when you configure a DCFC key). For a street basemap, download a regional extract with the
+The app never contacts the internet except the APIs of features you turn on, from the backend only: `dcfctracker.com`
+when you configure a DCFC key, and Cloudflare's key endpoint in `cloudflare_access` mode. Notifications and
+TeslaMateApi can only reach services on your private Docker network. See [docs/NETWORK.md](docs/NETWORK.md). For a street basemap, download a regional extract with the
 [Protomaps CLI](https://docs.protomaps.com/pmtiles/cli), for example
 `pmtiles extract https://build.protomaps.com/<date>.pmtiles basemap.pmtiles --bbox=<your area>`.
 Put it at `./aperture/tiles/basemap.pmtiles`. Without it, maps still draw routes, hexes and geofences on a

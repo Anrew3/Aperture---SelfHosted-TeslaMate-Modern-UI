@@ -1,4 +1,5 @@
-//! HTTP client for DCFC Tracker: rustls only, timeouts, one request at a time,
+//! HTTP client for DCFC Tracker: an [`egress`] external client (rustls,
+//! `dcfctracker.com:443` only, timeouts, no redirects), one request at a time,
 //! `Retry-After`/429 backoff and quota tracking from `X-RateLimit-*` headers.
 //!
 //! The API key travels only in the `Authorization` header; it is never part of
@@ -15,12 +16,17 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
 use super::model::{ErrorBody, StationDetail, StationList, Usage};
-use crate::secrets_file::Secret;
+use crate::{
+    egress::{self, EgressClient, EgressError, Purpose},
+    secrets_file::Secret,
+};
 
 pub const DEFAULT_BASE_URL: &str = "https://dcfctracker.com/api/v1";
 /// Longest `Retry-After` we wait for inline; longer ones end the run.
 const MAX_INLINE_WAIT: Duration = Duration::from_secs(30);
 const MAX_ATTEMPTS: u32 = 3;
+/// Largest response body accepted from the API.
+const MAX_BODY: usize = egress::DEFAULT_JSON_LIMIT;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DcfcError {
@@ -65,7 +71,7 @@ pub struct Quota {
 }
 
 pub struct Client {
-    http: reqwest::Client,
+    http: EgressClient,
     base: String,
     /// Single-flight gate: at most one request in flight (the API allows two per server).
     gate: Semaphore,
@@ -90,14 +96,8 @@ pub fn retry_after(h: &HeaderMap) -> Option<u64> {
 
 impl Client {
     pub fn new(base: impl Into<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("aperture/", env!("CARGO_PKG_VERSION")))
-            .https_only(false) // tests use a loopback http mock; the default base is https
-            .build()
-            .expect("reqwest client");
+        // Env settings are validated at startup (`egress::init_from_env`).
+        let http = egress::external(Purpose::DcfcTracker).expect("DCFC Tracker egress client");
         Self {
             http,
             base: base.into().trim_end_matches('/').to_string(),
@@ -147,6 +147,7 @@ impl Client {
             let resp = self
                 .http
                 .get(&url)
+                .map_err(|e| DcfcError::Network(e.to_string()))?
                 .query(query)
                 .bearer_auth(key.expose())
                 .header(reqwest::header::ACCEPT, "application/json")
@@ -156,7 +157,10 @@ impl Client {
             let status = resp.status();
             let headers = resp.headers().clone();
             self.note_quota(&headers);
-            let body = resp.bytes().await.map_err(|e| DcfcError::Network(net_reason(&e)))?;
+            let body = egress::read_limited(resp, MAX_BODY).await.map_err(|e| match e {
+                EgressError::Http(e) => DcfcError::Network(net_reason(&e)),
+                other => DcfcError::Upstream(other.to_string()),
+            })?;
             if status.is_success() {
                 return serde_json::from_slice(&body).map_err(|e| DcfcError::Upstream(format!("unexpected response: {e}")));
             }
@@ -225,7 +229,9 @@ impl Client {
 
 /// A short, secret-free reason for a transport error.
 fn net_reason(e: &reqwest::Error) -> String {
-    if e.is_timeout() {
+    if egress::is_blocked(e) {
+        "blocked by the egress policy".into()
+    } else if e.is_timeout() {
         "timeout".into()
     } else if e.is_connect() {
         "connection failed".into()

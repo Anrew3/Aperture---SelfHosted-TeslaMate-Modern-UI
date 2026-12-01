@@ -19,6 +19,7 @@ pub struct Health {
     mqtt: bool,
     teslamate_schema_version: Option<String>,
     version: &'static str,
+    egress: crate::egress::EgressStatus,
 }
 
 pub async fn health(State(st): State<AppState>) -> Json<Health> {
@@ -49,6 +50,7 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
         mqtt,
         teslamate_schema_version: schema,
         version: env!("CARGO_PKG_VERSION"),
+        egress: crate::egress::status(&st),
     })
 }
 

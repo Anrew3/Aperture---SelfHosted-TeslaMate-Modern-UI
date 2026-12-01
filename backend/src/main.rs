@@ -1,3 +1,6 @@
+// Outbound HTTP clients are built only in `aperture::egress` (see clippy.toml).
+#![deny(clippy::disallowed_methods)]
+
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
@@ -14,6 +17,10 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cfg = Config::from_env()?;
+    // Refuse to start if the compiled-in allowlist does not match the build fingerprint.
+    let fingerprint = aperture::egress::verify_fingerprint()?;
+    tracing::info!("egress policy fingerprint: {fingerprint}");
+    aperture::egress::init_from_env()?;
     tracing::info!(
         bind = %cfg.bind,
         auth = cfg.auth.as_str(),
@@ -47,8 +54,9 @@ async fn main() -> anyhow::Result<()> {
 
     let bind = cfg.bind;
     let state = AppState::new(cfg, pool.clone(), live, kv);
+    aperture::egress::log_startup(&state);
     if let Some(cf) = state.cf.clone() {
-        // Warm the Cloudflare Access key cache (the only outbound call, only in this mode).
+        // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
     }
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));

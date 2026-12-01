@@ -1,0 +1,9 @@
+# Integrity lock for Aperture's egress policy (docs/NETWORK.md). Do not edit by hand:
+# run scripts/check-egress-lock.sh --update and get the change reviewed by the owner.
+source-sha256 9159dc3618aea7b55556e4d887924cb10f48354c47bea17dc549bd5a2aced594
+fingerprint f7f13d1a6a7f6f13d059d4059e99013ebcd029f70ced6a4057d1845063528c0c
+allow dcfc_tracker dcfctracker.com
+allow ai_anthropic api.anthropic.com
+allow ai_openai api.openai.com
+allow ai_gemini generativelanguage.googleapis.com
+allow cloudflare_jwks *.cloudflareaccess.com
