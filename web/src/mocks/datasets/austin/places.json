@@ -1,0 +1,510 @@
+{
+  "geofences": [
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": 0.14,
+      "id": 1,
+      "latitude": 30.296635,
+      "longitude": -97.699495,
+      "name": "Home",
+      "place_id": "home",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 2,
+      "latitude": 30.312869,
+      "longitude": -97.73843,
+      "name": "Starbucks (N Lamar & 45th)",
+      "place_id": "work_starbucks",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": 0.09,
+      "id": 3,
+      "latitude": 30.282666,
+      "longitude": -97.731159,
+      "name": "UT Austin Manor Garage (MAG) EV charging",
+      "place_id": "ut_manor_garage",
+      "radius": 200,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 4,
+      "latitude": 30.301489,
+      "longitude": -97.720665,
+      "name": "24 Hour Fitness (Hancock)",
+      "place_id": "gym_24hr_hancock",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 5,
+      "latitude": 30.305548,
+      "longitude": -97.707759,
+      "name": "Chipotle (Mueller)",
+      "place_id": "chipotle_mueller",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 6,
+      "latitude": 30.285692,
+      "longitude": -97.742332,
+      "name": "Chipotle (Guadalupe / The Drag)",
+      "place_id": "chipotle_drag",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 7,
+      "latitude": 30.312347,
+      "longitude": -97.738768,
+      "name": "Chipotle (N Lamar)",
+      "place_id": "chipotle_north_lamar",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 8,
+      "latitude": 29.889732,
+      "longitude": -97.943831,
+      "name": "Qdoba (Texas State LBJ Student Center, San Marcos)",
+      "place_id": "qdoba_texas_state",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 9,
+      "latitude": 32.864293,
+      "longitude": -96.838166,
+      "name": "Qdoba (Midway, Dallas)",
+      "place_id": "qdoba_dallas_midway",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 10,
+      "latitude": 30.316205,
+      "longitude": -97.705571,
+      "name": "Target (N I-35 / 51st)",
+      "place_id": "target_north_central",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 11,
+      "latitude": 30.283773,
+      "longitude": -97.741535,
+      "name": "Target (Guadalupe, West Campus)",
+      "place_id": "target_west_campus",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 12,
+      "latitude": 30.397072,
+      "longitude": -97.744211,
+      "name": "Costco (Research Blvd)",
+      "place_id": "costco_research",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 13,
+      "latitude": 30.255933,
+      "longitude": -97.763888,
+      "name": "Alamo Drafthouse South Lamar",
+      "place_id": "cinema_alamo_south_lamar",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": 0.42,
+      "id": 14,
+      "latitude": 30.29873,
+      "longitude": -97.719606,
+      "name": "Supercharger Austin, TX - E 41st St",
+      "place_id": "sc_austin_41st",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": 0.42,
+      "id": 15,
+      "latitude": 31.582197,
+      "longitude": -97.109177,
+      "name": "Supercharger Waco, TX (Bellmead)",
+      "place_id": "sc_waco",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 16,
+      "latitude": 32.766927,
+      "longitude": -96.807888,
+      "name": "Supercharger Dallas, TX - S Riverfront Blvd",
+      "place_id": "sc_dallas_riverfront",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": 0.4,
+      "id": 17,
+      "latitude": 29.69011,
+      "longitude": -96.537745,
+      "name": "Supercharger Columbus, TX",
+      "place_id": "sc_columbus",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 18,
+      "latitude": 29.740076,
+      "longitude": -95.411898,
+      "name": "Supercharger Houston, TX - Kipling St",
+      "place_id": "sc_houston_kipling",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 19,
+      "latitude": 29.726839,
+      "longitude": -98.079589,
+      "name": "Supercharger New Braunfels, TX (Buc-ee's)",
+      "place_id": "sc_new_braunfels",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 20,
+      "latitude": 29.432097,
+      "longitude": -98.482592,
+      "name": "Supercharger San Antonio, TX - Broadway",
+      "place_id": "sc_san_antonio_broadway",
+      "radius": 80,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 21,
+      "latitude": 30.396391,
+      "longitude": -97.905816,
+      "name": "Mansfield Dam Park (Lake Travis)",
+      "place_id": "dest_lake_travis",
+      "radius": 250,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 22,
+      "latitude": 29.441772,
+      "longitude": -98.480119,
+      "name": "Pearl District, San Antonio",
+      "place_id": "dest_san_antonio_pearl",
+      "radius": 250,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 23,
+      "latitude": 29.715453,
+      "longitude": -95.385934,
+      "name": "Hermann Park, Houston",
+      "place_id": "dest_houston_hermann_park",
+      "radius": 250,
+      "session_fee": null
+    },
+    {
+      "billing_type": "per_kwh",
+      "cost_per_unit": null,
+      "id": 24,
+      "latitude": 32.78973,
+      "longitude": -96.801101,
+      "name": "Klyde Warren Park, Dallas",
+      "place_id": "dest_dallas_klyde_warren",
+      "radius": 250,
+      "session_fee": null
+    }
+  ],
+  "places": [
+    {
+      "address": "Home, Austin",
+      "geofence_id": 1,
+      "id": "home",
+      "kind": "home",
+      "latitude": 30.296635,
+      "longitude": -97.699495,
+      "name": "Home",
+      "street": ""
+    },
+    {
+      "address": "Starbucks (N Lamar & 45th), Austin",
+      "geofence_id": 2,
+      "id": "work_starbucks",
+      "kind": "work",
+      "latitude": 30.312715,
+      "longitude": -97.738528,
+      "name": "Starbucks (N Lamar & 45th)",
+      "street": ""
+    },
+    {
+      "address": "UT Austin Manor Garage (MAG) EV charging, Austin",
+      "geofence_id": 3,
+      "id": "ut_manor_garage",
+      "kind": "campus_charger",
+      "latitude": 30.282672,
+      "longitude": -97.731185,
+      "name": "UT Austin Manor Garage (MAG) EV charging",
+      "street": ""
+    },
+    {
+      "address": "24 Hour Fitness (Hancock), Austin",
+      "geofence_id": 4,
+      "id": "gym_24hr_hancock",
+      "kind": "gym",
+      "latitude": 30.301433,
+      "longitude": -97.720554,
+      "name": "24 Hour Fitness (Hancock)",
+      "street": ""
+    },
+    {
+      "address": "Chipotle (Mueller), Austin",
+      "geofence_id": 5,
+      "id": "chipotle_mueller",
+      "kind": "food",
+      "latitude": 30.30565,
+      "longitude": -97.707987,
+      "name": "Chipotle (Mueller)",
+      "street": ""
+    },
+    {
+      "address": "Chipotle (Guadalupe / The Drag), Austin",
+      "geofence_id": 6,
+      "id": "chipotle_drag",
+      "kind": "food",
+      "latitude": 30.285673,
+      "longitude": -97.742058,
+      "name": "Chipotle (Guadalupe / The Drag)",
+      "street": ""
+    },
+    {
+      "address": "Chipotle (N Lamar), Austin",
+      "geofence_id": 7,
+      "id": "chipotle_north_lamar",
+      "kind": "food",
+      "latitude": 30.312502,
+      "longitude": -97.73867,
+      "name": "Chipotle (N Lamar)",
+      "street": ""
+    },
+    {
+      "address": "Qdoba (Texas State LBJ Student Center, San Marcos), San Marcos",
+      "geofence_id": 8,
+      "id": "qdoba_texas_state",
+      "kind": "food",
+      "latitude": 29.889246,
+      "longitude": -97.944378,
+      "name": "Qdoba (Texas State LBJ Student Center, San Marcos)",
+      "street": ""
+    },
+    {
+      "address": "Qdoba (Midway, Dallas), Dallas",
+      "geofence_id": 9,
+      "id": "qdoba_dallas_midway",
+      "kind": "food",
+      "latitude": 32.864497,
+      "longitude": -96.838165,
+      "name": "Qdoba (Midway, Dallas)",
+      "street": ""
+    },
+    {
+      "address": "Target (N I-35 / 51st), Austin",
+      "geofence_id": 10,
+      "id": "target_north_central",
+      "kind": "grocery",
+      "latitude": 30.316427,
+      "longitude": -97.706103,
+      "name": "Target (N I-35 / 51st)",
+      "street": ""
+    },
+    {
+      "address": "Target (Guadalupe, West Campus), Austin",
+      "geofence_id": 11,
+      "id": "target_west_campus",
+      "kind": "grocery",
+      "latitude": 30.283569,
+      "longitude": -97.741555,
+      "name": "Target (Guadalupe, West Campus)",
+      "street": ""
+    },
+    {
+      "address": "Costco (Research Blvd), Austin",
+      "geofence_id": 12,
+      "id": "costco_research",
+      "kind": "wholesale",
+      "latitude": 30.396816,
+      "longitude": -97.743692,
+      "name": "Costco (Research Blvd)",
+      "street": ""
+    },
+    {
+      "address": "Alamo Drafthouse South Lamar, Austin",
+      "geofence_id": 13,
+      "id": "cinema_alamo_south_lamar",
+      "kind": "entertainment",
+      "latitude": 30.255811,
+      "longitude": -97.763619,
+      "name": "Alamo Drafthouse South Lamar",
+      "street": ""
+    },
+    {
+      "address": "Supercharger Austin, TX - E 41st St, Austin",
+      "geofence_id": 14,
+      "id": "sc_austin_41st",
+      "kind": "supercharger",
+      "latitude": 30.29873,
+      "longitude": -97.719606,
+      "name": "Supercharger Austin, TX - E 41st St",
+      "street": ""
+    },
+    {
+      "address": "Supercharger Waco, TX (Bellmead), Waco",
+      "geofence_id": 15,
+      "id": "sc_waco",
+      "kind": "supercharger",
+      "latitude": 31.58224,
+      "longitude": -97.10915,
+      "name": "Supercharger Waco, TX (Bellmead)",
+      "street": ""
+    },
+    {
+      "address": "Supercharger Dallas, TX - S Riverfront Blvd, Dallas",
+      "geofence_id": 16,
+      "id": "sc_dallas_riverfront",
+      "kind": "supercharger",
+      "latitude": 32.766945,
+      "longitude": -96.807959,
+      "name": "Supercharger Dallas, TX - S Riverfront Blvd",
+      "street": ""
+    },
+    {
+      "address": "Supercharger Columbus, TX, Columbus",
+      "geofence_id": 17,
+      "id": "sc_columbus",
+      "kind": "supercharger",
+      "latitude": 29.690062,
+      "longitude": -96.537725,
+      "name": "Supercharger Columbus, TX",
+      "street": ""
+    },
+    {
+      "address": "Supercharger Houston, TX - Kipling St, Houston",
+      "geofence_id": 18,
+      "id": "sc_houston_kipling",
+      "kind": "supercharger",
+      "latitude": 29.740076,
+      "longitude": -95.411911,
+      "name": "Supercharger Houston, TX - Kipling St",
+      "street": ""
+    },
+    {
+      "address": "Supercharger New Braunfels, TX (Buc-ee's), New Braunfels",
+      "geofence_id": 19,
+      "id": "sc_new_braunfels",
+      "kind": "supercharger",
+      "latitude": 29.726936,
+      "longitude": -98.079696,
+      "name": "Supercharger New Braunfels, TX (Buc-ee's)",
+      "street": ""
+    },
+    {
+      "address": "Supercharger San Antonio, TX - Broadway, San Antonio",
+      "geofence_id": 20,
+      "id": "sc_san_antonio_broadway",
+      "kind": "supercharger",
+      "latitude": 29.432165,
+      "longitude": -98.482669,
+      "name": "Supercharger San Antonio, TX - Broadway",
+      "street": ""
+    },
+    {
+      "address": "Mansfield Dam Park (Lake Travis), Austin",
+      "geofence_id": 21,
+      "id": "dest_lake_travis",
+      "kind": "destination",
+      "latitude": 30.396354,
+      "longitude": -97.905821,
+      "name": "Mansfield Dam Park (Lake Travis)",
+      "street": ""
+    },
+    {
+      "address": "Pearl District, San Antonio, San Antonio",
+      "geofence_id": 22,
+      "id": "dest_san_antonio_pearl",
+      "kind": "destination",
+      "latitude": 29.442278,
+      "longitude": -98.479947,
+      "name": "Pearl District, San Antonio",
+      "street": ""
+    },
+    {
+      "address": "Hermann Park, Houston, Houston",
+      "geofence_id": 23,
+      "id": "dest_houston_hermann_park",
+      "kind": "destination",
+      "latitude": 29.714817,
+      "longitude": -95.384921,
+      "name": "Hermann Park, Houston",
+      "street": ""
+    },
+    {
+      "address": "Klyde Warren Park, Dallas, Dallas",
+      "geofence_id": 24,
+      "id": "dest_dallas_klyde_warren",
+      "kind": "destination",
+      "latitude": 32.789793,
+      "longitude": -96.801173,
+      "name": "Klyde Warren Park, Dallas",
+      "street": ""
+    }
+  ]
+}
