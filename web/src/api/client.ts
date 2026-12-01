@@ -9,6 +9,8 @@ import type {
   TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
   VehicleReport, VehicleSettings, RecallList,
   FindMyCar, ParkingHeatmap, ParkingSettings, ParkingSpot, ParkingStay, PlaceHit, RangePrediction, RangeRequestQuery,
+  TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaFleetTestResult, TeslaChargingSession, TeslaRematchResult, TeslaSessionStatus,
+  DriveFsd, FsdSummary,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
@@ -168,6 +170,17 @@ export const api = {
   testDcfc: () => request<DcfcTestResult>('/integrations/dcfc/test', { method: 'POST' }),
   dcfcStatus: () => request<DcfcStatus>('/integrations/dcfc/status'),
   syncDcfc: () => request<DcfcStatus>('/integrations/dcfc/sync', { method: 'POST' }),
+  // ---- Tesla Fleet connection (optional)
+  teslaFleet: () => request<TeslaFleetSettings>('/integrations/tesla'),
+  updateTeslaFleet: (body: TeslaFleetSettingsInput) => request<TeslaFleetSettings>('/integrations/tesla', { method: 'PUT', body }),
+  testTeslaFleet: () => request<TeslaFleetTestResult>('/integrations/tesla/test', { method: 'POST' }),
+  teslaFleetStatus: () => request<TeslaFleetStatus>('/integrations/tesla/status'),
+  syncTeslaFleet: (body: { backfill?: boolean } = {}) => request<TeslaFleetStatus>('/integrations/tesla/sync', { method: 'POST', body }),
+  rematchTeslaFleet: () => request<TeslaRematchResult>('/integrations/tesla/rematch', { method: 'POST' }),
+  teslaSessions: (q: { status?: TeslaSessionStatus; limit?: number } = {}) =>
+    request<{ items: TeslaChargingSession[] }>('/integrations/tesla/sessions', { query: { ...q } }),
+  driveFsd: (id: number) => request<DriveFsd>(`/drives/${id}/fsd`),
+  fsdSummary: (id: number, q: RangeQuery = {}) => request<FsdSummary>(`/cars/${id}/insights/fsd`, { query: { ...q } }),
   /** Only works when Settings.car_control === "enabled" (404 otherwise). Always sends confirm: true. */
   carCommand: (id: number, command: CarCommandName, params?: CommandParams) => {
     const body: CarCommandRequest = params ? { confirm: true, params } : { confirm: true }

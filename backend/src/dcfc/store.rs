@@ -98,7 +98,14 @@ pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64
     // Geofences with an enabled time-of-use schedule are priced by Aperture, not DCFC Tracker.
     let mut conn = pool.acquire().await?;
     let tariffs = crate::tariff::store::table_exists(&mut conn).await?;
+    let tesla = crate::fleet::store::table_exists(&mut conn).await?;
     drop(conn);
+    // Sessions with a Tesla bill (any status) get their price from Tesla, not DCFC Tracker.
+    let tesla_cond = if tesla {
+        "AND NOT EXISTS (SELECT 1 FROM aperture.tesla_charging_sessions t WHERE t.charge_id = cp.id)"
+    } else {
+        ""
+    };
     let tariff_cond = if tariffs {
         "AND NOT EXISTS (SELECT 1 FROM aperture.geofence_tariffs t WHERE t.geofence_id = cp.geofence_id AND t.enabled)"
     } else {
@@ -122,7 +129,7 @@ pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64
          LEFT JOIN aperture.dcfc_attempts a ON a.charge_id = cp.id \
          WHERE cp.cost IS NULL AND cp.end_date IS NOT NULL \
            AND agg.n > 0 AND (agg.fc OR COALESCE(agg.phases, 0) = 0) \
-           AND (g.id IS NULL OR (g.cost_per_unit IS NULL AND g.session_fee IS NULL)) {tariff_cond} \
+           AND (g.id IS NULL OR (g.cost_per_unit IS NULL AND g.session_fee IS NULL)) {tariff_cond} {tesla_cond} \
            AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL \
            AND NOT EXISTS (SELECT 1 FROM aperture.price_suggestions s WHERE s.charge_id = cp.id) \
            AND ($3::int8 IS NULL OR cp.id = $3) AND $2::int4 IS NOT NULL \
@@ -570,9 +577,14 @@ fn same_money(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.005
 }
 
-/// Fills `cost_source` overrides (`manual`, `schedule`, `dcfc`) and `price_suggestion` for
-/// the given summaries. Missing tables (e.g. `APERTURE_NO_MIGRATE`) are not an error.
+/// Fills `cost_source` overrides (`manual`, `schedule`, `dcfc`, `tesla`), `price_suggestion` and
+/// `tesla_bill` for the given summaries. Missing tables (e.g. `APERTURE_NO_MIGRATE`) are not an error.
 pub async fn annotate(pool: &PgPool, items: &mut [ChargeSummary]) {
+    annotate_dcfc(pool, items).await;
+    crate::fleet::store::annotate(pool, items).await;
+}
+
+async fn annotate_dcfc(pool: &PgPool, items: &mut [ChargeSummary]) {
     if items.is_empty() {
         return;
     }

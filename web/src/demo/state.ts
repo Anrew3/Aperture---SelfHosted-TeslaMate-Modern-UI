@@ -44,6 +44,7 @@ const URL_PARAMS: Record<string, string> = {
   mockExpire: KEYS.expire,
   mockCommands: 'aperture.mockCommands',
   mockLogoutUrl: 'aperture.mockLogoutUrl',
+  mockUltraSecure: 'aperture.mockUltraSecure',
 }
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>

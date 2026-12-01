@@ -7,9 +7,26 @@ export interface Health {
   mqtt: boolean
   teslamate_schema_version: string | null
   version: string
+  egress: EgressStatus
   car_control: CarControlStatus
   /** null when enabled */
   car_control_reason: CarControlReason | null
+}
+
+/** docs/NETWORK.md: what Aperture may contact right now. */
+export interface EgressStatus {
+  /** public hosts Aperture may contact right now (e.g. "dcfctracker.com"; the selected Tesla Fleet provider's hosts) */
+  external: string[]
+  internal_allowed: boolean
+  internal: string[]
+  tailnet: boolean
+  ai_provider: 'anthropic' | 'openai' | 'gemini' | 'local' | null
+  ai_host: string | null
+  fingerprint: string
+  /** false while internet access is off (Ultra Secure Mode) */
+  internet_access: boolean
+  /** forced by APERTURE_ULTRA_SECURE */
+  ultra_secure_locked: boolean
 }
 
 export type AuthMode = 'tailscale' | 'password' | 'none' | 'cloudflare_access' | 'pangolin' | 'proxy_header'
@@ -342,8 +359,11 @@ export interface ChargeSummary {
   cost_source: CostSource | null
   /** DCFC Tracker price suggestion (any status), if one exists */
   price_suggestion: PriceSuggestionBrief | null
+  /** the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */
+  tesla_bill: TeslaBillBrief | null
 }
-export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc' | 'schedule'
+/** "tesla": the amount Tesla billed for this Supercharger session (Tesla Fleet connection). */
+export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc' | 'schedule' | 'tesla'
 /** [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp] */
 export type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null]
 export interface ChargeDetail extends ChargeSummary {
@@ -1432,4 +1452,210 @@ export interface FindMyCar {
 export interface ParkingSettings {
   hidden_geofence_ids: number[]
   min_stay_minutes: number
+}
+
+// ---------------------------------------------------------------- Tesla Fleet connection (optional, off by default)
+// Aperture's own connection for two extras: billed Supercharger sessions and FSD miles (Teslemetry only).
+// TeslaMate's own connection to Tesla is separate and unaffected.
+export type FleetProviderId = 'none' | 'myteslamate' | 'teslemetry' | 'tesla_na' | 'tesla_eu' | 'tesla_cn'
+export interface FleetProviderInfo {
+  id: FleetProviderId
+  label: string
+  kind: 'none' | 'proxy' | 'direct'
+  /** API host, e.g. "api.teslemetry.com"; null for none */
+  host: string | null
+  /** token refresh host (Tesla direct only) */
+  auth_host: string | null
+  charging_history: boolean
+  fsd_miles: boolean
+  /** proxies: static API token; Tesla direct: OAuth refresh token */
+  token_kind: 'api_token' | 'refresh_token' | null
+  pricing_url: string | null
+  /** where the user creates the token */
+  token_url: string | null
+}
+export interface FleetSecretView {
+  configured: boolean
+  source: 'env' | 'settings' | null
+  /** never the token */
+  last4: string | null
+}
+export interface TeslaFleetSettings {
+  provider: FleetProviderId
+  /** Tesla direct: the client id of your developer.tesla.com app (not a secret) */
+  client_id: string | null
+  import_charging: boolean
+  overwrite_manual: boolean
+  /** only acted on with provider "teslemetry" */
+  fsd_enabled: boolean
+  /** 10..5000 */
+  daily_call_cap: number
+  /** YYYY-MM-DD; null = 2 years before today */
+  backfill_from: string | null
+  providers: FleetProviderInfo[]
+  token: FleetSecretView
+  writable: boolean
+  state_dir: string
+  internet_access: boolean
+  ultra_secure_locked: boolean
+}
+export interface TeslaFleetSettingsInput {
+  provider?: FleetProviderId
+  /** "" clears */
+  client_id?: string
+  import_charging?: boolean
+  overwrite_manual?: boolean
+  fsd_enabled?: boolean
+  daily_call_cap?: number
+  /** "" clears */
+  backfill_from?: string
+  /** write-only */
+  token?: string
+  clear_token?: true
+}
+export interface TeslaFleetTestResult {
+  ok: true
+  provider: FleetProviderId
+  vehicles: number
+  /** vehicles whose VIN is a TeslaMate car */
+  matched_cars: number
+}
+export interface TeslaSyncResult {
+  fetched: number
+  new: number
+  matched: number
+  applied: number
+  unmatched: number
+  skipped_manual: number
+  needs_fx: number
+}
+export interface TeslaFleetStatus {
+  provider: FleetProviderId
+  configured: boolean
+  /** why nothing can be sent right now, e.g. "internet access is off (Ultra Secure Mode)" */
+  blocked: string | null
+  running: boolean
+  last_sync: ISO | null
+  last_result: TeslaSyncResult | null
+  last_error: string | null
+  backfill_done: boolean
+  synced_through: ISO | null
+  calls_today: number
+  daily_call_cap: number
+  retry_after: ISO | null
+  sessions: { total: number; applied: number; matched: number; unmatched: number; needs_fx: number; skipped_manual: number }
+  fsd: {
+    available: boolean
+    stream: 'off' | 'idle' | 'connected' | 'error'
+    last_sample_at: ISO | null
+    samples: number
+    history_synced_at: ISO | null
+    last_error: string | null
+  }
+}
+export type TeslaSessionStatus = 'applied' | 'matched' | 'unmatched' | 'ambiguous' | 'skipped_manual' | 'needs_fx' | 'no_car'
+/** 1 `from` in `to`, ECB reference rates of the session day */
+export interface TeslaFx {
+  from: string
+  to: string
+  rate: number
+  /** YYYY-MM-DD */
+  date: string
+  source: 'ecb'
+}
+export interface TeslaFee {
+  type: string | null
+  currency: string | null
+  uom: string | null
+  usage: number | null
+  rate: number | null
+  total: number | null
+}
+export interface TeslaChargingSession {
+  id: string
+  car_id: number | null
+  start: ISO
+  end: ISO | null
+  site_name: string | null
+  location: string | null
+  /** Σ fees, in `currency` */
+  total: number | null
+  currency: string | null
+  energy_kwh: number | null
+  minutes: number | null
+  fees: TeslaFee[]
+  charge_id: number | null
+  score: number | null
+  status: TeslaSessionStatus
+  /** written to the session, app currency */
+  applied_cost: number | null
+  fx: TeslaFx | null
+  has_invoice: boolean
+  fetched_at: ISO
+}
+export interface TeslaBillBrief {
+  session_id: string
+  site_name: string | null
+  total: number | null
+  currency: string | null
+  energy_kwh: number | null
+  fx: TeslaFx | null
+  applied_cost: number | null
+  status: TeslaSessionStatus
+}
+export interface TeslaRematchResult {
+  sessions: number
+  matched: number
+  applied: number
+  unmatched: number
+}
+
+// ---------------------------------------------------------------- FSD miles (Teslemetry only; an approximation)
+export interface FsdSegment {
+  start_ms: number
+  end_ms: number
+  /** counter steps × 1.609 */
+  km: number
+}
+export interface DriveFsd {
+  drive_id: number
+  available: boolean
+  fsd_km: number | null
+  driven_km: number | null
+  /** fsd_km / driven_km × 100, ≤ 100 */
+  pct: number | null
+  denominator: 'telemetry' | 'distance' | null
+  increments: number
+  /** path time ranges driven before each step, ≈ 1 mile each */
+  segments: FsdSegment[]
+}
+export interface FsdMonth {
+  month: ISO
+  fsd_km: number
+  driven_km: number
+  pct: number | null
+}
+export interface FsdDrive {
+  drive_id: number
+  start_date: ISO
+  distance_km: number | null
+  fsd_km: number
+  pct: number | null
+}
+export interface FsdSummary {
+  car_id: number
+  from: ISO | null
+  to: ISO | null
+  available: boolean
+  first_sample: ISO | null
+  last_sample: ISO | null
+  fsd_km: number
+  driven_km: number
+  pct: number | null
+  /** oldest first */
+  months: FsdMonth[]
+  /** all covered drives in the window */
+  covered_drives: number
+  /** newest first, ≤ 100 */
+  drives: FsdDrive[]
 }

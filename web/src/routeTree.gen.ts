@@ -22,6 +22,7 @@ import { Route as DrivesIndexRouteImport } from './routes/drives/index'
 import { Route as DrivesIdRouteImport } from './routes/drives/$id'
 import { Route as InsightsIndexRouteImport } from './routes/insights/index'
 import { Route as InsightsEnergyRouteImport } from './routes/insights/energy'
+import { Route as InsightsFsdRouteImport } from './routes/insights/fsd'
 import { Route as InsightsReportRouteImport } from './routes/insights/report'
 import { Route as InsightsVehicleRouteImport } from './routes/insights/vehicle'
 import { Route as InsightsWrappedRouteImport } from './routes/insights/wrapped'
@@ -93,6 +94,11 @@ const InsightsEnergyRoute = InsightsEnergyRouteImport.update({
   path: '/energy',
   getParentRoute: () => InsightsRoute,
 } as any)
+const InsightsFsdRoute = InsightsFsdRouteImport.update({
+  id: '/fsd',
+  path: '/fsd',
+  getParentRoute: () => InsightsRoute,
+} as any)
 const InsightsReportRoute = InsightsReportRouteImport.update({
   id: '/report',
   path: '/report',
@@ -130,6 +136,7 @@ export interface FileRoutesByFullPath {
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
+  '/insights/fsd': typeof InsightsFsdRoute
   '/insights/report': typeof InsightsReportRoute
   '/insights/vehicle': typeof InsightsVehicleRoute
   '/insights/wrapped': typeof InsightsWrappedRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
+  '/insights/fsd': typeof InsightsFsdRoute
   '/insights/report': typeof InsightsReportRoute
   '/insights/vehicle': typeof InsightsVehicleRoute
   '/insights/wrapped': typeof InsightsWrappedRoute
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
+  '/insights/fsd': typeof InsightsFsdRoute
   '/insights/report': typeof InsightsReportRoute
   '/insights/vehicle': typeof InsightsVehicleRoute
   '/insights/wrapped': typeof InsightsWrappedRoute
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | '/charging/$id'
     | '/drives/$id'
     | '/insights/energy'
+    | '/insights/fsd'
     | '/insights/report'
     | '/insights/vehicle'
     | '/insights/wrapped'
@@ -211,6 +221,7 @@ export interface FileRouteTypes {
     | '/charging/$id'
     | '/drives/$id'
     | '/insights/energy'
+    | '/insights/fsd'
     | '/insights/report'
     | '/insights/vehicle'
     | '/insights/wrapped'
@@ -231,6 +242,7 @@ export interface FileRouteTypes {
     | '/charging/$id'
     | '/drives/$id'
     | '/insights/energy'
+    | '/insights/fsd'
     | '/insights/report'
     | '/insights/vehicle'
     | '/insights/wrapped'
@@ -348,6 +360,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InsightsEnergyRouteImport
       parentRoute: typeof InsightsRoute
     }
+    '/insights/fsd': {
+      id: '/insights/fsd'
+      path: '/fsd'
+      fullPath: '/insights/fsd'
+      preLoaderRoute: typeof InsightsFsdRouteImport
+      parentRoute: typeof InsightsRoute
+    }
     '/insights/report': {
       id: '/insights/report'
       path: '/report'
@@ -388,6 +407,7 @@ declare module '@tanstack/react-router' {
 
 interface InsightsRouteChildren {
   InsightsEnergyRoute: typeof InsightsEnergyRoute
+  InsightsFsdRoute: typeof InsightsFsdRoute
   InsightsReportRoute: typeof InsightsReportRoute
   InsightsVehicleRoute: typeof InsightsVehicleRoute
   InsightsWrappedRoute: typeof InsightsWrappedRoute
@@ -398,6 +418,7 @@ interface InsightsRouteChildren {
 
 const InsightsRouteChildren: InsightsRouteChildren = {
   InsightsEnergyRoute: InsightsEnergyRoute,
+  InsightsFsdRoute: InsightsFsdRoute,
   InsightsReportRoute: InsightsReportRoute,
   InsightsVehicleRoute: InsightsVehicleRoute,
   InsightsWrappedRoute: InsightsWrappedRoute,

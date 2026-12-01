@@ -318,6 +318,7 @@ function addCharge(at: Loc, start: number, soc: number, kind: 'ac' | 'dc', brand
     cost_per_kwh: null,
     cost_source: null,
     price_suggestion: null,
+    tesla_bill: null,
   }
   summary.cost = chargeCost(summary)
   const scheduled = geofences.find((f) => f.id === summary.place.geofence_id)?.tariff?.enabled

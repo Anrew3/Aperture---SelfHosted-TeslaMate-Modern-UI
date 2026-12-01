@@ -7,6 +7,7 @@ mod charges;
 mod commands;
 mod dcfc;
 mod drives;
+mod fleet;
 mod geofences;
 mod heatmap;
 mod insights;
@@ -178,6 +179,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/parking/settings", get(parking::get_settings).put(parking::put_settings))
         .route("/api/v1/integrations/notifications", get(notify::get_settings).put(notify::put_settings))
         .route("/api/v1/integrations/notifications/test", post(notify::test))
+        .route("/api/v1/integrations/tesla", get(fleet::get_settings).put(fleet::put_settings))
+        .route("/api/v1/integrations/tesla/test", post(fleet::test))
+        .route("/api/v1/integrations/tesla/status", get(fleet::status))
+        .route("/api/v1/integrations/tesla/sync", post(fleet::sync))
+        .route("/api/v1/integrations/tesla/rematch", post(fleet::rematch))
+        .route("/api/v1/integrations/tesla/sessions", get(fleet::sessions))
+        .route("/api/v1/drives/{id}/fsd", get(fleet::drive_fsd))
+        .route("/api/v1/cars/{id}/insights/fsd", get(fleet::insights_fsd))
         .route("/api/v1/stream", get(stream::stream));
 
     // Car commands exist only in `car-control` builds, and are only routed when

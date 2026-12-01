@@ -49,6 +49,9 @@ pub struct AppState {
     pub tariffs: Arc<crate::tariff::store::Tariffs>,
     /// Vehicle profile: NHTSA endpoints (opt-in) and their cache.
     pub vehicle: Arc<Vehicle>,
+    /// Optional Tesla Fleet connection (Supercharger bills, FSD miles); talks only to the
+    /// provider selected in settings, through the egress guard.
+    pub fleet: Arc<crate::fleet::Fleet>,
 }
 
 impl AppState {
@@ -90,6 +93,7 @@ impl AppState {
             ai: Arc::new(Ai::new(crate::ai::tools::RegistryOptions::from_state(ai_commands))),
             tariffs: Arc::new(crate::tariff::store::Tariffs::new()),
             vehicle: Arc::new(Vehicle::default()),
+            fleet: Arc::new(crate::fleet::Fleet::default()),
         }
     }
 
@@ -104,6 +108,14 @@ impl AppState {
     #[doc(hidden)]
     pub fn with_nhtsa_test_base_urls(mut self, vpic: &str, recalls: &str) -> Self {
         self.vehicle = Arc::new(Vehicle::new(crate::vehicle::nhtsa::Nhtsa::new(vpic, recalls)));
+        self
+    }
+
+    /// Test hook (debug builds only): the Tesla Fleet provider's API and token hosts pointed at local mocks.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_fleet_test_base_urls(mut self, api: &str, auth: &str) -> Self {
+        self.fleet = Arc::new(crate::fleet::Fleet::new(Some(crate::fleet::TestBases { api: api.trim_end_matches('/').into(), auth: auth.trim_end_matches('/').into() })));
         self
     }
 

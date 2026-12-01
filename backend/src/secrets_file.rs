@@ -31,7 +31,20 @@ pub const GEMINI_API_KEY: &str = "APERTURE_GEMINI_API_KEY";
 pub const LOCAL_AI_API_KEY: &str = "APERTURE_LOCAL_AI_API_KEY";
 /// The AI provider keys (Ion).
 pub const AI_KEYS: [&str; 4] = [ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
-const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY, EIA_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
+/// Tesla Fleet connection: MyTeslaMate API token (static).
+pub const MYTESLAMATE_TOKEN: &str = "APERTURE_MYTESLAMATE_TOKEN";
+/// Tesla Fleet connection: Teslemetry access token (static).
+pub const TESLEMETRY_TOKEN: &str = "APERTURE_TESLEMETRY_TOKEN";
+/// Tesla Fleet connection (Tesla direct): the OAuth refresh token. Single-use: rotated on every refresh.
+pub const TESLA_REFRESH_TOKEN: &str = "APERTURE_TESLA_REFRESH_TOKEN";
+/// Which env-provided refresh token the rotated one in this file descends from (sha256 prefix, not a secret).
+pub const TESLA_REFRESH_SEED: &str = "APERTURE_TESLA_REFRESH_SEED";
+/// The Tesla Fleet token variables (provider tokens).
+pub const FLEET_KEYS: [&str; 3] = [MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN];
+const KNOWN_KEYS: &[&str] = &[
+    DCFC_API_KEY, EIA_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY,
+    MYTESLAMATE_TOKEN, TESLEMETRY_TOKEN, TESLA_REFRESH_TOKEN, TESLA_REFRESH_SEED,
+];
 
 /// A secret string whose `Debug`/`Display` never reveal it.
 #[derive(Clone, PartialEq, Eq)]
@@ -191,8 +204,29 @@ pub fn validate_ai_key(var: &str, v: &str) -> Result<(), SecretsError> {
     Ok(())
 }
 
+/// Validates a Tesla Fleet token (provider API token or Tesla OAuth refresh token):
+/// 8..=4096 characters of `[A-Za-z0-9._~+/=:-]` (JWTs and UUID-style tokens).
+pub fn validate_fleet_token(v: &str) -> Result<(), SecretsError> {
+    if v.contains(['\n', '\r', '\0']) {
+        return Err(SecretsError::Invalid("the token must be a single line"));
+    }
+    if !(8..=4096).contains(&v.len()) {
+        return Err(SecretsError::Invalid("the token has an unexpected length"));
+    }
+    if !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | ':' | '-')) {
+        return Err(SecretsError::Invalid("the token contains characters that are not allowed"));
+    }
+    Ok(())
+}
+
+fn validate_seed(v: &str) -> Result<(), SecretsError> {
+    if v.len() == 16 && v.chars().all(|c| c.is_ascii_hexdigit()) { Ok(()) } else { Err(SecretsError::Invalid("invalid seed")) }
+}
+
 fn validate_known(key: &str, value: &str) -> Result<(), SecretsError> {
     match key {
+        k if FLEET_KEYS.contains(&k) => validate_fleet_token(value),
+        TESLA_REFRESH_SEED => validate_seed(value),
         DCFC_API_KEY => validate_dcfc_key(value),
         EIA_API_KEY => validate_eia_key(value),
         NOTIFY_URL => validate_notify_url(value),
@@ -362,6 +396,46 @@ impl SecretsFile {
         Ok(())
     }
 
+    /// Sets or removes several known keys in one atomic rewrite (all or nothing).
+    pub fn set_many(&self, pairs: &[(&str, Option<&str>)]) -> Result<(), SecretsError> {
+        for (key, value) in pairs {
+            if !KNOWN_KEYS.contains(key) {
+                return Err(SecretsError::Invalid("unknown key"));
+            }
+            if let Some(v) = value {
+                validate_known(key, v)?;
+            }
+        }
+        let _g = self.write_lock.lock().map_err(|_| SecretsError::NotWritable)?;
+        let mut lines = match std::fs::read_to_string(self.path()) {
+            Ok(c) => parse(&c).0,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => return Err(SecretsError::NotWritable),
+        };
+        for (key, value) in pairs {
+            lines.retain(|l| !matches!(l, Line::Pair(k, _) if k == key));
+            if let Some(v) = value {
+                lines.push(Line::Pair(key.to_string(), v.to_string()));
+            }
+        }
+        let empty = lines.iter().all(|l| matches!(l, Line::Blank(b) if b.trim().is_empty()));
+        if empty {
+            match std::fs::remove_file(self.path()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(SecretsError::NotWritable),
+            }
+        } else {
+            self.write_atomic(&render(&lines)).map_err(|e| {
+                tracing::warn!(error = %e.kind(), "could not write secrets.env");
+                SecretsError::NotWritable
+            })?;
+        }
+        drop(_g);
+        self.reload();
+        Ok(())
+    }
+
     fn write_atomic(&self, content: &str) -> std::io::Result<()> {
         let mut b = tempfile::Builder::new();
         b.prefix(".secrets-").suffix(".tmp");
@@ -505,6 +579,26 @@ mod tests {
         let s2 = SecretsFile::open(dir.path());
         assert_eq!(s2.get(NOTIFY_URL).unwrap().expose(), "http://ntfy/topic-abc");
         assert_eq!(s2.get(NOTIFY_TOKEN).unwrap().last4(), "2345");
+    }
+
+    #[test]
+    fn fleet_tokens_and_set_many() {
+        assert!(validate_fleet_token("test-token-0000-0000").is_ok());
+        assert!(validate_fleet_token("eyJ0ZXN0IjoxfQ.eyJ0ZXN0IjoxfQ.c2lnbmF0dXJl").is_ok());
+        assert!(validate_fleet_token("short").is_err());
+        assert!(validate_fleet_token("test-token\nEVIL=1xx").is_err());
+        assert!(validate_fleet_token("test token with spaces").is_err());
+        assert!(validate_fleet_token(&"x".repeat(5000)).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let s = SecretsFile::open(dir.path());
+        s.set_many(&[(TESLA_REFRESH_TOKEN, Some("rt-test-0000-aaaa")), (TESLA_REFRESH_SEED, Some("0123456789abcdef"))]).unwrap();
+        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose(), "rt-test-0000-aaaa");
+        assert_eq!(s.get(TESLA_REFRESH_SEED).unwrap().expose(), "0123456789abcdef");
+        // A bad value aborts the whole write.
+        assert!(s.set_many(&[(TESLA_REFRESH_TOKEN, Some("rt-test-0000-bbbb")), (TESLA_REFRESH_SEED, Some("nothex"))]).is_err());
+        assert_eq!(s.get(TESLA_REFRESH_TOKEN).unwrap().expose(), "rt-test-0000-aaaa");
+        s.set_many(&[(TESLA_REFRESH_TOKEN, None), (TESLA_REFRESH_SEED, None)]).unwrap();
+        assert!(!dir.path().join(FILE_NAME).exists());
     }
 
     #[test]

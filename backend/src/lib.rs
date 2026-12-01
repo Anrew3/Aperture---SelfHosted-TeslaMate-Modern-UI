@@ -20,6 +20,7 @@ pub mod db;
 pub mod dcfc;
 pub mod egress;
 pub mod error;
+pub mod fleet;
 pub mod fuel;
 pub mod geo;
 pub mod heatmap;
