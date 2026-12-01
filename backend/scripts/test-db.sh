@@ -22,6 +22,10 @@ load() {
   psql_ -d postgres -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"
   psql_ -d "$DB" -f "$HERE/tests/fixtures/schema.sql" >/dev/null
   psql_ -d "$DB" -f "$HERE/tests/fixtures/seed.sql" >/dev/null
+  # Insights fixtures live in their own database so the main seed's counts stay stable.
+  psql_ -d postgres -c "DROP DATABASE IF EXISTS ${DB}_insights" -c "CREATE DATABASE ${DB}_insights"
+  psql_ -d "${DB}_insights" -f "$HERE/tests/fixtures/schema.sql" >/dev/null
+  psql_ -d "${DB}_insights" -f "$HERE/tests/fixtures/seed_insights.sql" >/dev/null
 }
 
 case "${1:-}" in
