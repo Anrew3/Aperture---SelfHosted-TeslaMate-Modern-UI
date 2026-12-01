@@ -1,0 +1,132 @@
+# Aperture: default (hardened) deployment. Guide: deploy/compose/README.md
+#
+# The Aperture container holds your API keys and has NO route to the internet. It sits only on
+# `aperture_internal`, an `internal: true` network (no gateway, no NAT). Its single way out is
+# `aperture-egress`, which tunnels end-to-end-encrypted TLS (CONNECT host:443, SNI = host) to the
+# hosts in a read-only allowlist. The proxy never sees keys or payloads.
+#
+# Always start it together with ONE access overlay:
+#
+#   docker compose -f compose.yml -f compose.tailscale.yml up -d    # or compose.pangolin.yml,
+#                                                                   #    compose.cloudflare.yml
+#
+# TeslaMate is a separate compose project. Its `database` and `mosquitto` services join
+# `aperture_internal` through teslamate.override.yml (copied into your TeslaMate folder), so
+# Aperture reaches them by name without ever joining TeslaMate's own network (which has internet).
+#
+#            internet
+#               ▲
+#     aperture_egress (normal bridge, nothing else on it)
+#               │
+#        aperture-egress  ◀── CONNECT host:443 only, allowlisted hosts, SNI checked, no private IPs
+#               │
+#   aperture_internal (internal: true) ── aperture, TeslaMate's database + mosquitto,
+#               │                         [ntfy], [teslamateapi], [local LLM]
+#     tailscale / newt / cloudflared  (overlay: its own network + aperture_internal)
+#
+# Placeholders only. Secrets come from ./.env (copy .env.example; .env is gitignored).
+# Relative paths resolve against this directory (the directory of the first -f file).
+
+name: aperture
+
+services:
+  # ---- The only container with an internet route -------------------------------------------
+  aperture-egress:
+    # Pin by digest too once you have verified the release (cosign verify, see README):
+    #   image: ghcr.io/apertureev/aperture-egress:0.1.0@sha256:<digest from the release notes>
+    image: ghcr.io/apertureev/aperture-egress:${APERTURE_VERSION:?set APERTURE_VERSION in .env}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    user: "65532:65532"
+    mem_limit: 64m
+    pids_limit: 64
+    volumes:
+      # Copy ../../egress-proxy/allowlist.example.toml to ./allowlist.toml and delete every host you
+      # don't use. Read-only: nothing in the stack can change it. Restart the proxy after editing.
+      - ./allowlist.toml:/etc/aperture-egress/allowlist.toml:ro
+    healthcheck:
+      # No shell in the image: the binary probes its own 127.0.0.1:9091/healthz.
+      test: ["CMD", "/usr/local/bin/aperture-egress", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      aperture_internal: {}   # Aperture reaches it as http://aperture-egress:3128
+      aperture_egress: {}     # its route to the internet
+
+  # ---- Aperture: holds the keys, internal network only --------------------------------------
+  aperture:
+    # Read-only build (no car-command code). For car control set APERTURE_IMAGE to
+    # ghcr.io/apertureev/aperture-car-control in .env (still off until APERTURE_CAR_CONTROL=on).
+    # Digest pinning: ghcr.io/apertureev/aperture:0.1.0@sha256:<digest from the release notes>
+    image: ${APERTURE_IMAGE:-ghcr.io/apertureev/aperture}:${APERTURE_VERSION:?set APERTURE_VERSION in .env}
+    restart: unless-stopped
+    read_only: true            # distroless image, no shell; only /data/state is writable
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    user: "65532:65532"        # nonroot
+    pids_limit: 256
+    # No healthcheck: the image has no shell or probe binary. `docker compose ps` shows restarts,
+    # and GET /api/v1/health answers through the access connector.
+    depends_on:
+      aperture-egress:
+        condition: service_healthy
+    environment:
+      # TeslaMate's services, reached over aperture_internal (see teslamate.override.yml).
+      DATABASE_HOST: ${TESLAMATE_DB_HOST:-database}
+      DATABASE_NAME: ${TESLAMATE_DB_NAME:-teslamate}
+      DATABASE_USER: aperture                      # least-privilege role: ../sql/aperture-role.sql
+      DATABASE_PASS: ${APERTURE_DB_PASS:?set APERTURE_DB_PASS in .env}
+      MQTT_HOST: ${TESLAMATE_MQTT_HOST:-mosquitto}
+      # Listens on aperture_internal only (it is on no other network). The overlay sets
+      # APERTURE_AUTH and who may send identity headers; without an overlay Aperture refuses to start.
+      APERTURE_BIND: 0.0.0.0:8080
+      # Every external call (DCFC Tracker, AI provider, Fleet, opt-in data, Cloudflare Access keys)
+      # goes through the proxy. Internal calls (ntfy, teslamateapi, a local LLM) never do.
+      APERTURE_EGRESS_PROXY: http://aperture-egress:3128
+      APERTURE_ALLOWED_USERS: ${APERTURE_ALLOWED_USERS:-}   # your sign-in email(s), comma separated
+      APERTURE_ULTRA_SECURE: ${APERTURE_ULTRA_SECURE:-}     # "on": no internet, no car control, locked
+      # Optional: keys set here are read-only in Settings. Keys entered in Settings go to
+      # ./state/secrets.env (mode 0600) instead.
+      APERTURE_DCFC_API_KEY: ${APERTURE_DCFC_API_KEY:-}
+      # Car control (needs the aperture-car-control image AND a teslamateapi on aperture_internal):
+      APERTURE_CAR_CONTROL: ${APERTURE_CAR_CONTROL:-}
+      TESLAMATEAPI_URL: ${TESLAMATEAPI_URL:-}
+      TESLAMATEAPI_TOKEN: ${TESLAMATEAPI_TOKEN:-}
+    volumes:
+      # Holds secrets.env (keys entered in Settings). Keep it out of git and back it up privately.
+      #   mkdir -p state && sudo chown 65532:65532 state
+      - ./state:/data/state
+      # Optional offline basemap (basemap.pmtiles). Create the folder even if empty.
+      - ./tiles:/data/tiles:ro
+    networks:
+      aperture_internal: {}    # and nothing else: no internet route
+
+  # ---- Optional services Aperture talks to (internal only) ----------------------------------
+  # ntfy:
+  #   image: binwiederhier/ntfy:<tag>
+  #   command: serve
+  #   networks: [aperture_internal]
+  #   # Pushing to phones via an upstream server needs internet: give ntfy its own normal
+  #   # network for that, never aperture_egress.
+  # teslamateapi:            # car control; it needs Tesla's API, so it also gets its own network
+  #   image: tobiasehlert/teslamateapi:<tag>
+  #   networks: [aperture_internal, teslamateapi_out]
+  # ollama:                  # a local LLM, if you use one
+  #   image: ollama/ollama:<tag>
+  #   networks: [aperture_internal]
+
+networks:
+  aperture_internal:
+    name: aperture_internal
+    internal: true             # no gateway, no NAT, no external DNS: no internet from here
+    ipam:
+      config:
+        # Fixed so each access connector has a fixed address Aperture trusts (.10 tailscale,
+        # .11 newt). If it collides on your host, change it and those addresses together.
+        - subnet: 172.31.251.0/24
+  aperture_egress:
+    name: aperture_egress

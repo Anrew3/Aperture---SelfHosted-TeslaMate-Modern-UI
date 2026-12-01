@@ -18,3 +18,7 @@ secrets/
 
 # agent tooling
 .claude/
+
+# deployment files filled in locally (deploy/compose, deploy/basic)
+/deploy/*/allowlist.toml
+/deploy/*/tiles/
