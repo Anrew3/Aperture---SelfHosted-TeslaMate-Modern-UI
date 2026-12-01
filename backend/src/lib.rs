@@ -31,6 +31,7 @@ pub mod security;
 pub mod settings;
 pub mod state;
 pub mod static_files;
+pub mod tariff;
 pub mod tiles;
 pub mod time;
 
