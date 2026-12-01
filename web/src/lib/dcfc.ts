@@ -1,4 +1,4 @@
-import type { ChargeSummary, CostSource, DcfcSettings, DcfcStatus, PriceUnit, SuggestionStatus } from '@/api/types'
+import type { ChargeSummary, CostSource, DcfcSettings, DcfcStatus, FxConverted, PriceUnit, SuggestionStatus } from '@/api/types'
 import { money, relative } from './format'
 
 /** DCFC Tracker prices are always USD. */
@@ -39,11 +39,19 @@ export function rateLabel(rate: number, unit: PriceUnit): string {
   return `${money(rate, DCFC_CURRENCY, { digits })}/${unit === 'minute' ? 'min' : 'kWh'}`
 }
 
-/** The small chip on the charging list: only for pending suggestions on sessions without a cost. */
+/** The small chip on the charging list: only for pending suggestions on sessions without a cost.
+ *  Shows the ECB-converted amount when there is one. */
 export function recommendedChip(c: Pick<ChargeSummary, 'cost' | 'price_suggestion'>): string | null {
   const s = c.price_suggestion
   if (!s || s.status !== 'pending' || c.cost != null) return null
-  return `Recommended ${money(s.cost, DCFC_CURRENCY, { digits: 2 })}`
+  const fx = s.converted
+  return `Recommended ${fx ? money(fx.cost, fx.currency, { digits: 2 }) : money(s.cost, DCFC_CURRENCY, { digits: 2 })}`
+}
+
+/** "converted at ECB rate of 27 Nov 2026 (1 USD = 0.9467 EUR)". */
+export function fxLine(fx: FxConverted, locale?: string): string {
+  const d = new Date(`${fx.date}T00:00:00Z`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return `converted at ECB rate of ${d} (1 USD = ${fx.rate.toFixed(4)} ${fx.currency})`
 }
 
 export function statusLabel(s: SuggestionStatus): string {

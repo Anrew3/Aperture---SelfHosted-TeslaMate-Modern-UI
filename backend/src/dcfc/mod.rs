@@ -178,6 +178,7 @@ async fn process_one(
     s: &SessionRow,
     cfg: &DcfcSettings,
     mode: Mode,
+    fx: Option<&str>,
 ) -> Result<Outcome, DcfcError> {
     let (skey, rl, rg) = matcher::search_key(s.lat, s.lng);
     let stations = match store::cached_search(pool, &skey).await.ok().flatten() {
@@ -243,8 +244,18 @@ async fn process_one(
             member_rate: price.member,
             price_basis: price.basis.as_str(),
             price_captured_at: price.captured_at,
+            converted: None,
         };
-        let stored = store::insert(pool, &new, mode == Mode::Auto).await.map_err(|e| DcfcError::Upstream(format!("database: {e}")))?;
+        // Non-USD currency with ECB conversion on: convert at the session day's rate.
+        let mut new = new;
+        if let Some(currency) = fx {
+            let day = s.start.date_naive();
+            let series = crate::fuel::usd_rate_series_for(pool, currency, day).await;
+            new.converted = crate::fuel::fx::convert_usd(&series, currency, cost, day);
+        }
+        // Auto writes app-currency money only: USD, or a converted cost.
+        let auto = mode == Mode::Auto && (fx.is_none() || new.converted.is_some());
+        let stored = store::insert(pool, &new, auto).await.map_err(|e| DcfcError::Upstream(format!("database: {e}")))?;
         return Ok(match stored {
             Some(status) => Outcome::Suggested(status),
             None => Outcome::CostSet,
@@ -265,7 +276,9 @@ pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> R
     }
     let cfg = DcfcSettings::load(&st.kv).await;
     let currency = AppSettings::load(&st.kv).await.currency;
-    let mode = cfg.effective_mode(&currency);
+    let fx_enabled = crate::insights::InsightSettings::load(&st.kv).await.ecb_enabled;
+    let mode = cfg.effective_mode(&currency, fx_enabled);
+    let fx = (fx_enabled && !currency.eq_ignore_ascii_case("USD")).then_some(currency.as_str());
     if let Ok(mut s) = dcfc.state.lock() {
         s.running = true;
     }
@@ -291,7 +304,7 @@ pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> R
             break;
         }
         res.processed += 1;
-        match process_one(dcfc, pool, &key, s, &cfg, mode).await {
+        match process_one(dcfc, pool, &key, s, &cfg, mode, fx).await {
             Ok(o) => {
                 let outcome = match &o {
                     Outcome::Suggested(Status::Auto) => {

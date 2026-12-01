@@ -6,13 +6,14 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Serialize;
 
 use super::{
-    savings::{self, CostedKwh, Savings},
+    savings::{self, CostedKwh, DriveKm, Savings},
     settings::InsightSettings,
     trips::TripSummary,
     vampire::grid_kwh,
 };
 use crate::{
     db::{charges::ChargeSummary, drives::DriveSummary, round},
+    fuel::FuelContext,
     time::Ts,
 };
 
@@ -144,7 +145,13 @@ fn add(acc: &mut Option<f64>, v: Option<f64>) {
     }
 }
 
+/// Drives as (day, km) for the savings maths.
+pub fn drive_km(drives: &[DriveSummary]) -> Vec<DriveKm> {
+    drives.iter().map(|d| DriveKm { day: d.start_date.0.date_naive(), km: d.distance_km.unwrap_or(0.0) }).collect()
+}
+
 /// Pure recap over the drives/charges/trips of the period.
+#[allow(clippy::too_many_arguments)]
 pub fn compute(
     car_id: i64,
     period: Period,
@@ -153,6 +160,7 @@ pub fn compute(
     trips: &[TripSummary],
     idle_kwh: f64,
     s: &InsightSettings,
+    fuel: &FuelContext,
 ) -> Recap {
     let (from, to) = period.bounds();
     let distance: f64 = drives.iter().filter_map(|d| d.distance_km).sum();
@@ -224,7 +232,7 @@ pub fn compute(
         cost: cost.map(|c| round(c, 2)),
         cost_per_100km: cost.filter(|_| distance > 1.0).map(|c| round(c / distance * 100.0, 2)),
         idle_kwh: round(idle_kwh, 2),
-        savings: savings::compute(car_id, (Some(from), Some(to)), distance, &costed, s),
+        savings: savings::compute(car_id, (Some(from), Some(to)), &drive_km(drives), &costed, s, fuel),
         top_places: top,
         longest_trip,
         longest_drive,
@@ -295,7 +303,8 @@ mod tests {
             d(4, "2026-11-14T08:00:00Z", 200.0, 170.0, "Monterey"),
             d(5, "2026-11-20T08:00:00Z", 3.0, 90.0, "Shop"),
         ];
-        let r = compute(1, Period::Month { year: 2026, month: 11 }, &drives, &[], &[], 1.5, &InsightSettings::default());
+        let s = InsightSettings { vehicle_mode: crate::insights::settings::VehicleMode::Custom, ..Default::default() };
+        let r = compute(1, Period::Month { year: 2026, month: 11 }, &drives, &[], &[], 1.5, &s, &FuelContext::manual(&s));
         assert_eq!(r.period, "month");
         assert_eq!(r.drives, 5);
         assert_eq!(r.days_driven, 4);

@@ -5,7 +5,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { DCFC_CURRENCY, DCFC_URL, rateLabel, recommendedChip, statusLabel } from '@/lib/dcfc'
+import { DCFC_CURRENCY, DCFC_URL, fxLine, rateLabel, recommendedChip, statusLabel } from '@/lib/dcfc'
 import { money, shortDate } from '@/lib/format'
 
 /** "Recommended $x.xx" chip for the charging list (pending suggestions only). */
@@ -54,11 +54,13 @@ export function SuggestionTile({ c, currency }: { c: ChargeSummary; currency: st
   const canAccept = (status === 'pending' || status === 'rejected' || status === 'undone') && c.cost == null
   const canReject = status === 'pending' || status === 'undone'
   const canUndo = status === 'auto' || status === 'accepted'
+  const fx = s?.converted ?? c.price_suggestion!.converted
   return (
+
     <Card data-reveal className="flex flex-col">
       <CardHeader
         eyebrow="Recommended price"
-        title={money(s?.cost ?? c.price_suggestion!.cost, DCFC_CURRENCY)}
+        title={fx ? money(fx.cost, fx.currency) : money(s?.cost ?? c.price_suggestion!.cost, DCFC_CURRENCY)}
         subtitle={s ? `${rateLabel(s.rate, s.unit)}${s.session_fee ? ` + ${money(s.session_fee, DCFC_CURRENCY)} fee` : ''}` : undefined}
         action={<Badge tone={status === 'pending' ? 'accent' : status === 'rejected' || status === 'undone' ? 'neutral' : 'ok'}>{statusLabel(status)}</Badge>}
       />
@@ -78,8 +80,14 @@ export function SuggestionTile({ c, currency }: { c: ChargeSummary; currency: st
         ) : (
           <Skeleton className="h-[132px]" />
         )}
-        {currency.toUpperCase() !== DCFC_CURRENCY ? (
-          <div className="text-xs text-muted">DCFC Tracker prices are in US dollars; your currency is {currency}.</div>
+        {fx ? (
+          <div className="text-xs text-muted">
+            {money(s?.cost ?? c.price_suggestion!.cost, DCFC_CURRENCY)}, {fxLine(fx)}.
+          </div>
+        ) : currency.toUpperCase() !== DCFC_CURRENCY ? (
+          <div className="text-xs text-muted">
+            DCFC Tracker prices are in US dollars; your currency is {currency}. Turn on ECB exchange rates in Settings → Insights to convert them.
+          </div>
         ) : null}
         {status === 'pending' && c.cost != null ? (
           <div className="text-xs text-muted">This session already has a cost, so the suggestion is not applied.</div>

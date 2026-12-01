@@ -1,6 +1,10 @@
+import { useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { BatteryCharging, Car as CarIcon, ChevronRight, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
-import { useCarControl, useCarSummary } from '@/api/queries'
+import { useCarControl, useCarSummary, useSavings } from '@/api/queries'
+import { SavingsTiles } from '@/components/insights/SavingsTiles'
+import { comparedWith } from '@/lib/fuel'
+import { presetRange } from '@/lib/utils'
 import { useApp } from '@/hooks/app'
 import { useLiveState } from '@/hooks/useLiveState'
 import { Reveal } from '@/components/fx/reveal'
@@ -36,6 +40,8 @@ function Dashboard() {
   const { state: s, status, isLoading, error } = useLiveState(carId)
   const summary = useCarSummary(carId)
   const control = useCarControl()
+  const savingsRange = useMemo(() => presetRange('30d'), [])
+  const savings = useSavings(carId, savingsRange)
 
   if (!isLoading && cars.length === 0 && !car) return <EmptyState icon={<CarIcon />} title="No cars found" hint="TeslaMate hasn’t recorded any vehicles yet." />
 
@@ -127,6 +133,20 @@ function Dashboard() {
           <StatTile label="Charging cost" loading={summary.isLoading} value={summary.data?.last_30d.cost} format={(v) => money(v, units.currency, { digits: 0 })} sub={summary.data?.lifetime.cost != null ? `${money(summary.data.lifetime.cost, units.currency, { digits: 0 })} lifetime` : undefined} />
           <StatTile label="Efficiency" loading={summary.isLoading} value={summary.data?.last_30d.efficiency_wh_km != null ? efficiency(summary.data.last_30d.efficiency_wh_km, units.length) : null} format={(v) => num(v)} unit={effLabel(units.length)} sub={summary.data?.lifetime.efficiency_wh_km != null ? `${fmt.eff(summary.data.lifetime.efficiency_wh_km, units)} lifetime` : undefined} />
         </div>
+      </section>
+
+      {/* Savings vs petrol, last 30 days */}
+      <section>
+        <SectionTitle eyebrow="Last 30 days · vs. petrol" title="What you saved." />
+        <SavingsTiles s={savings.data} loading={savings.isLoading} units={units} />
+        {savings.data ? (
+          <p className="mt-4 text-[13px] text-subtle" data-reveal>
+            Compared with {comparedWith(savings.data.fuel.vehicle, units.length)}.{' '}
+            <Link to="/insights/energy" className="text-link hover:underline">
+              Details
+            </Link>
+          </p>
+        ) : null}
       </section>
 
       {s ? (

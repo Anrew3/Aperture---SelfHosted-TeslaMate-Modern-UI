@@ -2,15 +2,18 @@
 import { delay, http, HttpResponse } from 'msw'
 import { API_BASE } from '@/api/client'
 import type {
-  BatteryHealth, ChargeSummary, DriveSummary, EnergyBreakdown, IdlePeriod, InsightSettings, NotificationSettings,
+  BatteryHealth, ChargeSummary, DriveSummary, EnergyBreakdown, FuelInput, IdlePeriod, InsightSettings, NotificationSettings,
   NotificationSettingsInput, NotifyEvent, PathPoint, Place, Recap, Savings, TripDetail, TripLeg, TripSummary, VampireDrain,
 } from '@/api/types'
 import {
-  DEFAULT_INSIGHT_SETTINGS, INSIGHT_BOUNDS, batteryFromPoints, computeSavings, groupTrips, median, monthRange, validateInsightSetting, yearRange,
+  DEFAULT_INSIGHT_SETTINGS, INSIGHT_BOUNDS, INSIGHT_CHOICES, type NumericInsightKey, batteryFromPoints, groupTrips, median, monthRange,
+  validateInsightSetting, yearRange,
 } from '@/lib/insights'
+import { co2KgPerL, computeFuelSavings, resolveVehicle } from '@/lib/fuel'
 import { isInternalNotifyUrl } from '@/lib/notify'
 import { withNominal } from '@/lib/vehicle'
-import { car, charges, drivePath, drives, haversineKm, mulberry32 } from './data'
+import { car, charges, drivePath, drives, haversineKm, mulberry32, settings as appSettings } from './data'
+import { applyFuelSwitches, fuelMock, fuelStatus, mockPriceFor } from './fuel'
 import { MOCK_SPEC } from './vehicle'
 
 const API_PATH = API_BASE
@@ -47,6 +50,7 @@ const within = (iso: string, w: { from: number; to: number }) => {
 
 // ---------------------------------------------------------------- state
 export const insightSettings: InsightSettings = { ...DEFAULT_INSIGHT_SETTINGS }
+applyFuelSwitches(insightSettings)
 
 const ALL_EVENTS: NotifyEvent[] = ['charge_complete', 'plugged_not_charging', 'unplugged_below', 'sentry_triggered', 'update_available']
 export const notifyState: NotificationSettings = {
@@ -220,22 +224,34 @@ function energy(url: URL): EnergyBreakdown {
 }
 
 function savingsFor(w: { from: number; to: number; fromIso: string | null; toIso: string | null }): Savings {
-  const cs = chargesIn(w)
-  const distance = drivesIn(w).reduce((a, d) => a + (d.distance_km ?? 0), 0)
-  const evKwh = cs.reduce((a, c) => a + (c.energy_used_kwh ?? c.energy_added_kwh ?? 0), 0)
-  const costed = cs.filter((c) => c.cost != null)
-  const evCost = costed.length ? costed.reduce((a, c) => a + (c.cost ?? 0), 0) : null
-  const uncosted = cs.filter((c) => c.cost == null).reduce((a, c) => a + (c.energy_used_kwh ?? c.energy_added_kwh ?? 0), 0)
+  const s = insightSettings
+  const vehicle = resolveVehicle(s, car.model)
+  const eia = s.fuel_price_source === 'eia' && s.eia_enabled
+  const units = appSettings.teslamate.unit_of_length
+  const r = computeFuelSavings(
+    drivesIn(w).map((d) => ({ day: d.start_date, km: d.distance_km ?? 0 })),
+    chargesIn(w).map((c) => ({ kwh: c.energy_used_kwh ?? c.energy_added_kwh ?? 0, cost: c.cost })),
+    { l100: vehicle.l_per_100km, gridCo2: s.grid_co2_g_per_kwh, co2PerL: co2KgPerL(units), price: (day) => mockPriceFor(s, vehicle.grade, day), eia },
+  )
+  const cur = appSettings.app.currency.toUpperCase()
+  const { avg_price_per_l, eia_km, fallback_km, ...rest } = r
   return {
     car_id: car.id,
     from: w.fromIso,
     to: w.toIso,
-    distance_km: r2(distance),
-    ev_kwh: r2(evKwh),
-    ev_cost: evCost != null ? r2(evCost) : null,
-    uncosted_kwh: r2(uncosted),
-    ...computeSavings({ distance_km: distance, ev_kwh: evKwh, ev_cost: evCost }, insightSettings),
-    settings: { ...insightSettings },
+    ...rest,
+    petrol_co2_kg_per_l: Math.round(co2KgPerL(units) * 1000) / 1000,
+    fuel: {
+      vehicle,
+      price_source: s.fuel_price_source,
+      grade: vehicle.grade,
+      area: eia ? s.eia_area : null,
+      avg_price_per_l,
+      eia_km,
+      fallback_km,
+      fx: eia && cur !== 'USD' && s.ecb_enabled && eia_km > 0 ? { source: 'ecb', currency: cur, date: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10) } : null,
+    },
+    settings: { ...s },
   }
 }
 
@@ -399,13 +415,46 @@ export const makeInsightHandlers = (API = API_PATH) => [
     if (bad) return bad
     const b = (await body<Partial<InsightSettings>>(request)) ?? {}
     for (const [k, v] of Object.entries(b)) {
-      if (!(k in INSIGHT_BOUNDS)) return err(400, 'bad_request', `unknown field ${k}`)
-      const e = validateInsightSetting(k as keyof InsightSettings, Number(v))
-      if (e) return err(400, 'bad_request', `${k}: ${e}`)
+      if (k in INSIGHT_BOUNDS) {
+        const e = validateInsightSetting(k as NumericInsightKey, Number(v))
+        if (e) return err(400, 'bad_request', `${k}: ${e}`)
+      } else if (k in INSIGHT_CHOICES) {
+        if (!INSIGHT_CHOICES[k as keyof typeof INSIGHT_CHOICES].includes(v)) return err(400, 'bad_request', `${k}: invalid value`)
+      } else return err(400, 'bad_request', `unknown field ${k}`)
     }
+    const next = { ...insightSettings, ...b }
+    if (next.vehicle_mode === 'class' && !next.vehicle_class) return err(400, 'bad_request', 'pick a vehicle_class for vehicle_mode "class"')
     Object.assign(insightSettings, b)
     await latency()
     return HttpResponse.json(insightSettings)
+  }),
+  http.get(`${API}/insights/fuel`, async ({ request }) => {
+    applyFuelSwitches(insightSettings)
+    await latency()
+    return HttpResponse.json(fuelStatus(insightSettings, new URL(request.url).searchParams.has('car_id')))
+  }),
+  http.put(`${API}/insights/fuel`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const b = (await body<FuelInput>(request)) ?? {}
+    if (b.eia_api_key != null && b.clear_eia_key) return err(400, 'bad_request', 'send either eia_api_key or clear_eia_key, not both')
+    if (b.eia_api_key != null) {
+      const k = b.eia_api_key.trim()
+      if (!/^[A-Za-z0-9_-]{8,128}$/.test(k)) return err(400, 'bad_request', 'the API key has an unexpected length or characters')
+      fuelMock.key = { ...fuelMock.key, configured: true, source: 'settings', last4: k.slice(-4) }
+      fuelMock.eiaLastSync = new Date().toISOString()
+    }
+    if (b.clear_eia_key) fuelMock.key = { ...fuelMock.key, configured: false, source: null, last4: null }
+    await latency()
+    return HttpResponse.json(fuelStatus(insightSettings, false))
+  }),
+  http.post(`${API}/insights/fuel/sync`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    if (insightSettings.eia_enabled && fuelMock.key.configured) fuelMock.eiaLastSync = new Date().toISOString()
+    if (insightSettings.ecb_enabled) fuelMock.ecbLastSync = new Date().toISOString()
+    await latency()
+    return HttpResponse.json(fuelStatus(insightSettings, false), { status: 202 })
   }),
   http.get(`${API}/cars/:id/insights/battery`, async ({ params }) => {
     const g = carGuard(params.id)

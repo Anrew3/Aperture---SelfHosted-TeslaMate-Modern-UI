@@ -182,6 +182,9 @@ async fn trips_list_and_detail() {
 #[tokio::test]
 async fn recap_and_savings() {
     let (app, _pool, _g) = setup!();
+    // The figures below use the custom 8 L/100 km comparison (the default is the auto class).
+    let (st, v) = call(&app, Method::PUT, "/api/v1/insights/settings", Some(json!({"vehicle_mode": "custom"}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
     let r = get(&app, "/api/v1/cars/1/insights/recap?month=2026-11").await;
     assert_eq!(r["period"], "month");
     assert_eq!(r["label"], "2026-11");
@@ -221,7 +224,7 @@ async fn recap_and_savings() {
     let (s, _) = call(&app, Method::PUT, "/api/v1/insights/settings", Some(json!({"trip_gap_hours": 100}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
-    let direct = insights::recap(&_pool, 1, Period::Month { year: 2026, month: 11 }, &InsightSettings::default()).await.unwrap();
+    let direct = insights::recap(&_pool, &KvStore::memory_only(), 1, Period::Month { year: 2026, month: 11 }, &InsightSettings::default()).await.unwrap();
     assert_eq!(direct.drives, 5);
 }
 

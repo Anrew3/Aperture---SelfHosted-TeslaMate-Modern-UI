@@ -7,12 +7,32 @@ export const DEFAULT_INSIGHT_SETTINGS: InsightSettings = {
   trip_gap_hours: 4,
   trip_min_km: 150,
   grid_co2_g_per_kwh: 400,
+  vehicle_mode: 'auto',
+  vehicle_class: null,
   petrol_l_per_100km: 8,
+  fuel_grade: 'auto',
+  fuel_price_source: 'manual',
   petrol_price_per_l: 1.8,
+  eia_enabled: false,
+  eia_area: 'NUS',
+  ecb_enabled: false,
+}
+
+export type NumericInsightKey = 'trip_gap_hours' | 'trip_min_km' | 'grid_co2_g_per_kwh' | 'petrol_l_per_100km' | 'petrol_price_per_l'
+
+/** Allowed values of the enum / boolean settings, same as the backend. */
+export const INSIGHT_CHOICES: Record<Exclude<keyof InsightSettings, NumericInsightKey>, readonly unknown[]> = {
+  vehicle_mode: ['auto', 'class', 'custom'],
+  vehicle_class: ['midsize_sedan_v6', 'large_luxury_sedan_v8', 'midsize_suv_v6', 'large_suv_v8', 'fullsize_pickup_v8'],
+  fuel_grade: ['auto', 'regular', 'premium'],
+  fuel_price_source: ['manual', 'eia'],
+  eia_enabled: [true, false],
+  eia_area: ['NUS', 'R10', 'R20', 'R30', 'R40', 'R50', 'SCA'],
+  ecb_enabled: [true, false],
 }
 
 /** Validation bounds, same as the backend's PUT /insights/settings. */
-export const INSIGHT_BOUNDS: Record<keyof InsightSettings, [number, number]> = {
+export const INSIGHT_BOUNDS: Record<NumericInsightKey, [number, number]> = {
   trip_gap_hours: [0.5, 48],
   trip_min_km: [10, 5000],
   grid_co2_g_per_kwh: [0, 2000],
@@ -20,15 +40,12 @@ export const INSIGHT_BOUNDS: Record<keyof InsightSettings, [number, number]> = {
   petrol_price_per_l: [0, 20],
 }
 
-export function validateInsightSetting(key: keyof InsightSettings, v: number): string | null {
+export function validateInsightSetting(key: NumericInsightKey, v: number): string | null {
   const [lo, hi] = INSIGHT_BOUNDS[key]
   if (!Number.isFinite(v)) return 'Enter a number'
   if (v < lo || v > hi) return `Must be ${lo}–${hi}`
   return null
 }
-
-/** kg CO₂ per litre of petrol burnt (tank-to-wheel). */
-export const PETROL_CO2_KG_PER_L = 2.31
 
 const r2 = (v: number) => Math.round(v * 100) / 100
 
@@ -158,25 +175,7 @@ export function breakdownSegments(b: EnergyBreakdown): BreakdownSegment[] {
   return pos.map(([key, kwh]) => ({ key, label: BREAKDOWN_LABELS[key], kwh: r2(kwh), share: total > 0 ? kwh / total : 0 }))
 }
 
-// ---------------------------------------------------------------- savings
-export function computeSavings(
-  input: { distance_km: number; ev_kwh: number; ev_cost: number | null },
-  s: Pick<InsightSettings, 'grid_co2_g_per_kwh' | 'petrol_l_per_100km' | 'petrol_price_per_l'>,
-) {
-  const petrol_litres = (input.distance_km * s.petrol_l_per_100km) / 100
-  const petrol_cost = petrol_litres * s.petrol_price_per_l
-  const ev_co2_kg = (input.ev_kwh * s.grid_co2_g_per_kwh) / 1000
-  const petrol_co2_kg = petrol_litres * PETROL_CO2_KG_PER_L
-  return {
-    petrol_litres: r2(petrol_litres),
-    petrol_cost: r2(petrol_cost),
-    saved: input.ev_cost == null ? null : r2(petrol_cost - input.ev_cost),
-    ev_co2_kg: r2(ev_co2_kg),
-    petrol_co2_kg: r2(petrol_co2_kg),
-    co2_saved_kg: r2(petrol_co2_kg - ev_co2_kg),
-  }
-}
-
+// ---------------------------------------------------------------- savings (maths: lib/fuel.ts)
 /** "1.2 t" above 1000 kg, else "840 kg". */
 export function co2Label(kg: number | null | undefined): { value: number; unit: string } | null {
   if (kg == null || !Number.isFinite(kg)) return null

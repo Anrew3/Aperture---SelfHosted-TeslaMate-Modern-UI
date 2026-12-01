@@ -191,7 +191,8 @@ async fn reset(pool: &PgPool) {
         "DELETE FROM aperture.dcfc_searches",
         "DELETE FROM aperture.dcfc_stations",
         "DELETE FROM aperture.cost_sources",
-        "DELETE FROM aperture.settings WHERE key IN ('dcfc', 'currency')",
+        "DELETE FROM aperture.settings WHERE key IN ('dcfc', 'currency', 'insights')",
+        "DELETE FROM aperture.fx_rates",
     ] {
         let _ = sqlx::query(q).execute(pool).await;
     }
@@ -383,7 +384,7 @@ async fn suggest_accept_reject_undo() {
     let (_, list, _) = call(&a, Method::GET, "/api/v1/cars/1/charges?kind=dc", None).await;
     let c = list["items"].as_array().unwrap().iter().find(|c| c["id"] == CHARGE).unwrap().clone();
     assert!(c["cost"].is_null() && c["cost_source"].is_null());
-    assert_eq!(c["price_suggestion"], json!({"cost": expected, "rate": 0.56, "unit": "kWh", "station_name": "Demo Fast Plaza", "network": "Electrify America", "status": "pending"}));
+    assert_eq!(c["price_suggestion"], json!({"cost": expected, "rate": 0.56, "unit": "kWh", "station_name": "Demo Fast Plaza", "network": "Electrify America", "status": "pending", "converted": null}));
 
     // a second sync uses no requests (nothing new; caches)
     sync_and_wait(&a).await;
@@ -469,6 +470,40 @@ async fn auto_mode_and_errors() {
     assert_eq!((st["last_result"]["suggested"].as_u64(), st["last_result"]["auto_applied"].as_u64()), (Some(1), Some(0)), "{st}");
     assert_eq!(cost_of(&pool).await, None);
     assert_eq!(m.stations_calls.load(Ordering::SeqCst), 1, "search cache reused");
+    let (_, d, _) = call(&a, Method::GET, "/api/v1/integrations/dcfc", None).await;
+    assert_eq!((d["auto_available"].as_bool(), d["effective_mode"].as_str()), (Some(false), Some("suggest")));
+
+    // non-USD currency with ECB conversion on: auto applies the cost converted at the session day's rate
+    aperture::fuel::store::ensure_schema(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO aperture.fx_rates (day, currency, per_eur) \
+         SELECT d::date, 'USD', 1.25 FROM generate_series('2020-01-01'::date, '2027-12-31'::date, '1 day') d \
+         ON CONFLICT DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (s, v, _) = call(&a, Method::PUT, "/api/v1/insights/settings", Some(json!({"ecb_enabled": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, d, _) = call(&a, Method::GET, "/api/v1/integrations/dcfc", None).await;
+    assert_eq!((d["auto_available"].as_bool(), d["effective_mode"].as_str(), d["fx_enabled"].as_bool()), (Some(true), Some("auto"), Some(true)));
+    sqlx::query("DELETE FROM aperture.price_suggestions").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.dcfc_attempts").execute(&pool).await.unwrap();
+    let st = sync_and_wait(&a).await;
+    assert_eq!(st["last_result"]["auto_applied"], 1, "{st}");
+    let eur = ((expected * 0.8) * 100.0).round() / 100.0;
+    assert_eq!(cost_of(&pool).await, Some(eur));
+    let (_, sg, _) = call(&a, Method::GET, &format!("/api/v1/charges/{CHARGE}/price-suggestion"), None).await;
+    assert_eq!(sg["cost"].as_f64(), Some(expected), "the USD price is kept");
+    assert_eq!(sg["applied_cost"].as_f64(), Some(eur));
+    assert_eq!(sg["converted"]["currency"], "EUR");
+    assert_eq!(sg["converted"]["cost"].as_f64(), Some(eur));
+    assert_eq!(sg["converted"]["rate"].as_f64(), Some(0.8));
+    assert_eq!(sg["converted"]["source"], "ecb");
+    assert_eq!(sg["converted"]["date"].as_str().map(str::len), Some(10));
+    let (_, c, _) = call(&a, Method::GET, &format!("/api/v1/charges/{CHARGE}"), None).await;
+    assert_eq!(c["cost_source"], "dcfc", "{c}");
+    assert_eq!(c["price_suggestion"]["converted"]["cost"].as_f64(), Some(eur));
 
     reset(&pool).await;
 }

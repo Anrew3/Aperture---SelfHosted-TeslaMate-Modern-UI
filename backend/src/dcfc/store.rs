@@ -7,7 +7,7 @@ use serde::Serialize;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use super::model::{Station, StationDetail};
-use crate::{db::charges::ChargeSummary, time::Ts};
+use crate::{db::charges::ChargeSummary, fuel::fx::FxConverted, time::Ts};
 
 pub const CACHE_TTL_HOURS: i64 = 24;
 /// Sessions retried at most this many times (nightly).
@@ -53,6 +53,11 @@ const DDL: &[&str] = &[
         charge_id bigint PRIMARY KEY,
         source text NOT NULL,
         cost numeric(14,2))",
+    // ECB conversion of the USD cost into the app currency (see docs/API.md `FxConverted`).
+    "ALTER TABLE aperture.price_suggestions ADD COLUMN IF NOT EXISTS fx_currency text",
+    "ALTER TABLE aperture.price_suggestions ADD COLUMN IF NOT EXISTS fx_rate double precision",
+    "ALTER TABLE aperture.price_suggestions ADD COLUMN IF NOT EXISTS fx_date date",
+    "ALTER TABLE aperture.price_suggestions ADD COLUMN IF NOT EXISTS converted_cost numeric(14,2)",
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
@@ -281,6 +286,7 @@ pub struct PriceSuggestion {
     pub price_basis: String,
     pub price_captured_at: Option<Ts>,
     pub applied_cost: Option<f64>,
+    pub converted: Option<FxConverted>,
     pub status: Status,
     pub created_at: Ts,
     pub updated_at: Ts,
@@ -295,6 +301,7 @@ pub struct SuggestionBrief {
     pub station_name: String,
     pub network: Option<String>,
     pub status: Status,
+    pub converted: Option<FxConverted>,
 }
 
 pub struct NewSuggestion {
@@ -311,10 +318,29 @@ pub struct NewSuggestion {
     pub member_rate: bool,
     pub price_basis: &'static str,
     pub price_captured_at: Option<DateTime<Utc>>,
+    /// The USD cost in the app currency (ECB), when converted.
+    pub converted: Option<FxConverted>,
+}
+
+impl NewSuggestion {
+    /// The value written to the session: the converted cost when present, else the USD cost.
+    pub fn applied_value(&self) -> f64 {
+        self.converted.as_ref().map(|c| c.cost).unwrap_or(self.cost)
+    }
+}
+
+/// Reads the `fx_*` / `converted_cost` columns of a row.
+fn read_converted(r: &sqlx::postgres::PgRow) -> Option<FxConverted> {
+    let currency: Option<String> = r.try_get("fx_currency").ok().flatten();
+    let rate: Option<f64> = r.try_get("fx_rate").ok().flatten();
+    let date: Option<chrono::NaiveDate> = r.try_get("fx_date").ok().flatten();
+    let cost: Option<f64> = r.try_get("converted_cost").ok().flatten();
+    Some(FxConverted { currency: currency?, cost: cost?, rate: rate?, date: date?, source: "ecb" })
 }
 
 const SELECT: &str = "SELECT charge_id, station_id, station_name, network, station_url, distance_m, unit, rate, session_fee, \
      cost::float8 AS cost, member_rate, price_basis, price_captured_at, applied_cost::float8 AS applied_cost, status, \
+     fx_currency, fx_rate, fx_date, converted_cost::float8 AS converted_cost, \
      created_at, updated_at FROM aperture.price_suggestions";
 
 fn read(r: &sqlx::postgres::PgRow) -> Result<PriceSuggestion, sqlx::Error> {
@@ -334,6 +360,7 @@ fn read(r: &sqlx::postgres::PgRow) -> Result<PriceSuggestion, sqlx::Error> {
         price_basis: r.try_get("price_basis")?,
         price_captured_at: r.try_get::<Option<DateTime<Utc>>, _>("price_captured_at")?.map(Ts),
         applied_cost: r.try_get("applied_cost")?,
+        converted: read_converted(r),
         status: Status::parse(r.try_get::<String, _>("status")?.as_str()),
         created_at: Ts(r.try_get("created_at")?),
         updated_at: Ts(r.try_get("updated_at")?),
@@ -352,7 +379,7 @@ pub async fn insert(pool: &PgPool, s: &NewSuggestion, auto: bool) -> Result<Opti
     let mut tx = pool.begin().await?;
     let status = if auto {
         let r = sqlx::query("UPDATE charging_processes SET cost = $1::numeric WHERE id = $2 AND cost IS NULL")
-            .bind(s.cost)
+            .bind(s.applied_value())
             .bind(s.charge_id)
             .execute(&mut *tx)
             .await?;
@@ -366,8 +393,9 @@ pub async fn insert(pool: &PgPool, s: &NewSuggestion, auto: bool) -> Result<Opti
     };
     sqlx::query(
         "INSERT INTO aperture.price_suggestions (charge_id, station_id, station_name, network, station_url, distance_m, \
-         unit, rate, session_fee, cost, member_rate, price_basis, price_captured_at, applied_cost, status) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::numeric, $11, $12, $13, $14::numeric, $15) \
+         unit, rate, session_fee, cost, member_rate, price_basis, price_captured_at, applied_cost, status, \
+         fx_currency, fx_rate, fx_date, converted_cost) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::numeric, $11, $12, $13, $14::numeric, $15, $16, $17, $18, $19::numeric) \
          ON CONFLICT (charge_id) DO NOTHING",
     )
     .bind(s.charge_id)
@@ -383,8 +411,12 @@ pub async fn insert(pool: &PgPool, s: &NewSuggestion, auto: bool) -> Result<Opti
     .bind(s.member_rate)
     .bind(s.price_basis)
     .bind(s.price_captured_at)
-    .bind(auto.then_some(s.cost))
+    .bind(auto.then_some(s.applied_value()))
     .bind(status.as_str())
+    .bind(s.converted.as_ref().map(|c| c.currency.clone()))
+    .bind(s.converted.as_ref().map(|c| c.rate))
+    .bind(s.converted.as_ref().map(|c| c.date))
+    .bind(s.converted.as_ref().map(|c| c.cost))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -415,7 +447,9 @@ pub async fn accept(pool: &PgPool, charge_id: i64) -> Result<Result<PriceSuggest
 /// [`accept`] inside a caller's transaction. Returns the written cost.
 pub async fn accept_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Result<Result<f64, ActionError>, sqlx::Error> {
     let row: Option<(String, f64)> =
-        sqlx::query_as("SELECT status, cost::float8 FROM aperture.price_suggestions WHERE charge_id = $1 FOR UPDATE")
+        sqlx::query_as(
+            "SELECT status, COALESCE(converted_cost, cost)::float8 FROM aperture.price_suggestions WHERE charge_id = $1 FOR UPDATE",
+        )
             .bind(charge_id)
             .fetch_optional(&mut **tx)
             .await?;
@@ -433,7 +467,8 @@ pub async fn accept_in(tx: &mut Transaction<'_, Postgres>, charge_id: i64) -> Re
         return Ok(Err(ActionError::CostAlreadySet));
     }
     sqlx::query(
-        "UPDATE aperture.price_suggestions SET status = 'accepted', applied_cost = cost, updated_at = now() WHERE charge_id = $1",
+        "UPDATE aperture.price_suggestions SET status = 'accepted', applied_cost = COALESCE(converted_cost, cost), \
+         updated_at = now() WHERE charge_id = $1",
     )
     .bind(charge_id)
     .execute(&mut **tx)
@@ -543,7 +578,8 @@ pub async fn annotate(pool: &PgPool, items: &mut [ChargeSummary]) {
     }
     let ids: Vec<i64> = items.iter().map(|c| c.id).collect();
     let sugg = sqlx::query(
-        "SELECT charge_id, cost::float8 AS cost, rate, unit, station_name, network, status, applied_cost::float8 AS applied_cost \
+        "SELECT charge_id, cost::float8 AS cost, rate, unit, station_name, network, status, applied_cost::float8 AS applied_cost, \
+         fx_currency, fx_rate, fx_date, converted_cost::float8 AS converted_cost \
          FROM aperture.price_suggestions WHERE charge_id = ANY($1)",
     )
     .bind(&ids)
@@ -587,6 +623,7 @@ pub async fn annotate(pool: &PgPool, items: &mut [ChargeSummary]) {
         {
             c.cost_source = Some("dcfc");
         }
-        c.price_suggestion = Some(SuggestionBrief { cost, rate, unit, station_name: name, network, status });
+        let converted = read_converted(&r);
+        c.price_suggestion = Some(SuggestionBrief { cost, rate, unit, station_name: name, network, status, converted });
     }
 }

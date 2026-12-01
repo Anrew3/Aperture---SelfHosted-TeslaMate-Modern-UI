@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
-  AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric, InsightSettings,
+  AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, HeatMetric, InsightSettings,
   NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
@@ -29,6 +29,7 @@ export const qk = {
   heatmap: (id: number, q: object) => ['car', id, 'heatmap', q] as const,
   commandLog: ['command-log'] as const,
   insightSettings: ['insight-settings'] as const,
+  fuel: (carId: number | undefined) => ['fuel', carId ?? 0] as const,
   battery: (id: number) => ['car', id, 'insights', 'battery'] as const,
   vampire: (id: number, q: object) => ['car', id, 'insights', 'vampire', q] as const,
   energy: (id: number, q: object) => ['car', id, 'insights', 'energy', q] as const,
@@ -224,6 +225,38 @@ export function useUpdateInsightSettings() {
       qc.setQueryData(qk.insightSettings, data)
       qc.invalidateQueries({ queryKey: ['car'] })
       qc.invalidateQueries({ queryKey: ['trip'] })
+      qc.invalidateQueries({ queryKey: ['fuel'] })
+      qc.invalidateQueries({ queryKey: qk.dcfc })
+    },
+  })
+}
+/** Comparison vehicle, EIA/ECB status and today's petrol price (polls while a fetch runs). */
+export const useFuel = (carId: number | undefined) =>
+  useQuery({
+    queryKey: qk.fuel(carId),
+    queryFn: () => api.fuel(carId),
+    refetchInterval: (q) => (q.state.data?.eia.running ? 2000 : false),
+  })
+export function useUpdateFuel() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: FuelInput) => api.updateFuel(body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['fuel'] })
+      qc.invalidateQueries({ queryKey: ['car'] })
+    },
+  })
+}
+export function useSyncFuel() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.syncFuel,
+    onSuccess: () => {
+      // The fetch runs in the background; refresh shortly after.
+      setTimeout(() => {
+        qc.invalidateQueries({ queryKey: ['fuel'] })
+        qc.invalidateQueries({ queryKey: ['car'] })
+      }, 1500)
     },
   })
 }

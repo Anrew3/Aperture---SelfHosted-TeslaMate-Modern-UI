@@ -37,21 +37,24 @@ pub struct DcfcView {
     use_member_rate: bool,
     currency: String,
     auto_available: bool,
+    fx_enabled: bool,
     key: KeyView,
 }
 
 async fn view(st: &AppState) -> DcfcView {
     let s = DcfcSettings::load(&st.kv).await;
     let currency = AppSettings::load(&st.kv).await.currency;
+    let fx_enabled = crate::insights::InsightSettings::load(&st.kv).await.ecb_enabled;
     let key = dcfc::resolve_key(&st.cfg, &st.secrets);
     let secrets = st.secrets.clone();
     let writable = tokio::task::spawn_blocking(move || secrets.is_writable()).await.unwrap_or(false);
     DcfcView {
         enabled: s.enabled,
         mode: s.mode,
-        effective_mode: s.effective_mode(&currency),
+        effective_mode: s.effective_mode(&currency, fx_enabled),
         use_member_rate: s.use_member_rate,
-        auto_available: currency.eq_ignore_ascii_case("USD"),
+        auto_available: DcfcSettings::auto_available(&currency, fx_enabled),
+        fx_enabled,
         currency,
         key: KeyView {
             configured: key.is_some(),

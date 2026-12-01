@@ -7,10 +7,10 @@ import { DcfcAttribution, RecommendedChip } from '@/components/charging/PriceSug
 import { costSourceLabel, keyReadOnlyReason, keySourceLabel, maskedKey, rateLabel, recommendedChip, statusLine, validateKeyInput } from './dcfc'
 
 const brief = (status: PriceSuggestionBrief['status'], cost = 23.4): PriceSuggestionBrief => ({
-  cost, rate: 0.56, unit: 'kWh', station_name: 'Demo Fast Plaza', network: 'Electrify America', status,
+  cost, rate: 0.56, unit: 'kWh', station_name: 'Demo Fast Plaza', network: 'Electrify America', status, converted: null,
 })
 const settings = (key: Partial<DcfcSettings['key']>): DcfcSettings => ({
-  enabled: true, mode: 'suggest', effective_mode: 'suggest', use_member_rate: false, currency: 'USD', auto_available: true,
+  enabled: true, mode: 'suggest', effective_mode: 'suggest', use_member_rate: false, currency: 'USD', auto_available: true, fx_enabled: false,
   key: { configured: true, source: 'settings', last4: 'xxxx', writable: true, state_dir: '/data/state', ...key },
 })
 

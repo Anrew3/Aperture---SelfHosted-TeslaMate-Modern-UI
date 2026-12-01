@@ -1,7 +1,8 @@
 //! Insights pack (PLAN.md §5c): battery health, vampire drain, energy
 //! breakdown, trips, CO₂ and savings, and the monthly/yearly recap.
 //!
-//! Everything here is read-only math over TeslaMate's tables, with no egress.
+//! Everything here is read-only math over TeslaMate's tables (plus the cached
+//! EIA/ECB prices of `crate::fuel` for savings), with no egress of its own.
 //! The public `async fn`s below are the **service API**: plain functions taking a
 //! pool and inputs and returning serialisable values. The axum handlers in
 //! `api/insights.rs` are thin wrappers, and other callers (the AI agent and its
@@ -38,6 +39,7 @@ use self::{
     battery::car_efficiency,
     vampire::{Activity, DrainRates, IdlePeriod, StateSpan},
 };
+use crate::settings::KvStore;
 use crate::db::{
     self, RangeKind,
     charges::{self, ChargeFilter, ChargeSummary},
@@ -125,19 +127,24 @@ pub async fn energy_breakdown(pool: &PgPool, car_id: i64, w: Window) -> Result<v
     Ok(vampire::breakdown(car_id, w, &x.charges, x.driving_kwh, &x.periods, x.rates))
 }
 
-/// CO₂ and money saved vs the configured petrol car.
-pub async fn savings(pool: &PgPool, car_id: i64, w: Window, s: &InsightSettings) -> Result<savings::Savings, sqlx::Error> {
+/// Earliest drive day in a list (limits the cached price rows read).
+fn first_day(d: &[DriveSummary]) -> Option<chrono::NaiveDate> {
+    d.iter().map(|d| d.start_date.0.date_naive()).min()
+}
+
+/// CO₂ and money saved vs the comparison petrol car (per-drive weekly prices).
+pub async fn savings(pool: &PgPool, kv: &KvStore, car_id: i64, w: Window, s: &InsightSettings) -> Result<savings::Savings, sqlx::Error> {
     let rk = db::range_kind(pool).await?;
     let d = drives_in(pool, rk, car_id, w).await?;
     let c = charges_in(pool, rk, car_id, w).await?;
-    let distance: f64 = d.iter().filter_map(|d| d.distance_km).sum();
     let costed: Vec<savings::CostedKwh> =
         c.iter().map(|c| savings::CostedKwh { kwh: vampire::grid_kwh(c.energy_added_kwh, c.energy_used_kwh), cost: c.cost }).collect();
-    Ok(savings::compute(car_id, w, distance, &costed, s))
+    let fuel = crate::fuel::context(pool, kv, Some(car_id), s, first_day(&d)).await;
+    Ok(savings::compute(car_id, w, &recap::drive_km(&d), &costed, s, &fuel))
 }
 
 /// Monthly report or yearly recap.
-pub async fn recap(pool: &PgPool, car_id: i64, period: Period, s: &InsightSettings) -> Result<recap::Recap, sqlx::Error> {
+pub async fn recap(pool: &PgPool, kv: &KvStore, car_id: i64, period: Period, s: &InsightSettings) -> Result<recap::Recap, sqlx::Error> {
     let (from, to) = period.bounds();
     let w = (Some(from), Some(to));
     let rk = db::range_kind(pool).await?;
@@ -150,7 +157,8 @@ pub async fn recap(pool: &PgPool, car_id: i64, period: Period, s: &InsightSettin
     };
     let idle = idle_data(pool, car_id, w).await?;
     let idle_kwh: f64 = idle.periods.iter().filter_map(|p| p.energy_kwh).filter(|e| *e > 0.0).sum();
-    Ok(recap::compute(car_id, period, &d, &c, &trips, idle_kwh, s))
+    let fuel = crate::fuel::context(pool, kv, Some(car_id), s, first_day(&d)).await;
+    Ok(recap::compute(car_id, period, &d, &c, &trips, idle_kwh, s, &fuel))
 }
 
 #[cfg(test)]

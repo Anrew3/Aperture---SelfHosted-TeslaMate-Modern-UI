@@ -66,12 +66,15 @@ async fn main() -> anyhow::Result<()> {
     aperture::ai::sync_egress(&aperture::ai::settings::AiSettings::load(&state.kv).await);
     // NHTSA lookups (opt-in): blocked by the guard unless enabled in Settings.
     aperture::vehicle::settings::VehicleSettings::load_synced(&state.kv).await;
+    // EIA fuel prices / ECB exchange rates: reachable only while enabled in settings.
+    aperture::fuel::sync_egress(&aperture::insights::InsightSettings::load(&state.kv).await);
     aperture::egress::log_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });
     }
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
+    let fuel_task = tokio::spawn(aperture::fuel::run_background(state.clone()));
     // Notifications: watches live state; sends only when enabled and a URL is configured.
     let notify_task = tokio::spawn(aperture::notify::run_background(state.clone()));
     // Time-of-use schedules: prices new sessions in geofences with an enabled schedule (DB only, no network).
@@ -85,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
 
     dcfc_task.abort();
+    fuel_task.abort();
     notify_task.abort();
     tariff_task.abort();
     if let Some(t) = mqtt_task {

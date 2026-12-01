@@ -10,8 +10,10 @@ import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { PresetTabs } from '@/components/common/RangeControls'
 import { BreakdownBar } from '@/components/insights/BreakdownBar'
-import { co2Label, watts } from '@/lib/insights'
-import { dateTime, duration, money, num } from '@/lib/format'
+import { SavingsTiles } from '@/components/insights/SavingsTiles'
+import { watts } from '@/lib/insights'
+import { savingsCaption } from '@/lib/fuel'
+import { dateTime, duration, num } from '@/lib/format'
 import { distance, distanceLabel, type Units } from '@/lib/units'
 import { presetRange, type RangePreset } from '@/lib/utils'
 
@@ -26,7 +28,6 @@ function EnergyPage() {
   const savings = useSavings(carId, range)
   const v = vampire.data
   const s = savings.data
-  const co2 = co2Label(s?.co2_saved_kg)
 
   return (
     <Reveal className="space-y-12" deps={[carId]}>
@@ -72,22 +73,17 @@ function EnergyPage() {
       </section>
 
       <section className="space-y-5">
-        <SectionTitle title="CO₂ and savings" subtitle={s ? `Compared with a petrol car using ${num(s.settings.petrol_l_per_100km, 1)} L/100 km at ${money(s.settings.petrol_price_per_l, units.currency)}/L; grid at ${num(s.settings.grid_co2_g_per_kwh)} g CO₂/kWh` : undefined} />
+        <SectionTitle title="Cost savings vs. petrol" subtitle={s ? savingsCaption(s, units.length) : undefined} />
         {savings.isError ? (
           <Card>
             <ErrorState error={savings.error} onRetry={() => savings.refetch()} />
           </Card>
         ) : (
-          <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
-            <StatTile label="Saved vs petrol" loading={savings.isLoading} value={s?.saved} format={(x) => money(x, units.currency, { digits: 0 })} sub={s ? `petrol ${money(s.petrol_cost, units.currency, { digits: 0 })} · charging ${money(s.ev_cost, units.currency, { digits: 0 })}` : undefined} />
-            <StatTile label="CO₂ avoided" loading={savings.isLoading} value={co2?.value ?? null} format={(x) => num(x, co2?.unit === 't' ? 2 : 0)} unit={co2?.unit} sub={s ? `${num(s.ev_co2_kg)} kg from the grid vs ${num(s.petrol_co2_kg)} kg` : undefined} />
-            <StatTile label="Petrol not burnt" loading={savings.isLoading} value={s?.petrol_litres} format={(x) => num(x)} unit="L" />
-            <StatTile label="Distance" loading={savings.isLoading} value={s ? distance(s.distance_km, units.length) : null} format={(x) => num(x)} unit={distanceLabel(units.length)} sub={s && s.uncosted_kwh > 0 ? `${num(s.uncosted_kwh)} kWh without a price` : undefined} />
-          </div>
+          <SavingsTiles s={s} loading={savings.isLoading} units={units} />
         )}
         <p className="text-[13px] text-subtle" data-reveal>
           Change the comparison in{' '}
-          <Link to="/settings" hash="insights" className="text-link hover:underline">
+          <Link to="/settings" hash="savings" className="text-link hover:underline">
             Settings
           </Link>
           .

@@ -225,7 +225,14 @@ type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full sna
 
 // ---- DCFC Tracker price fallback (PLAN.md §5b). Prices are USD.
 type SuggestionStatus = "pending" | "accepted" | "rejected" | "auto" | "undone";
-interface PriceSuggestionBrief { cost: number; rate: number; unit: "kWh" | "minute"; station_name: string; network: string | null; status: SuggestionStatus }
+interface PriceSuggestionBrief {
+  cost: number /* USD */; rate: number; unit: "kWh" | "minute"; station_name: string; network: string | null; status: SuggestionStatus;
+  converted: FxConverted | null;
+}
+// USD → app currency with the ECB reference rate of the session day (or the newest earlier one, ≤ 7 days back). Present
+// only when the app currency is not USD, ECB exchange rates are enabled (InsightSettings.ecb_enabled) and a rate is cached.
+// Accepting / auto-applying writes `converted.cost` (else `cost`). The UI shows "converted at ECB rate of <date>".
+interface FxConverted { currency: string; cost: number; rate: number /* 1 USD in `currency` */; date: string /* YYYY-MM-DD */; source: "ecb" }
 interface PriceSuggestion {
   charge_id: number; station_id: string; station_name: string; network: string | null;
   station_url: string | null /* https://dcfctracker.com/… only; for attribution links */;
@@ -233,12 +240,16 @@ interface PriceSuggestion {
   unit: "kWh" | "minute"; rate: number /* USD per unit */; session_fee: number | null; cost: number /* USD, 2 decimals */;
   currency: "USD"; member_rate: boolean /* Tesla member (vehicle) rate used */;
   price_basis: "history" | "current" /* priceHistory snapshot before the session, or current pricing */;
-  price_captured_at: ISO | null; applied_cost: number | null /* value written to the session (accepted/auto) */;
+  price_captured_at: ISO | null; applied_cost: number | null /* value written to the session (accepted/auto), app currency */;
+  converted: FxConverted | null;
   status: SuggestionStatus; created_at: ISO; updated_at: ISO;
 }
 interface DcfcSettings {
-  enabled: boolean; mode: "suggest" | "auto"; effective_mode: "suggest" | "auto" /* auto only when currency is USD */;
-  use_member_rate: boolean; currency: string; auto_available: boolean /* currency == "USD" */;
+  enabled: boolean; mode: "suggest" | "auto";
+  effective_mode: "suggest" | "auto" /* auto only when auto_available */;
+  use_member_rate: boolean; currency: string;
+  auto_available: boolean /* currency == "USD", or ECB conversion enabled (fx_enabled) */;
+  fx_enabled: boolean /* InsightSettings.ecb_enabled: USD prices are converted with ECB rates */;
   key: {
     configured: boolean; source: "env" | "settings" | null; last4: string | null /* never the key itself */;
     writable: boolean /* state dir writable: keys can be saved from Settings */; state_dir: string;
@@ -254,16 +265,62 @@ interface DcfcStatus {
   quota: { limit: number | null; remaining: number | null; reset_at: ISO | null; plan: string | null; updated_at: ISO | null } | null;
 }
 
-// ---- Insights pack (PLAN.md §5c). Computed from TeslaMate's tables only; no egress.
+// ---- Insights pack (PLAN.md §5c). Computed from TeslaMate's tables. The only egress is the opt-in fuel-price (EIA)
+// and exchange-rate (ECB) fetch, both off by default (see "Fuel prices and exchange rates" below).
 // Every computation is a plain Rust service function in backend/src/insights/ (reusable by the AI agent / MCP tools).
 interface InsightSettings {               // aperture.settings key `insights`
   trip_gap_hours: number;                 // 0.5..48, default 4: consecutive drives closer than this form one trip
   trip_min_km: number;                    // 10..5000, default 150: a trip needs distance > this OR a DC charge
   grid_co2_g_per_kwh: number;             // 0..2000, default 400: grid carbon intensity at the wall
-  petrol_l_per_100km: number;             // 1..40, default 8: comparison petrol car
-  petrol_price_per_l: number;             // 0..20, default 1.8 (app currency per litre)
+  vehicle_mode: "auto" | "class" | "custom"; // default "auto": comparison vehicle class picked from cars.model
+  vehicle_class: VehicleClassId | null;   // used when vehicle_mode = "class"
+  petrol_l_per_100km: number;             // 1..40, default 8: custom comparison consumption (vehicle_mode = "custom");
+                                          // the UI shows/enters MPG (US) when TeslaMate uses miles: L/100 km = 235.215 / MPG
+  fuel_grade: "auto" | FuelGrade;         // default "auto": the comparison class's grade (regular for custom)
+  fuel_price_source: "manual" | "eia";    // default "manual". "eia" needs eia_enabled + a key + cached prices
+  petrol_price_per_l: number;             // 0..20, default 1.8: "My price", app currency per litre (UI may enter per gallon)
+  eia_enabled: boolean;                   // default false: "Fetch average fuel prices from EIA (api.eia.gov)"
+  eia_area: EiaArea;                      // default "NUS"
+  ecb_enabled: boolean;                   // default false: "Fetch exchange rates from the ECB (www.ecb.europa.eu)"
 }
-// PUT body: Partial<InsightSettings>. Static settings only; no external price/CO₂ API.
+// PUT body: Partial<InsightSettings>; 400 on out-of-range values or unknown enum values.
+
+// ---- Cost savings vs. petrol: comparison vehicle and fuel prices
+type VehicleClassId = "midsize_sedan_v6" | "large_luxury_sedan_v8" | "midsize_suv_v6" | "large_suv_v8" | "fullsize_pickup_v8";
+type FuelGrade = "regular" | "premium";
+// Curated larger-engine classes (representative fueleconomy.gov combined ratings; sources in backend/src/fuel/classes.rs).
+// Auto: Model 3 → midsize_sedan_v6, Model S → large_luxury_sedan_v8, Model Y → midsize_suv_v6, Model X → large_suv_v8,
+// Cybertruck → fullsize_pickup_v8; unknown models → midsize_sedan_v6.
+interface VehicleClass {
+  id: VehicleClassId; label: string /* "Midsize SUV (V6)" */; mpg: number /* combined, US gal */; l_per_100km: number;
+  grade: FuelGrade; examples: string; tesla_models: string[] /* auto-matched, e.g. ["Model Y"] */;
+}
+interface ComparisonVehicle {
+  mode: "auto" | "class" | "custom"; class_id: VehicleClassId | null; label: string /* class label or "Custom" */;
+  mpg: number; l_per_100km: number; grade: FuelGrade /* effective, after fuel_grade */; car_model: string | null /* cars.model */;
+}
+// EIA weekly retail gasoline areas: U.S. average, PADD 1–5, California.
+type EiaArea = "NUS" | "R10" | "R20" | "R30" | "R40" | "R50" | "SCA";
+interface FuelStatus {                    // GET /insights/fuel?car_id=
+  vehicle: ComparisonVehicle | null /* null without car_id */; classes: VehicleClass[];
+  areas: { id: EiaArea; label: string }[];
+  units: "km" | "mi" /* TeslaMate unit_of_length */; currency: string;
+  eia: {
+    enabled: boolean; area: EiaArea; grade: FuelGrade;
+    key: { configured: boolean; source: "env" | "settings" | null; last4: string | null; writable: boolean; state_dir: string };
+    last_sync: ISO | null; last_error: string | null; running: boolean;
+    weeks: number /* cached weeks for area + grade */; history_from: string | null /* YYYY-MM-DD, oldest cached week */;
+    latest: { week: string /* YYYY-MM-DD */; usd_per_gal: number } | null;
+  };
+  ecb: {
+    enabled: boolean; needed: boolean /* currency != USD */; last_sync: ISO | null; last_error: string | null;
+    history_from: string | null; latest: { date: string; rate: number /* 1 USD in the app currency */ } | null;
+  };
+  // Today's comparison price in the app currency (what a drive today is priced at).
+  price: { source: "manual" | "eia"; per_l: number; per_gal: number; week: string | null; fx_date: string | null;
+           fallback_reason: "eia_disabled" | "no_key" | "no_data" | "no_fx" | null /* why EIA was not used */ };
+}
+// PUT /insights/fuel body: { eia_api_key?: string /* write-only */, clear_eia_key?: true }.
 
 // Battery health: for each finished charge with end SoC ≥ 50 %, rated range at 100 % =
 // end_rated_range_km / SoC × 100 (SoC = the last sample's usable_battery_level, else end_battery_level);
@@ -315,16 +372,29 @@ interface EnergyBreakdown {
   other_kwh: number;          // added − driving − idle: short stops, net SoC change, rounding (may be negative)
 }
 
-// CO₂ and savings vs a petrol car (petrol: 2.31 kg CO₂ per litre, tank-to-wheel)
+// CO₂ and savings vs the comparison petrol car. Petrol cost is per drive: distance ÷ MPG (= km × L/100 km ÷ 100) × the
+// price of that drive's week (EIA weekly price ≤ drive start, converted USD/gal → app currency/L with the ECB rate of that
+// day), else "My price". Petrol CO₂: 8.887 kg per US gallon (mi units) / 2.31 kg per litre (km units), tank-to-wheel.
 interface Savings {
   car_id: number; from: ISO | null; to: ISO | null;
   distance_km: number;
   ev_kwh: number;              // from the grid (EnergyBreakdown.charged_kwh)
-  ev_cost: number | null;      // Σ known session costs
+  ev_cost: number | null;      // Σ known session costs (TeslaMate, geofence TOU tariffs, manual, DCFC)
   uncosted_kwh: number;        // grid kWh of sessions without a cost
+  ev_cost_complete: boolean;   // false when uncosted_kwh > 0: show savings as "incomplete"
   petrol_litres: number; petrol_cost: number;
   saved: number | null;        // petrol_cost − ev_cost
   ev_co2_kg: number; petrol_co2_kg: number; co2_saved_kg: number;
+  petrol_co2_kg_per_l: number;
+  fuel: {
+    vehicle: ComparisonVehicle;
+    price_source: "manual" | "eia"; // configured source that priced this response
+    grade: FuelGrade; area: EiaArea | null /* null for manual */;
+    avg_price_per_l: number | null; // distance-weighted petrol price, app currency per litre (null without distance)
+    eia_km: number;                 // distance priced with the EIA price of its week
+    fallback_km: number;            // distance priced with "My price" although EIA was selected (no week or FX rate)
+    fx: { source: "ecb"; currency: string; date: string /* newest rate date used */ } | null;
+  };
   settings: InsightSettings;
 }
 
@@ -630,7 +700,10 @@ interface CommandLogEntry {
 | POST | `/api/v1/cars/:id/commands/:command` | `CommandResult` | **only registered when car control is enabled** (else 404). Body `CarCommandRequest`. See "Car control" |
 | GET | `/api/v1/commands/log` | `CommandLogEntry[]` | newest first, `?limit=` (default 50, max 500), `?car_id=`; only registered when car control is enabled |
 | GET | `/api/v1/insights/settings` | `InsightSettings` | |
-| PUT | `/api/v1/insights/settings` | `InsightSettings` | body `Partial<InsightSettings>`; 400 on out-of-range values |
+| PUT | `/api/v1/insights/settings` | `InsightSettings` | body `Partial<InsightSettings>`; 400 on out-of-range values; updates the EIA/ECB egress switches and wakes the fuel sync |
+| GET | `/api/v1/insights/fuel` | `FuelStatus` | `car_id` (optional) resolves `vehicle`; never contains the EIA key |
+| PUT | `/api/v1/insights/fuel` | `FuelStatus` | body `{eia_api_key?, clear_eia_key?}`; key → `$APERTURE_STATE_DIR/secrets.env`; 400 invalid key; 409 `state_not_writable` / `key_set_via_env` |
+| POST | `/api/v1/insights/fuel/sync` | 202 `FuelStatus` | fetches now (ignores the once-a-day limit) in the background |
 | GET | `/api/v1/cars/:id/insights/battery` | `BatteryHealth` | |
 | GET | `/api/v1/cars/:id/insights/vampire` | `VampireDrain` | `from,to` (periods starting in the window) |
 | GET | `/api/v1/cars/:id/insights/energy` | `EnergyBreakdown` | `from,to` |
@@ -673,7 +746,7 @@ interface CommandLogEntry {
     schedule, `cost IS NULL`, ending after `enabled_at`. Older sessions are priced only through `recalculate-costs`.
   - DCFC Tracker skips sessions in geofences with an enabled schedule.
 - Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
-- Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
+- Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, opt-in `api.eia.gov` / `www.ecb.europa.eu` (fuel prices / exchange rates), the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
@@ -696,7 +769,9 @@ interface CommandLogEntry {
     station's `pricePerKwh`. Member track/snapshots only when `use_member_rate` and the network is Tesla.
     Cost = rate × max(energy_used, energy_added) (kWh) or rate × duration_min (minute), + `sessionFee`, rounded to cents.
   - Auto mode writes `charging_processes.cost` in the same transaction as the suggestion, only if still NULL. Auto requires
-    currency USD; otherwise suggestions only.
+    currency USD, or ECB conversion enabled (`InsightSettings.ecb_enabled`); otherwise suggestions only. With ECB on and a
+    non-USD currency, the USD cost is converted with the ECB rate of the session day (newest ≤ that day, ≤ 7 days back) and
+    stored as `converted`; a session without a usable rate is only suggested.
   - Background job: every 15 min when enabled and configured (≤ 25 sessions/run, sequential, single in-flight request, stops when
     < 100 requests remain today), nightly retry (03:00 UTC) of sessions that found no price (≤ 5 attempts). 429 honours `Retry-After`.
 - Ion (PLAN.md §5e):
@@ -735,7 +810,8 @@ interface CommandLogEntry {
     `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, and the insights `get_battery_health`,
-    `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `list_trips`, `get_recap`, and the vehicle tools
+    `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `get_cost_savings` (period `YYYY` | `YYYY-MM` |
+    `last_30_days` | `all`), `list_trips`, `get_recap`, and the vehicle tools
     `get_vehicle_profile` and `get_charging_advice` (decoded model info only, never the VIN). Proposal-only (they write
     nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `propose_geofence_schedule` (set, enable
     or disable a geofence's time-of-use schedule; apply-only, not undoable), `accept_dcfc_suggestion`,
@@ -780,9 +856,29 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
     in `aperture.vehicle_vin_decodes` (keyed by sha256 of the VIN; the VIN itself is not stored), recalls in
     `aperture.vehicle_recalls` for 24 h. The VIN is never logged, never sent to Ion/MCP (tools get the decoded model
     only) and never returned unmasked; recalls send `make=TESLA`, the model name and the year only.
+- Fuel prices and exchange rates (opt-in egress, `backend/src/fuel/`):
+  - Clients: only `egress::external(Purpose::EiaFuel)` and `egress::external(Purpose::EcbFx)`, built per fetch.
+    `egress::set_public_data_enabled` is called with `eia_enabled` / `ecb_enabled` whenever InsightSettings load or
+    change, so a disabled source can't be contacted. Both default to off.
+  - EIA key: env `APERTURE_EIA_API_KEY` (source `env`) beats `secrets.env` (source `settings`), like the DCFC key;
+    `[A-Za-z0-9_-]{8,128}`. EIA only accepts it in the URL (`api_key=`), so request errors are reported without the URL;
+    the key is never stored in the DB, returned (only `last4`) or logged.
+  - EIA request: `GET https://api.eia.gov/v2/petroleum/pri/gnd/data/?api_key=…&frequency=weekly&data[0]=value&`
+    `facets[product][]=EPMR|EPMP&facets[duoarea][]=<area>&start=YYYY-MM-DD&sort[0][column]=period&`
+    `sort[0][direction]=asc&offset=N&length=5000` (pages until done). Rows: `period` (YYYY-MM-DD), `value` ($/gal, string or
+    number). Cached in `aperture.fuel_prices (area, grade, week, usd_per_gal)`. Fetched at most once a day per area+grade
+    (plus "Refresh now"); when the cache is empty the history is backfilled from the first drive's week.
+  - ECB: `GET https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml` at most daily; `eurofxref-hist-90d.xml`
+    when the cache lacks the last 90 days; `eurofxref-hist.xml` once when older drives need rates. The XML
+    (`<Cube time=…>` / `<Cube currency=… rate=…/>`, EUR base) is parsed in Rust and cached in
+    `aperture.fx_rates (day, currency, per_eur)`. 1 USD in C = per_eur(C) / per_eur(USD) (EUR: per_eur = 1). A day without
+    a rate uses the newest earlier day, at most 7 days back.
+  - FX is used only when the app currency is not USD. Without a usable rate an EIA week can't be used (fallback to
+    "My price", counted in `fallback_km`).
+  - Background job: hourly check, sequential; failures keep the cache and set `last_error`.
 - Notifications (opt-in, **private network only**):
   - Owner rule: ntfy/webhook targets are services on the private Docker network, never the public internet. The only
-    outbound internet traffic in the app is the DCFC API and the AI provider API.
+    outbound internet traffic in the app is the DCFC API, the AI provider API and the opt-in EIA / ECB public data.
   - Target URL: env `APERTURE_NOTIFY_URL` (source `env`) beats `$APERTURE_STATE_DIR/secrets.env` key `APERTURE_NOTIFY_URL`
     (source `settings`); optional token `APERTURE_NOTIFY_TOKEN` likewise (sent as `Authorization: Bearer …`). Neither is ever
     stored in the database, returned (only the URL host and the token's last 4), or logged. URLs are `http://` or
