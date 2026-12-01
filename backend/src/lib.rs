@@ -27,6 +27,7 @@ pub mod geo;
 pub mod hardening;
 pub mod heatmap;
 pub mod insights;
+pub mod mirror;
 pub mod mqtt;
 pub mod notify;
 pub mod parking;

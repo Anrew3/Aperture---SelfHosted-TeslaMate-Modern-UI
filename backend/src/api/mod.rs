@@ -20,6 +20,7 @@ mod geofences;
 pub mod guard;
 mod heatmap;
 mod insights;
+mod mirror;
 mod misc;
 mod notify;
 pub mod openapi;
@@ -447,6 +448,9 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(fleet::sessions))
         .add(routes!(fleet::drive_fsd))
         .add(routes!(fleet::insights_fsd))
+        // TeslaMateApi mirror (data source)
+        .add(routes!(mirror::mirror_status))
+        .add(routes!(mirror::mirror_sync))
         .add(routes!(stream::stream));
     r.r
 }

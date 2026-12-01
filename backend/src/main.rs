@@ -89,10 +89,18 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!(error = %e, "database not reachable at startup; will retry on demand");
     }
 
+    // Mirror mode: Aperture's own database gets TeslaMate's layout (once); a real TeslaMate
+    // database is refused. Never in `teslamate` mode.
+    if let Some(t) = cfg.source.tmapi() {
+        let Some(p) = &pool else {
+            anyhow::bail!("APERTURE_SOURCE=teslamateapi needs Aperture's own database (DATABASE_URL or DATABASE_HOST)");
+        };
+        aperture::mirror::prepare_on_startup(p, t).await?;
+    }
     let kv = KvStore::init(pool.clone(), cfg.no_migrate).await;
     let live = Arc::new(mqtt::LiveHub::new());
     let mqtt_task = cfg.mqtt.clone().map(|m| tokio::spawn(mqtt::run(m, live.clone())));
-    if mqtt_task.is_none() {
+    if mqtt_task.is_none() && cfg.source.tmapi().is_none() {
         tracing::warn!("MQTT_HOST not set; live state comes from the database only");
     }
 
@@ -138,6 +146,9 @@ async fn main() -> anyhow::Result<()> {
     // Tesla Fleet: charging history + FSD history, and the FSD stream while a car is driving.
     let fleet_task = tokio::spawn(aperture::fleet::run_background(state.clone()));
     let fsd_task = tokio::spawn(aperture::fleet::run_fsd_stream(state.clone()));
+    // TeslaMateApi mirror (APERTURE_SOURCE=teslamateapi only; return at once otherwise).
+    let mirror_task = tokio::spawn(aperture::mirror::run_background(state.clone()));
+    let mirror_live_task = tokio::spawn(aperture::mirror::live::run(state.clone()));
     // Smart-charging automation: only exists with car control compiled in and enabled.
     #[cfg(feature = "car-control")]
     let smart_task = aperture::smart_charge::scheduler::spawn(state.clone());
@@ -156,6 +167,8 @@ async fn main() -> anyhow::Result<()> {
     tariff_task.abort();
     fleet_task.abort();
     fsd_task.abort();
+    mirror_task.abort();
+    mirror_live_task.abort();
     #[cfg(feature = "car-control")]
     if let Some(t) = smart_task {
         t.abort();

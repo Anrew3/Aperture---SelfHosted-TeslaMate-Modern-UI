@@ -20,6 +20,8 @@ pub struct Health {
     mqtt: bool,
     teslamate_schema_version: Option<String>,
     teslamate_schema: crate::db::schema_check::SchemaStatus,
+    /// Where TeslaMate data comes from (docs/API.md "Data source: TeslaMateApi mirror").
+    source: crate::mirror::DataSource,
     version: &'static str,
     #[schema(value_type = super::openapi::EgressStatusSchema)]
     egress: crate::egress::EgressStatus,
@@ -60,6 +62,7 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
         mqtt,
         teslamate_schema_version: schema,
         teslamate_schema: st.schema.report().await.status,
+        source: crate::mirror::DataSource::of(&st.cfg.source),
         version: env!("CARGO_PKG_VERSION"),
         egress: crate::egress::status(&st),
     })

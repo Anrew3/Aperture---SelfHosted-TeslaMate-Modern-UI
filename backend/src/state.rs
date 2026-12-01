@@ -54,11 +54,14 @@ pub struct AppState {
     pub fleet: Arc<crate::fleet::Fleet>,
     /// Latest TeslaMate schema check (`db::schema_check`).
     pub schema: Arc<crate::db::schema_check::SchemaWatch>,
+    /// TeslaMateApi mirror (`APERTURE_SOURCE=teslamateapi`); inert in `teslamate` mode.
+    pub mirror: Arc<crate::mirror::Mirror>,
 }
 
 impl AppState {
     pub fn new(cfg: Config, db: Option<PgPool>, live: Arc<LiveHub>, kv: KvStore) -> Self {
         let cf = cfg.cf.clone().map(|c| Arc::new(CfVerifier::new(c)));
+        let mirror = Arc::new(crate::mirror::Mirror::new(cfg.source.tmapi().cloned()));
         let secrets = Arc::new(SecretsFile::open(&cfg.state_dir, cfg.master_key.clone()));
         #[cfg(feature = "car-control")]
         let control = match &cfg.car_control {
@@ -97,6 +100,7 @@ impl AppState {
             vehicle: Arc::new(Vehicle::default()),
             fleet: Arc::new(crate::fleet::Fleet::default()),
             schema: Arc::default(),
+            mirror,
         }
     }
 
@@ -119,6 +123,14 @@ impl AppState {
     #[doc(hidden)]
     pub fn with_fleet_test_base_urls(mut self, api: &str, auth: &str) -> Self {
         self.fleet = Arc::new(crate::fleet::Fleet::new(Some(crate::fleet::TestBases { api: api.trim_end_matches('/').into(), auth: auth.trim_end_matches('/').into() })));
+        self
+    }
+
+    /// Test hook (debug builds only): the TeslaMateApi mirror's requests go to a local mock.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_mirror_test_base_url(mut self, base: &str) -> Self {
+        self.mirror = Arc::new(crate::mirror::Mirror::with_test_base(self.cfg.source.tmapi().cloned(), base));
         self
     }
 

@@ -1403,8 +1403,10 @@ talks to the user's own TeslaMateApi.
 - Safety: at startup Aperture refuses to run in this mode against a database that has TeslaMate's `schema_migrations`
   but no `aperture.mirror_meta` row (it never writes a mirror into a real TeslaMate database). On an empty database it
   creates TeslaMate's table layout in `public` (`backend/src/mirror/schema.sql`, same shape the TeslaMate schema check
-  and CI verify) plus `aperture.mirror_meta(id = 1, created_at, tmapi_host)` and
-  `aperture.mirror_sync(car_id, kind, synced_through, updated_at)`. All existing queries then work unchanged.
+  and CI verify) plus `aperture.mirror_meta(id = 1, created_at, tmapi_host)`,
+  `aperture.mirror_sync(car_id, kind, synced_through, updated_at)` and
+  `aperture.mirror_details(kind, id, car_id, fetched_at, points, attempts, last_error)` (one row per finished
+  drive/charge: whether its detail was fetched). All existing queries then work unchanged.
 - Egress: `Purpose::TeslaMateMirror`. External only for hosts matching `*.api.myteslamate.com` (allowlist key
   `tmapi_myteslamate`), HTTPS:443, certificates verified, no redirects; blocked while internet access is off (Ultra
   Secure Mode); `MirrorStatus.blocked_reason` says so. Any other host must be a private Docker-network address
@@ -1416,9 +1418,14 @@ talks to the user's own TeslaMateApi.
   `/globalsettings` → `settings`; `/cars` → `cars` (+ `car_settings`); per car, `/drives` and `/charges` with
   `startDate = synced_through − 1 day` (`show=500`, paged) → `drives` / `charging_processes` (finished ones only,
   TeslaMate's ids kept, upsert); then details for rows without them, at most 2 requests/s and 300 per run:
-  `/drives/:id` → `positions` (+ `start/end_position_id`, start/end `addresses` rows from the address strings),
+  `/drives/:id` → `positions` (+ `start/end_position_id`, `ascent`/`descent` from the elevations),
   `/charges/:id` → `charges` (the curve); `/updates` → `updates`. The first runs backfill all history.
-  A finished drive/charge never changes upstream, so a fetched detail is never fetched again.
+  The `addresses` rows (one per distinct address string, `display_name` = the string) are written from the list
+  rows already, so places show before the detail arrives. A charging process gets a position from the list's
+  coordinates with id `−charge_id` (TeslaMateApi does not expose TeslaMate's; negative ids never collide).
+  A finished drive/charge never changes upstream, so a fetched detail is never fetched again; a detail
+  TeslaMateApi answers with `{"error"}` is retried on the next runs and given up after 3 attempts (it then
+  counts as done for `backfill_complete`). The list's `cost` of `0` (TeslaMateApi's NULL) is stored as NULL.
 - Live: `/status` is polled every 30 s while a client is connected to `/api/v1/stream` (else every 5 min) and fed into
   the same live hub as MQTT. State changes seen by the poller are appended to `states` (so sleep/vampire stats only
   cover the time Aperture has been running; the MyTeslaMate fork's `/parkings` is not used).

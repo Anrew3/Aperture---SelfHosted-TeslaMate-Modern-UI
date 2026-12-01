@@ -10185,6 +10185,203 @@
         ]
       }
     },
+    "/api/v1/mirror": {
+      "get": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Data source and mirror sync status. Present in both modes; in `teslamate` mode only\n`source` is meaningful.",
+        "operationId": "mirror_status",
+        "responses": {
+          "200": {
+            "description": "Mirror status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror/sync": {
+      "post": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Starts a sync run now (in the background); 202 with the status. 409 `busy` while a run\nis active; 404 `not_found` in `teslamate` mode.",
+        "operationId": "mirror_sync",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not in teslamateapi mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A run is already active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/stream": {
       "get": {
         "tags": [
@@ -12076,6 +12273,14 @@
             "format": "int64"
           }
         }
+      },
+      "DataSource": {
+        "type": "string",
+        "description": "`DataSource` in docs/API.md.",
+        "enum": [
+          "teslamate",
+          "teslamateapi"
+        ]
       },
       "DayRate": {
         "type": "object",
@@ -14017,6 +14222,7 @@
           "db",
           "mqtt",
           "teslamate_schema",
+          "source",
           "version",
           "egress",
           "car_control"
@@ -14039,6 +14245,10 @@
           },
           "teslamate_schema": {
             "$ref": "#/components/schemas/SchemaStatus"
+          },
+          "source": {
+            "$ref": "#/components/schemas/DataSource",
+            "description": "Where TeslaMate data comes from (docs/API.md \"Data source: TeslaMateApi mirror\")."
           },
           "version": {
             "type": "string"
@@ -15322,6 +15532,150 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "MirrorAuth": {
+        "type": "string",
+        "enum": [
+          "basic",
+          "bearer"
+        ]
+      },
+      "MirrorCounts": {
+        "type": "object",
+        "description": "`MirrorStatus.counts` in docs/API.md.",
+        "required": [
+          "cars",
+          "drives",
+          "drives_with_path",
+          "charges",
+          "charges_with_curve",
+          "updates"
+        ],
+        "properties": {
+          "cars": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drives": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "drives_with_path": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "charges": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "charges_with_curve": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updates": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MirrorStatus": {
+        "type": "object",
+        "description": "`MirrorStatus` in docs/API.md.",
+        "required": [
+          "source",
+          "syncing",
+          "counts",
+          "backfill_complete"
+        ],
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/DataSource"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "TeslaMateApi host, never the token."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorAuth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token_last4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reachable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Result of the last request; `null` before the first."
+          },
+          "blocked_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "E.g. Ultra Secure Mode blocks an external host."
+          },
+          "syncing": {
+            "type": "boolean"
+          },
+          "last_sync_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_success_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "live_polled_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Iso",
+                "description": "Last successful `/status` poll."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "counts": {
+            "$ref": "#/components/schemas/MirrorCounts"
+          },
+          "backfill_complete": {
+            "type": "boolean",
+            "description": "Every finished drive/charge has its detail."
           }
         }
       },
@@ -20217,6 +20571,10 @@
     {
       "name": "tesla",
       "description": "Tesla connection: billed sessions and FSD miles (optional)"
+    },
+    {
+      "name": "mirror",
+      "description": "TeslaMateApi mirror data source (APERTURE_SOURCE=teslamateapi)"
     },
     {
       "name": "commands",
