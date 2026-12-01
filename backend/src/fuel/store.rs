@@ -6,7 +6,6 @@ use sqlx::PgPool;
 use super::{classes::FuelGrade, eia::EiaArea, fx::EcbRate};
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     "CREATE TABLE IF NOT EXISTS aperture.fuel_prices (
         area text NOT NULL,
         grade text NOT NULL,
@@ -22,9 +21,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 

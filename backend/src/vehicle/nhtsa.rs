@@ -223,7 +223,6 @@ impl Nhtsa {
 // ------------------------------------------------------------------ cache
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     // Keyed by sha256(VIN); the VIN itself is not stored here.
     "CREATE TABLE IF NOT EXISTS aperture.vehicle_vin_decodes (
         vin_sha256 text PRIMARY KEY,
@@ -238,9 +237,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 

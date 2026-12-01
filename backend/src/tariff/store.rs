@@ -38,7 +38,6 @@ pub const TICK: Duration = Duration::from_secs(5 * 60);
 pub const SESSIONS_PER_RUN: i64 = 200;
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     "CREATE TABLE IF NOT EXISTS aperture.geofence_tariffs (
         geofence_id bigint PRIMARY KEY,
         schedule jsonb NOT NULL,
@@ -54,9 +53,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 
