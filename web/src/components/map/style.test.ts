@@ -23,7 +23,10 @@ describe('buildMapStyle', async () => {
       expect(s.glyphs).toBe('aperture-glyphs://{fontstack}/{range}')
       expect(json).toContain('pmtiles://http://aperture.test/tiles/basemap.pmtiles')
       expect(json).not.toMatch(/https?:\/\/(?!aperture\.test)/)
-      expect(s.layers.some((l) => l.layout && 'icon-image' in l.layout)).toBe(false)
+      expect(s.layers.some((l) => l.layout && Object.keys(l.layout).some((k) => k.startsWith('icon-')))).toBe(false)
+      // City and town names stay (their townspot icon needs a sprite, so only the icon goes).
+      const locality = s.layers.find((l) => l.id === 'places_locality')
+      expect(locality?.layout && 'text-field' in locality.layout).toBe(true)
     })
   }
 })

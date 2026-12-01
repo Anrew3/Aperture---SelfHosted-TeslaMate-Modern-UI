@@ -6,10 +6,16 @@
 //   - loads every route, then clicks every tab on the page (Insights sections, Time to go, Map,
 //     Geofences, Charging, Wrapped; not the theme switch);
 //   - switches every demo-control phase and sign-in mode on the overview;
+//   - on the overview, the energy map and a drive, checks the basemap loads the way the real app
+//     loads it: GET /api/v1/map/config, then HTTP Range requests (206) for dist/tiles/basemap.pmtiles
+//     that the MSW service worker does not touch, and MapLibre reports the tiles loaded with roads
+//     and labels drawn (window.__apertureMapReady, demo builds only);
 // and fails on any console error, uncaught exception, failed request, error-state / error-boundary
 // text, a missing demo banner, an unrouted page, or horizontal overflow at 390 px.
 //   pnpm build:demo && pnpm smoke:demo [baseUrl]
 //   CHROME_PATH=/path/to/chrome overrides the browser; SMOKE_HEADFUL=1 shows the window.
+//   The basemap checks need dist/tiles/basemap.pmtiles (scripts/fetch-basemap.sh); without it they are
+//   skipped, unless SMOKE_REQUIRE_BASEMAP=1 (CI and the Pages deploy), which makes it a failure.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -121,8 +127,18 @@ class Page {
     this.log = []
     /** The URL last navigated to. */
     this.document = null
+    /** Basemap (.pmtiles) requests by request id: { range, status, fromServiceWorker, failed }. */
+    this.basemap = new Map()
     cdp.listeners.add((m) => {
       if (m.sessionId !== sessionId) return
+      if (m.method === 'Network.requestWillBeSent' && /\/tiles\/[^/?]+\.pmtiles(\?|$)/.test(m.params.request.url)) {
+        const h = m.params.request.headers
+        this.basemap.set(m.params.requestId, { url: m.params.request.url, method: m.params.request.method, range: h.Range ?? h.range ?? null, status: null, fromServiceWorker: false, failed: null })
+      } else if (m.method === 'Network.responseReceived' && this.basemap.has(m.params.requestId)) {
+        Object.assign(this.basemap.get(m.params.requestId), { status: m.params.response.status, fromServiceWorker: !!m.params.response.fromServiceWorker })
+      } else if (m.method === 'Network.loadingFailed' && this.basemap.has(m.params.requestId)) {
+        this.basemap.get(m.params.requestId).failed = m.params.errorText
+      }
       if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || m.params.type === 'assert'))
         this.log.push(`console.error: ${m.params.args.map((a) => a.value ?? a.description ?? a.type).join(' ')}`)
       else if (m.method === 'Runtime.exceptionThrown') {
@@ -160,8 +176,10 @@ class Page {
   }
 }
 
-/** Basemap tiles are added by the Pages workflow, not by `pnpm build:demo`; locally the probe 404s. */
+/** Basemap tiles are added by scripts/fetch-basemap.sh, not by `pnpm build:demo`; without them the probe 404s. */
 const BASEMAP_BUILT = fs.existsSync(path.join(HERE, '..', 'dist', 'tiles', 'basemap.pmtiles'))
+if (process.env.SMOKE_REQUIRE_BASEMAP === '1' && !BASEMAP_BUILT && !process.argv[2])
+  throw new Error('smoke: SMOKE_REQUIRE_BASEMAP=1 but dist/tiles/basemap.pmtiles is missing; run scripts/fetch-basemap.sh dist/tiles/basemap.pmtiles')
 /** Allowed while a check expects it, e.g. the 401s of a signed-out password-mode session. */
 const allow = { unauthorized: false }
 
@@ -318,6 +336,38 @@ async function sweepDemoControls(page, vp) {
   }
 }
 
+/**
+ * The basemap must load exactly as in the real app: the page asks GET /api/v1/map/config (mocked),
+ * gets `pmtiles_url` (/aperture/tiles/basemap.pmtiles, a static file here, served by the backend
+ * there), and the pmtiles client reads it with HTTP Range requests that the MSW worker never sees.
+ * Then every map on the page must report its basemap tiles loaded, with roads and labels drawn.
+ */
+async function checkBasemap(page, vp, url, label) {
+  page.basemap.clear()
+  const m = page.mark()
+  page.document = url
+  await page.send('Page.navigate', { url })
+  await settle(page)
+  const ok = `(window.__apertureMapReady?.() ?? []).length > 0 && window.__apertureMapReady().every((s) => !s.moving && s.basemap && s.tilesLoaded && s.roads > 0 && s.labels > 0)`
+  const ready = await page.waitFor(ok, 25_000)
+  const maps = (await page.eval('window.__apertureMapReady?.() ?? []')) ?? []
+  const reqs = [...page.basemap.values()]
+  const problems = []
+  if (!maps.length) problems.push('no map on the page (window.__apertureMapReady)')
+  if (!ready)
+    for (const [i, s] of maps.entries())
+      problems.push(`map ${i}: moving ${s.moving}, basemap ${s.basemap}, tiles loaded ${s.tilesLoaded}, roads ${s.roads}, labels ${s.labels} at z${s.zoom.toFixed(1)} ${s.center.map((n) => n.toFixed(3)).join(',')}`)
+  const ranged = reqs.filter((r) => r.method === 'GET' && r.range && r.status === 206)
+  if (!ranged.length) problems.push(`no basemap Range request answered 206 (${reqs.length} basemap requests)`)
+  const viaWorker = reqs.filter((r) => r.fromServiceWorker)
+  if (viaWorker.length) problems.push(`${viaWorker.length} basemap request(s) went through the MSW service worker`)
+  // net::ERR_ABORTED is MapLibre cancelling tiles the camera flew past, not a failure.
+  for (const r of reqs.filter((x) => (x.failed && x.failed !== 'net::ERR_ABORTED') || (x.status != null && x.status >= 400))) problems.push(`basemap ${r.method} ${r.range ?? ''} → ${r.failed ?? r.status}`)
+  problems.push(...page.since(m))
+  const summary = maps.map((s) => `z${s.zoom.toFixed(1)} ${s.roads} roads ${s.labels} labels`).join(' | ')
+  report(`${vp.name.padEnd(7)} basemap ${label.padEnd(12)} ${ranged.length}×206 ${summary}`, problems)
+}
+
 // ---------------------------------------------------------------- run
 const arg = process.argv[2]
 let base = arg
@@ -351,6 +401,7 @@ try {
   await page.send('Page.enable')
   await page.send('Runtime.enable')
   await page.send('Log.enable')
+  await page.send('Network.enable')
   const goto = async (url) => {
     page.document = url
     await page.send('Page.navigate', { url })
@@ -397,6 +448,9 @@ try {
 
   for (const vp of VIEWPORTS) {
     await viewport(vp)
+    if (BASEMAP_BUILT || arg) {
+      for (const [label, p] of [['overview', ''], ['energy map', 'map'], ['drive', `drives/${ids.drive ?? 1}`]]) await checkBasemap(page, vp, base + p, label)
+    } else console.log(`skip ${vp.name.padEnd(7)} basemap checks (no dist/tiles/basemap.pmtiles; scripts/fetch-basemap.sh makes it)`)
     for (const r of routes) {
       const p = r.replace(/:(\w+)/, (_, k) => ids[k] ?? '1')
       const m = page.mark()
