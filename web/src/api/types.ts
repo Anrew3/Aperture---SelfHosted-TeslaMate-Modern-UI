@@ -9,9 +9,14 @@ export interface Health {
   version: string
 }
 
+export type AuthMode = 'tailscale' | 'password' | 'none' | 'cloudflare_access' | 'pangolin' | 'proxy_header'
+
 export interface Me {
+  /** email (cloudflare_access), Remote-Email/Remote-User (pangolin), "admin" (password) */
   user: string | null
-  auth_mode: 'tailscale' | 'password' | 'none'
+  auth_mode: AuthMode
+  /** navigate here after POST /auth/logout to end the SSO session; null when there is none */
+  logout_url: string | null
 }
 
 export interface Settings {
@@ -326,5 +331,6 @@ export interface Page<T> {
 }
 
 export interface ApiErrorBody {
-  error: { code: string; message: string }
+  /** `auth_mode` is present on every 401 */
+  error: { code: string; message: string; auth_mode?: AuthMode }
 }

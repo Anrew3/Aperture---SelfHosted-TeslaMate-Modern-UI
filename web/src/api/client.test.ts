@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError, buildQuery, onUnauthorized, request } from './client'
+import { session } from '@/lib/session'
 
 function mockFetch(status: number, body: unknown, statusText = '') {
   return vi.fn(async (_url: string, _init?: RequestInit) =>
@@ -52,12 +53,14 @@ describe('api client', () => {
     await expect(request('/geofences/1', { method: 'DELETE' }, g as unknown as typeof fetch)).resolves.toBeUndefined()
   })
 
-  it('notifies unauthorized listeners on 401', async () => {
+  it('notifies unauthorized listeners on a password-mode (or mode-less) 401', async () => {
+    session.reset()
     const spy = vi.fn()
     const off = onUnauthorized(spy)
-    const f = mockFetch(401, { error: { code: 'unauthorized', message: 'nope' } })
-    await request('/cars', {}, f as unknown as typeof fetch).catch(() => {})
-    expect(spy).toHaveBeenCalledTimes(1)
+    await request('/cars', {}, mockFetch(401, { error: { code: 'unauthorized', message: 'nope', auth_mode: 'password' } }) as unknown as typeof fetch).catch(() => {})
+    await request('/cars', {}, mockFetch(401, { error: { code: 'unauthorized', message: 'nope' } }) as unknown as typeof fetch).catch(() => {})
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(session.get().expired).toBe(false)
     off()
   })
 

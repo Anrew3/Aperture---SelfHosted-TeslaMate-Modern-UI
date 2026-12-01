@@ -242,7 +242,7 @@ async fn read_endpoints() {
     assert_eq!(mc, json!({"pmtiles_url": null, "attribution": null}));
 
     let me = get(&app, "/api/v1/auth/me").await;
-    assert_eq!(me, json!({"user": null, "auth_mode": "none"}));
+    assert_eq!(me, json!({"user": null, "auth_mode": "none", "logout_url": null}));
 }
 
 #[tokio::test]
@@ -284,7 +284,7 @@ async fn tailscale_auth() {
     let me = Request::get("/api/v1/auth/me").header("Tailscale-User-Login", "demo@example.com").body(Body::empty()).unwrap();
     let resp = app.clone().oneshot(me).await.unwrap();
     let v: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(v, json!({"user": "demo@example.com", "auth_mode": "tailscale"}));
+    assert_eq!(v, json!({"user": "demo@example.com", "auth_mode": "tailscale", "logout_url": null}));
     // health stays public
     let (s, _) = call(&app, Method::GET, "/api/v1/health", None).await;
     assert_eq!(s, StatusCode::OK);

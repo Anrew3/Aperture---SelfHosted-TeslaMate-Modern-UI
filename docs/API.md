@@ -6,11 +6,13 @@ The single source of truth for `backend/` and `web/`. Change it here first.
 - Base path `/api/v1`. JSON, `snake_case` keys. Timestamps are ISO-8601 UTC strings (`"2026-11-30T14:00:00Z"`).
 - **All units are metric** (km, km/h, °C, kWh, kW, Wh/km, bar). The client converts for display.
 - Money is a plain number in the configured currency (`AppSettings.currency`). Unknown cost → `null`.
-- Errors: HTTP 4xx/5xx with body `{ "error": { "code": string, "message": string } }`.
+- Errors: HTTP 4xx/5xx with body `{ "error": { "code": string, "message": string, "auth_mode"?: AuthMode } }`
+  (`auth_mode` is present on every 401).
 - Pagination: `?limit=` (default 50, max 500) and `?cursor=` (opaque). Response `{ items, next_cursor: string|null }`.
 - Date filters: `?from=` / `?to=` (ISO-8601, both optional, inclusive/exclusive).
 - Mutating requests (`POST/PUT/PATCH/DELETE`) must send header `X-Aperture: 1` (CSRF guard); otherwise 403.
-- Auth failure → 401 `{error:{code:"unauthorized"}}`.
+- Auth failure → 401 `{error:{code:"unauthorized", message, auth_mode}}`. See "Auth & SSO proxies" below for
+  how the UI must react to each `auth_mode`.
 
 ## Types (TypeScript notation)
 
@@ -19,7 +21,13 @@ type ISO = string;
 
 interface Health { status: "ok" | "degraded"; db: boolean; mqtt: boolean; teslamate_schema_version: string | null; version: string }
 
-interface Me { user: string | null; auth_mode: "tailscale" | "password" | "none" }
+type AuthMode = "tailscale" | "password" | "none" | "cloudflare_access" | "pangolin" | "proxy_header";
+interface Me {
+  user: string | null;          // email (cloudflare_access), Remote-Email or Remote-User (pangolin), "admin" (password)
+  auth_mode: AuthMode;
+  logout_url: string | null;    // navigate here to end the SSO session; "/cdn-cgi/access/logout" for cloudflare_access,
+                                // APERTURE_LOGOUT_URL if configured, else null
+}
 
 interface Settings {
   teslamate: { unit_of_length: "km" | "mi"; unit_of_temperature: "C" | "F"; preferred_range: "ideal" | "rated"; language: string };
@@ -153,7 +161,7 @@ type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full sna
 | GET | `/api/v1/health` | `Health` | no auth |
 | GET | `/api/v1/auth/me` | `Me` | |
 | POST | `/api/v1/auth/login` | `Me` | body `{password}`; only in `password` mode; no auth, still requires `X-Aperture` |
-| POST | `/api/v1/auth/logout` | 204 | |
+| POST | `/api/v1/auth/logout` | 204 | clears the password-mode cookie; in SSO modes the UI then navigates to `Me.logout_url` |
 | GET | `/api/v1/settings` | `Settings` | |
 | PUT | `/api/v1/settings` | `Settings` | body `Partial<AppSettings>` |
 | GET | `/api/v1/map/config` | `MapConfig` | |
@@ -162,7 +170,7 @@ type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full sna
 | GET | `/api/v1/cars/:id/summary` | `CarSummary` | |
 | GET | `/api/v1/cars/:id/departure` | `DeparturePlan` | defaults `{enabled:false,time:"08:00",days:[1,2,3,4,5],timezone:"UTC",target_soc:null}` |
 | PUT | `/api/v1/cars/:id/departure` | `DeparturePlan` | body `DeparturePlan` minus `car_id`; validate time/days/soc 1..100 |
-| GET | `/api/v1/stream` | SSE | `event: state`, `data: LiveEvent`; 15 s keep-alive comments |
+| GET | `/api/v1/stream` | SSE | `event: state`, `data: LiveEvent`; 15 s keep-alive comments; `Cache-Control: no-cache`, `X-Accel-Buffering: no`, never compressed |
 | GET | `/api/v1/cars/:id/drives` | `Page<DriveSummary>` | `from,to,limit,cursor,geofence_id` newest first |
 | GET | `/api/v1/cars/:id/drives/stats` | `DriveStats` | `from,to,bucket` (default `month`) |
 | GET | `/api/v1/drives/:id` | `DriveDetail` | |
@@ -188,4 +196,41 @@ type LiveEvent = { type: "state"; car_id: number; state: LiveState } // full sna
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
-- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). `APERTURE_ALLOW_NON_LOOPBACK=1` is required for tailscale/none auth on a non-loopback bind.
+- Env: `APERTURE_NO_MIGRATE=1` skips creating the `aperture` schema (in-memory settings). `APERTURE_ALLOW_NON_LOOPBACK=1` is required for tailscale auth on a non-loopback bind (`none` always needs loopback).
+  `cloudflare_access`, `pangolin` and `proxy_header` bind non-loopback by design and are protected as described below.
+- Cache headers: `/api/*` → `no-store` (SSE: `no-cache`); `index.html` / SPA fallback → `no-store`;
+  hashed `/assets/*` → `public, max-age=31536000, immutable`; `/tiles/*` → `private, max-age=3600, no-transform`
+  (Range-served, never compressed, never stored by shared caches).
+
+## Auth & SSO proxies
+
+| `auth_mode` | Who authenticates | How Aperture verifies | `logout_url` |
+|---|---|---|---|
+| `tailscale` | tailnet identity | `Tailscale-User-Login` from `tailscale serve`, loopback bind only | `null` |
+| `password` | Aperture | argon2 password → signed cookie | `null` (use `POST /auth/logout`) |
+| `none` | nobody (dev) | loopback bind only | `null` |
+| `cloudflare_access` | Cloudflare Access SSO | RS256 JWT from `Cf-Access-Jwt-Assertion` (or the `CF_Authorization` cookie), verified on **every** request against the team JWKS: `aud` ∋ `APERTURE_CF_AUD`, `iss` = `https://$APERTURE_CF_TEAM_DOMAIN`, `exp`/`nbf` ±30 s, `type` = `app`, `email` required. `Cf-Access-Authenticated-User-Email` is ignored. | `/cdn-cgi/access/logout` |
+| `pangolin` | Pangolin SSO | `Remote-Email` (else `Remote-User`) **only** if the TCP peer is in `APERTURE_TRUSTED_PROXIES` and/or the shared-secret header matches `APERTURE_PROXY_SECRET` (constant-time). At least one is required or Aperture refuses to start. | `APERTURE_LOGOUT_URL` or `null` |
+| `proxy_header` | any SSO proxy | like `pangolin`, identity header from `APERTURE_PROXY_USER_HEADER` | `APERTURE_LOGOUT_URL` or `null` |
+
+All modes honour `APERTURE_ALLOWED_USERS` (case-insensitive; a user outside it gets 401). Env reference:
+`APERTURE_CF_TEAM_DOMAIN` (`your-team.cloudflareaccess.com`), `APERTURE_CF_AUD` (Application AUD tag),
+`APERTURE_TRUSTED_PROXIES` (comma-separated CIDRs, matched against the socket peer, never `X-Forwarded-For`),
+`APERTURE_PROXY_SECRET` (≥ 32 chars), `APERTURE_PROXY_SECRET_HEADER` (default `X-Aperture-Proxy-Secret`),
+`APERTURE_PROXY_USER_HEADER` (comma-separated, first non-empty wins), `APERTURE_LOGOUT_URL` (path or `https://` URL).
+Setup guides: [`docs/ACCESS.md`](ACCESS.md).
+
+**UI behaviour (binding for `web/`):**
+- Show the password form **only** when `auth_mode === "password"`. In `cloudflare_access` / `pangolin` /
+  `proxy_header` there is no Aperture login: the user already signed in at the proxy.
+- A 401 whose `error.auth_mode` is an SSO mode means the proxy session expired: show a non-blocking banner
+  "Your session expired — Reload" (Cloudflare: "Your Cloudflare session expired"), where Reload does a full
+  `location.reload()` so the proxy can run its sign-in redirect. Pause polling / SSE until then.
+- Behind Cloudflare an expired session can also surface as a **network error** instead of a 401: Access answers
+  the XHR with a cross-origin redirect to `<team>.cloudflareaccess.com`, which `fetch` reports as a `TypeError`
+  (and `EventSource` as an error). When `auth_mode === "cloudflare_access"`, treat a same-origin `/api` fetch
+  `TypeError` or a repeated SSE error followed by a failing `GET /auth/me` the same way (banner + reload).
+- Sign out: `POST /api/v1/auth/logout` (with `X-Aperture: 1`), then, if `Me.logout_url` is non-null,
+  `window.location.assign(logout_url)`. Hide "Sign out" when `auth_mode` is `tailscale`/`none`, or when it is
+  `pangolin`/`proxy_header` with `logout_url === null`.
+- Cloudflare logout ends the Access session for **all** apps of that team, not just Aperture; the UI may say so.

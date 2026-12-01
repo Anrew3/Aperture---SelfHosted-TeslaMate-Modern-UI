@@ -8,6 +8,7 @@ macro_rules! sqlf {
 
 pub mod api;
 pub mod auth;
+pub mod cf_access;
 pub mod config;
 pub mod cost;
 pub mod db;
@@ -15,6 +16,7 @@ pub mod error;
 pub mod geo;
 pub mod heatmap;
 pub mod mqtt;
+pub mod proxy_auth;
 pub mod security;
 pub mod settings;
 pub mod state;

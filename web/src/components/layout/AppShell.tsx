@@ -6,6 +6,8 @@ import { NAV } from './nav'
 import { CarSelector } from './CarSelector'
 import { ThemeToggle } from './ThemeToggle'
 import { CommandPalette } from './CommandPalette'
+import { SessionBanner } from './SessionBanner'
+import { UserMenu } from './UserMenu'
 
 const navGlass = 'bg-nav backdrop-blur-[20px] backdrop-saturate-[180%]'
 
@@ -46,9 +48,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Search className="size-[18px]" />
             </button>
             <ThemeToggle />
+            <div className="ml-1">
+              <UserMenu />
+            </div>
           </div>
         </div>
       </header>
+      <SessionBanner />
 
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-5 pb-28 pt-8 md:pb-20 md:pt-12">{children}</main>
 

@@ -1,7 +1,9 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Lock } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { isSsoMode } from '@/lib/session'
+import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input, Label } from '@/components/ui/input'
@@ -18,6 +20,16 @@ function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // The password form exists only in password mode. Already signed in, or an SSO / Tailscale
+  // deployment (the proxy owns sign-in): go straight to the app.
+  const probe = useQuery({ queryKey: ['login-probe'], queryFn: api.me, retry: false, staleTime: 0 })
+  const probeMode = probe.error instanceof ApiError ? probe.error.authMode : undefined
+  const showForm = probe.isError && (probeMode === 'password' || probeMode === undefined)
+  useEffect(() => {
+    if (probe.isSuccess || (probe.isError && probeMode !== undefined && probeMode !== 'password')) {
+      void navigate({ to: next && next !== '/login' ? next : '/', replace: true })
+    }
+  }, [probe.isSuccess, probe.isError, probeMode, navigate, next])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -31,11 +43,19 @@ function Login() {
       if (err instanceof ApiError && err.status === 401) setError('Wrong password.')
       else if (err instanceof ApiError && err.status === 429) setError('Too many attempts. Wait a minute and try again.')
       else if (err instanceof ApiError && (err.status === 404 || err.status === 400 || err.status === 405))
-        setError('Password sign-in isn’t enabled on this server. Access is controlled by Tailscale.')
+        setError(isSsoMode(err.authMode) ? 'Sign-in is handled by your SSO provider. Reload the page.' : 'Password sign-in isn’t enabled on this server.')
       else setError(err instanceof Error ? err.message : 'Sign-in failed')
     } finally {
       setBusy(false)
     }
+  }
+
+  if (!showForm) {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-bg px-5" aria-busy="true">
+        <Skeleton className="h-10 w-40 rounded-full" />
+      </div>
+    )
   }
 
   return (

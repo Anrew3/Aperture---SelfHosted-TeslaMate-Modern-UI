@@ -1,15 +1,19 @@
 //! Authentication: `tailscale` (trusted `Tailscale-User-Login` header),
-//! `password` (argon2 + HMAC-signed cookie) and `none` (loopback dev only).
+//! `password` (argon2 + HMAC-signed cookie), `none` (loopback dev only),
+//! `cloudflare_access` (verified Access JWT, see [`crate::cf_access`]) and
+//! `pangolin` / `proxy_header` (identity header from a trusted proxy, see
+//! [`crate::proxy_auth`]).
 
 use std::{
+    net::{IpAddr, SocketAddr},
     sync::Mutex,
     time::{Duration, Instant},
 };
 
 use axum::{
     Json,
-    extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::{ConnectInfo, Request, State},
+    http::{Extensions, HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -19,8 +23,10 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::{
+    cf_access::CfVerifier,
     config::{AuthMode, Config},
     error::{ApiResult, AppError},
+    proxy_auth,
     state::AppState,
 };
 
@@ -36,10 +42,22 @@ pub struct AuthUser(pub Option<String>);
 pub struct Me {
     pub user: Option<String>,
     pub auth_mode: &'static str,
+    /// Where to send the browser to end the SSO session (e.g. Cloudflare's
+    /// `/cdn-cgi/access/logout`); `null` when there is none.
+    pub logout_url: Option<String>,
 }
 
-/// Decides who is calling, or why not.
-pub fn authenticate(cfg: &Config, headers: &HeaderMap, now_unix: i64) -> Result<AuthUser, AppError> {
+fn check_allowed(cfg: &Config, user: String) -> Result<AuthUser, AppError> {
+    if !cfg.allowed_users.is_empty() && !cfg.allowed_users.iter().any(|u| u.eq_ignore_ascii_case(&user)) {
+        return Err(AppError::unauthorized("user is not allowed"));
+    }
+    Ok(AuthUser(Some(user)))
+}
+
+/// Decides who is calling, or why not, for every mode except
+/// `cloudflare_access` (which needs the async key cache, see [`identify`]).
+/// `peer` is the TCP socket peer (`None` = unknown, treated as untrusted).
+pub fn authenticate(cfg: &Config, headers: &HeaderMap, peer: Option<IpAddr>, now_unix: i64) -> Result<AuthUser, AppError> {
     match cfg.auth {
         AuthMode::None => Ok(AuthUser(None)),
         AuthMode::Tailscale => {
@@ -49,11 +67,13 @@ pub fn authenticate(cfg: &Config, headers: &HeaderMap, now_unix: i64) -> Result<
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| AppError::unauthorized("missing Tailscale identity"))?;
-            if !cfg.allowed_users.is_empty() && !cfg.allowed_users.iter().any(|u| u.eq_ignore_ascii_case(login)) {
-                return Err(AppError::unauthorized("user is not allowed"));
-            }
-            Ok(AuthUser(Some(login.to_string())))
+            check_allowed(cfg, login.to_string())
         }
+        AuthMode::Pangolin | AuthMode::ProxyHeader => {
+            let p = cfg.proxy.as_ref().ok_or_else(|| AppError::internal("proxy auth is not configured"))?;
+            check_allowed(cfg, proxy_auth::authenticate(p, headers, peer)?)
+        }
+        AuthMode::CloudflareAccess => Err(AppError::internal("cloudflare_access needs the async verifier")),
         AuthMode::Password => {
             let secret = cfg.session_secret.as_deref().ok_or_else(|| AppError::unauthorized("not logged in"))?;
             let token = cookie_value(headers, COOKIE_NAME).ok_or_else(|| AppError::unauthorized("not logged in"))?;
@@ -66,8 +86,38 @@ pub fn authenticate(cfg: &Config, headers: &HeaderMap, now_unix: i64) -> Result<
     }
 }
 
+/// The TCP peer address, when served with `into_make_service_with_connect_info`.
+pub fn peer_ip(ext: &Extensions) -> Option<IpAddr> {
+    ext.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip())
+}
+
+/// Authenticates a request in any mode. Errors carry `auth_mode` so the UI
+/// can tell "SSO session expired, reload" apart from "show the login form".
+pub async fn identify(st: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) -> Result<AuthUser, AppError> {
+    let now = chrono::Utc::now().timestamp();
+    let res = match (st.cfg.auth, &st.cf) {
+        (AuthMode::CloudflareAccess, Some(cf)) => match CfVerifier::token_from(headers) {
+            Some(token) => match cf.verify(token, now).await {
+                Ok(email) => check_allowed(&st.cfg, email),
+                Err(e) => Err(e),
+            },
+            None => Err(AppError::unauthorized("missing Cloudflare Access token")),
+        },
+        (AuthMode::CloudflareAccess, None) => Err(AppError::internal("Cloudflare Access is not configured")),
+        _ => authenticate(&st.cfg, headers, peer, now),
+    };
+    res.map_err(|e| {
+        if e.status == StatusCode::UNAUTHORIZED && st.cfg.auth != AuthMode::Password {
+            let trusted = st.cfg.proxy.as_ref().map(|p| p.trusted.as_slice()).unwrap_or_default();
+            tracing::debug!(client = ?proxy_auth::client_ip(trusted, headers, peer), reason = %e.message, "unauthenticated request");
+        }
+        e.with_auth_mode(st.cfg.auth.as_str())
+    })
+}
+
 pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
-    match authenticate(&st.cfg, req.headers(), chrono::Utc::now().timestamp()) {
+    let peer = peer_ip(req.extensions());
+    match identify(&st, req.headers(), peer).await {
         Ok(user) => {
             req.extensions_mut().insert(user);
             next.run(req).await
@@ -169,9 +219,9 @@ pub fn verify_password(phc: &str, password: &str) -> bool {
 
 // ----------------------------------------------------------------- handlers
 
-pub async fn me(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Me>> {
-    let user = authenticate(&st.cfg, &headers, chrono::Utc::now().timestamp())?;
-    Ok(Json(Me { user: user.0, auth_mode: st.cfg.auth.as_str() }))
+pub async fn me(State(st): State<AppState>, req: Request) -> ApiResult<Json<Me>> {
+    let user = identify(&st, req.headers(), peer_ip(req.extensions())).await?;
+    Ok(Json(Me { user: user.0, auth_mode: st.cfg.auth.as_str(), logout_url: st.cfg.logout_url.clone() }))
 }
 
 #[derive(Deserialize)]
@@ -192,11 +242,12 @@ pub async fn login(State(st): State<AppState>, Json(body): Json<LoginBody>) -> A
         .unwrap_or(false);
     if !ok {
         st.login_limiter.failed();
-        return Err(AppError::unauthorized("wrong password"));
+        return Err(AppError::unauthorized("wrong password").with_auth_mode("password"));
     }
     let secret = st.cfg.session_secret.as_deref().unwrap_or_default();
     let token = sign_session(secret, chrono::Utc::now().timestamp());
-    let mut resp = Json(Me { user: Some(PASSWORD_USER.into()), auth_mode: "password" }).into_response();
+    let me = Me { user: Some(PASSWORD_USER.into()), auth_mode: "password", logout_url: st.cfg.logout_url.clone() };
+    let mut resp = Json(me).into_response();
     resp.headers_mut().insert(header::SET_COOKIE, session_cookie(&st.cfg, &token, SESSION_TTL_SECS));
     Ok(resp)
 }
@@ -230,25 +281,25 @@ mod tests {
     #[test]
     fn tailscale_header_required() {
         let c = cfg(&[]);
-        let e = authenticate(&c, &HeaderMap::new(), 0).unwrap_err();
+        let e = authenticate(&c, &HeaderMap::new(), None, 0).unwrap_err();
         assert_eq!(e.status, StatusCode::UNAUTHORIZED);
         assert_eq!(e.code, "unauthorized");
-        let u = authenticate(&c, &headers(&[("Tailscale-User-Login", "alice@example.com")]), 0).unwrap();
+        let u = authenticate(&c, &headers(&[("Tailscale-User-Login", "alice@example.com")]), None, 0).unwrap();
         assert_eq!(u.0.as_deref(), Some("alice@example.com"));
     }
 
     #[test]
     fn tailscale_allowlist() {
         let c = cfg(&[("APERTURE_ALLOWED_USERS", "alice@example.com")]);
-        assert!(authenticate(&c, &headers(&[("Tailscale-User-Login", "ALICE@example.com")]), 0).is_ok());
-        let e = authenticate(&c, &headers(&[("Tailscale-User-Login", "mallory@example.com")]), 0).unwrap_err();
+        assert!(authenticate(&c, &headers(&[("Tailscale-User-Login", "ALICE@example.com")]), None, 0).is_ok());
+        let e = authenticate(&c, &headers(&[("Tailscale-User-Login", "mallory@example.com")]), None, 0).unwrap_err();
         assert_eq!(e.status, StatusCode::UNAUTHORIZED);
     }
 
     #[test]
     fn none_mode() {
         let c = cfg(&[("APERTURE_AUTH", "none")]);
-        assert_eq!(authenticate(&c, &HeaderMap::new(), 0).unwrap(), AuthUser(None));
+        assert_eq!(authenticate(&c, &HeaderMap::new(), None, 0).unwrap(), AuthUser(None));
     }
 
     #[test]
@@ -276,10 +327,10 @@ mod tests {
             ("APERTURE_PASSWORD_HASH", &hash),
             ("APERTURE_SESSION_SECRET", secret),
         ]);
-        assert!(authenticate(&c, &HeaderMap::new(), 10).is_err());
+        assert!(authenticate(&c, &HeaderMap::new(), None, 10).is_err());
         let tok = sign_session(secret.as_bytes(), 10);
         let h = headers(&[("cookie", &format!("theme=dark; {COOKIE_NAME}={tok}"))]);
-        assert_eq!(authenticate(&c, &h, 20).unwrap().0.as_deref(), Some(PASSWORD_USER));
+        assert_eq!(authenticate(&c, &h, None, 20).unwrap().0.as_deref(), Some(PASSWORD_USER));
     }
 
     #[test]

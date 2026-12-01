@@ -2,7 +2,11 @@ use std::{convert::Infallible, time::Duration};
 
 use axum::{
     extract::State,
-    response::sse::{Event, KeepAlive, Sse},
+    http::{HeaderName, HeaderValue, header},
+    response::{
+        IntoResponse,
+        sse::{Event, KeepAlive, Sse},
+    },
 };
 use futures_util::{Stream, StreamExt, stream};
 use serde::Serialize;
@@ -24,8 +28,23 @@ fn event(state: &LiveState) -> Option<Event> {
 }
 
 /// `event: state` with a full `LiveEvent` snapshot; initial snapshots for all
-/// known cars are sent on connect. Keep-alive comments every 15 s.
-pub async fn stream(State(st): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+/// known cars are sent on connect. Keep-alive comments every 15 s (Cloudflare
+/// ends idle responses after ~100–125 s).
+///
+/// Proxy-friendly: `Cache-Control: no-cache` and `X-Accel-Buffering: no` stop
+/// intermediaries (nginx-style proxies, Cloudflare) from buffering, and the
+/// compression layer skips `text/event-stream`.
+pub async fn stream(State(st): State<AppState>) -> impl IntoResponse {
+    (
+        [
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            (HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no")),
+        ],
+        sse(st).await,
+    )
+}
+
+async fn sse(st: AppState) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = st.live.tx.subscribe();
     let initial: Vec<Event> = st.live.snapshot().await.iter().filter_map(event).collect();
     let live = BroadcastStream::new(rx).filter_map(|m| async move {

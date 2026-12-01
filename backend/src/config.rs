@@ -4,13 +4,25 @@
 use std::{fmt, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
+use axum::http::HeaderName;
 use sqlx::postgres::PgConnectOptions;
+
+use crate::{
+    cf_access::{self, CfAccessConfig},
+    proxy_auth::{self, ProxyAuthConfig},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthMode {
     Tailscale,
     Password,
     None,
+    /// Verified Cloudflare Access JWT (`Cf-Access-Jwt-Assertion` / `CF_Authorization`).
+    CloudflareAccess,
+    /// Pangolin SSO: `Remote-Email` / `Remote-User` from a trusted peer + shared secret.
+    Pangolin,
+    /// Any SSO proxy: a configurable identity header from a trusted peer + shared secret.
+    ProxyHeader,
 }
 
 impl AuthMode {
@@ -19,6 +31,9 @@ impl AuthMode {
             AuthMode::Tailscale => "tailscale",
             AuthMode::Password => "password",
             AuthMode::None => "none",
+            AuthMode::CloudflareAccess => "cloudflare_access",
+            AuthMode::Pangolin => "pangolin",
+            AuthMode::ProxyHeader => "proxy_header",
         }
     }
 }
@@ -56,6 +71,12 @@ pub struct Config {
     pub password_hash: Option<String>,
     pub session_secret: Option<Vec<u8>>,
     pub cookie_secure: bool,
+    /// `pangolin` / `proxy_header` modes.
+    pub proxy: Option<ProxyAuthConfig>,
+    /// `cloudflare_access` mode.
+    pub cf: Option<CfAccessConfig>,
+    /// Where the UI sends the user to sign out of the proxy's SSO (`Me.logout_url`).
+    pub logout_url: Option<String>,
     pub tiles_dir: PathBuf,
     /// Skip creating the `aperture` schema/table (in-memory app settings only).
     pub no_migrate: bool,
@@ -72,6 +93,9 @@ impl fmt::Debug for Config {
             .field("password_hash", &self.password_hash.as_ref().map(|_| "<redacted>"))
             .field("session_secret", &self.session_secret.as_ref().map(|_| "<redacted>"))
             .field("cookie_secure", &self.cookie_secure)
+            .field("proxy", &self.proxy)
+            .field("cf", &self.cf)
+            .field("logout_url", &self.logout_url)
             .field("tiles_dir", &self.tiles_dir)
             .field("no_migrate", &self.no_migrate)
             .finish()
@@ -151,7 +175,12 @@ impl Config {
             "tailscale" => AuthMode::Tailscale,
             "password" => AuthMode::Password,
             "none" => AuthMode::None,
-            other => bail!("APERTURE_AUTH must be tailscale, password or none (got {other:?})"),
+            "cloudflare_access" => AuthMode::CloudflareAccess,
+            "pangolin" => AuthMode::Pangolin,
+            "proxy_header" => AuthMode::ProxyHeader,
+            other => bail!(
+                "APERTURE_AUTH must be tailscale, password, none, cloudflare_access, pangolin or proxy_header (got {other:?})"
+            ),
         };
 
         let allowed_users = get("APERTURE_ALLOWED_USERS")
@@ -178,6 +207,21 @@ impl Config {
         let no_migrate = match get("APERTURE_NO_MIGRATE") {
             Some(v) => parse_bool("APERTURE_NO_MIGRATE", &v)?,
             None => false,
+        };
+
+        let proxy = match auth {
+            AuthMode::Pangolin | AuthMode::ProxyHeader => Some(proxy_config(auth, &get)?),
+            _ => None,
+        };
+        let cf = match auth {
+            AuthMode::CloudflareAccess => Some(cf_config(&get)?),
+            _ => None,
+        };
+        let logout_url = match get("APERTURE_LOGOUT_URL") {
+            Some(u) if u.starts_with('/') || u.starts_with("https://") => Some(u),
+            Some(_) => bail!("APERTURE_LOGOUT_URL must be a path (/...) or an https:// URL"),
+            None if auth == AuthMode::CloudflareAccess => Some(cf_access::LOGOUT_PATH.to_string()),
+            None => None,
         };
 
         match auth {
@@ -216,6 +260,9 @@ impl Config {
             password_hash,
             session_secret,
             cookie_secure,
+            proxy,
+            cf,
+            logout_url,
             tiles_dir,
             no_migrate,
         })
@@ -228,6 +275,86 @@ impl Config {
             None => "teslamate/cars/".to_string(),
         }
     }
+}
+
+fn header_name(var: &str, v: &str) -> anyhow::Result<HeaderName> {
+    HeaderName::from_bytes(v.trim().as_bytes()).map_err(|_| anyhow::anyhow!("{var}: {v:?} is not a valid header name"))
+}
+
+/// `pangolin` / `proxy_header`: these bind non-loopback by design (the tunnel
+/// connector is another container), so a trusted-proxy list and/or a shared
+/// secret is mandatory instead of `APERTURE_ALLOW_NON_LOOPBACK`.
+fn proxy_config(auth: AuthMode, get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<ProxyAuthConfig> {
+    let mode = auth.as_str();
+    let trusted = match get("APERTURE_TRUSTED_PROXIES") {
+        Some(v) => proxy_auth::parse_cidr_list(&v).map_err(|e| anyhow::anyhow!("APERTURE_TRUSTED_PROXIES: {e}"))?,
+        None => Vec::new(),
+    };
+    let secret = get("APERTURE_PROXY_SECRET").map(String::into_bytes);
+    let secret_header = match get("APERTURE_PROXY_SECRET_HEADER") {
+        Some(h) if secret.is_none() => {
+            bail!("APERTURE_PROXY_SECRET_HEADER ({h}) is set but APERTURE_PROXY_SECRET is not")
+        }
+        Some(h) => header_name("APERTURE_PROXY_SECRET_HEADER", &h)?,
+        None => HeaderName::from_static(proxy_auth::DEFAULT_SECRET_HEADER),
+    };
+    if trusted.is_empty() && secret.is_none() {
+        bail!(
+            "APERTURE_AUTH={mode} trusts an identity header, so it needs APERTURE_TRUSTED_PROXIES (the \
+             tunnel connector's CIDR) and/or APERTURE_PROXY_SECRET (a shared-secret header the proxy adds)"
+        );
+    }
+    if let Some(s) = &secret
+        && s.len() < proxy_auth::MIN_SECRET_LEN
+    {
+        bail!("APERTURE_PROXY_SECRET must be at least {} characters", proxy_auth::MIN_SECRET_LEN);
+    }
+    if secret.is_none() && trusted.iter().any(|c| c.prefix() == 0) {
+        bail!("APERTURE_TRUSTED_PROXIES must not contain a /0 network unless APERTURE_PROXY_SECRET is set");
+    }
+    let user_headers = match (auth, get("APERTURE_PROXY_USER_HEADER")) {
+        (_, Some(v)) => v
+            .split(',')
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(|h| header_name("APERTURE_PROXY_USER_HEADER", h))
+            .collect::<anyhow::Result<Vec<_>>>()?,
+        (AuthMode::Pangolin, None) => {
+            proxy_auth::PANGOLIN_USER_HEADERS.iter().map(|h| HeaderName::from_static(h)).collect()
+        }
+        _ => bail!("APERTURE_AUTH=proxy_header requires APERTURE_PROXY_USER_HEADER (e.g. Remote-User)"),
+    };
+    if user_headers.is_empty() {
+        bail!("APERTURE_PROXY_USER_HEADER is empty");
+    }
+    if user_headers.contains(&secret_header) {
+        bail!("APERTURE_PROXY_SECRET_HEADER must differ from the identity header");
+    }
+    Ok(ProxyAuthConfig { trusted, secret_header, secret, user_headers })
+}
+
+fn cf_config(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<CfAccessConfig> {
+    let Some(team) = get("APERTURE_CF_TEAM_DOMAIN") else {
+        bail!("APERTURE_AUTH=cloudflare_access requires APERTURE_CF_TEAM_DOMAIN (e.g. your-team.cloudflareaccess.com)");
+    };
+    let team = team.trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase();
+    if !team.contains('.') || !team.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
+        bail!("APERTURE_CF_TEAM_DOMAIN must be a host name like your-team.cloudflareaccess.com");
+    }
+    let Some(aud) = get("APERTURE_CF_AUD") else {
+        bail!("APERTURE_AUTH=cloudflare_access requires APERTURE_CF_AUD (the Access application's AUD tag)");
+    };
+    // Override for tests / unusual setups; plain http only to loopback.
+    let certs_url = match get("APERTURE_CF_CERTS_URL") {
+        Some(u)
+            if u.starts_with("https://") || u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:") =>
+        {
+            u
+        }
+        Some(_) => bail!("APERTURE_CF_CERTS_URL must be an https:// URL"),
+        None => format!("https://{team}/cdn-cgi/access/certs"),
+    };
+    Ok(CfAccessConfig { team_domain: team, aud, certs_url })
 }
 
 #[cfg(test)]
@@ -286,6 +413,91 @@ mod tests {
         assert_eq!(c.db_display, "database:5432/teslamate");
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("aperture_test"));
+    }
+
+    #[test]
+    fn proxy_modes_require_trusted_peer_or_secret() {
+        let secret = "0123456789abcdef0123456789abcdef"; // gitleaks:allow (test literal)
+        assert!(cfg(&[("APERTURE_AUTH", "pangolin"), ("APERTURE_BIND", "0.0.0.0:8080")]).is_err());
+        // A non-loopback bind is fine once the protections are configured.
+        let c = cfg(&[
+            ("APERTURE_AUTH", "pangolin"),
+            ("APERTURE_BIND", "0.0.0.0:8080"),
+            ("APERTURE_TRUSTED_PROXIES", "172.20.0.0/24"),
+        ])
+        .unwrap();
+        assert_eq!(c.logout_url, None);
+        let p = c.proxy.unwrap();
+        assert_eq!(p.user_headers, vec!["remote-email", "remote-user"]);
+        assert!(p.secret.is_none());
+        let c = cfg(&[("APERTURE_AUTH", "pangolin"), ("APERTURE_PROXY_SECRET", secret)]).unwrap();
+        let dbg = format!("{c:?}");
+        assert!(dbg.contains("<redacted>") && !dbg.contains(secret));
+        assert!(cfg(&[("APERTURE_AUTH", "pangolin"), ("APERTURE_PROXY_SECRET", "short")]).is_err());
+        assert!(cfg(&[("APERTURE_AUTH", "pangolin"), ("APERTURE_TRUSTED_PROXIES", "0.0.0.0/0")]).is_err());
+        assert!(cfg(&[("APERTURE_AUTH", "pangolin"), ("APERTURE_TRUSTED_PROXIES", "not-an-ip")]).is_err());
+        assert!(
+            cfg(&[
+                ("APERTURE_AUTH", "pangolin"),
+                ("APERTURE_TRUSTED_PROXIES", "10.0.0.0/8"),
+                ("APERTURE_PROXY_SECRET_HEADER", "X-Secret"),
+            ])
+            .is_err(),
+            "secret header without a secret"
+        );
+        // proxy_header needs an explicit identity header.
+        assert!(cfg(&[("APERTURE_AUTH", "proxy_header"), ("APERTURE_TRUSTED_PROXIES", "10.0.0.0/8")]).is_err());
+        let c = cfg(&[
+            ("APERTURE_AUTH", "proxy_header"),
+            ("APERTURE_TRUSTED_PROXIES", "10.0.0.0/8"),
+            ("APERTURE_PROXY_USER_HEADER", "X-Forwarded-Email"),
+            ("APERTURE_LOGOUT_URL", "https://auth.example.com/logout"),
+        ])
+        .unwrap();
+        assert_eq!(c.proxy.unwrap().user_headers, vec!["x-forwarded-email"]);
+        assert_eq!(c.logout_url.as_deref(), Some("https://auth.example.com/logout"));
+        assert!(
+            cfg(&[
+                ("APERTURE_AUTH", "pangolin"),
+                ("APERTURE_TRUSTED_PROXIES", "10.0.0.0/8"),
+                ("APERTURE_LOGOUT_URL", "javascript:alert(1)"),
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn cloudflare_access_config() {
+        assert!(cfg(&[("APERTURE_AUTH", "cloudflare_access")]).is_err());
+        assert!(
+            cfg(&[("APERTURE_AUTH", "cloudflare_access"), ("APERTURE_CF_TEAM_DOMAIN", "your-team.cloudflareaccess.com")])
+                .is_err()
+        );
+        let c = cfg(&[
+            ("APERTURE_AUTH", "cloudflare_access"),
+            ("APERTURE_BIND", "0.0.0.0:8080"),
+            ("APERTURE_CF_TEAM_DOMAIN", "https://Your-Team.cloudflareaccess.com/"),
+            ("APERTURE_CF_AUD", "test-aud"),
+        ])
+        .unwrap();
+        assert_eq!(c.logout_url.as_deref(), Some("/cdn-cgi/access/logout"));
+        let cf = c.cf.unwrap();
+        assert_eq!(cf.team_domain, "your-team.cloudflareaccess.com");
+        assert_eq!(cf.issuer(), "https://your-team.cloudflareaccess.com");
+        assert_eq!(cf.certs_url, "https://your-team.cloudflareaccess.com/cdn-cgi/access/certs");
+        assert!(
+            cfg(&[
+                ("APERTURE_AUTH", "cloudflare_access"),
+                ("APERTURE_CF_TEAM_DOMAIN", "your-team.cloudflareaccess.com"),
+                ("APERTURE_CF_AUD", "test-aud"),
+                ("APERTURE_CF_CERTS_URL", "http://example.com/certs"),
+            ])
+            .is_err()
+        );
+        assert!(
+            cfg(&[("APERTURE_AUTH", "cloudflare_access"), ("APERTURE_CF_TEAM_DOMAIN", "bad/domain"), ("APERTURE_CF_AUD", "x")])
+                .is_err()
+        );
     }
 
     #[test]
