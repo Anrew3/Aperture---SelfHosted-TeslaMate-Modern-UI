@@ -43,7 +43,8 @@ jobs:
           workspaces: backend/fuzz
           key: ${{ matrix.target }}
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked --version 0.13.1
+        # stable toolchain: cargo-fuzz's locked deps (rustix 0.36) do not build on nightly
+        run: cargo +stable install cargo-fuzz --locked --version 0.13.1
       - name: Fuzz
         working-directory: backend
         run: cargo fuzz run ${{ matrix.target }} -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
