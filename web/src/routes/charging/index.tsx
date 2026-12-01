@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { BatteryCharging, Coins, Gift, MapPin, PlugZap, Zap } from 'lucide-react'
+import { BatteryCharging, Coins, EvPlugCharging, Flash, Gift, MapPin } from 'iconoir-react'
 import { useChargeStats, useChargesInfinite, useGeofences } from '@/api/queries'
 import type { Bucket, ChargeStats, ChargeSummary } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -62,7 +62,7 @@ function Charging() {
         <>
           <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
             <StatTile label="Total cost" icon={<Coins />} loading={stats.isLoading} value={tot?.cost} format={(v) => money(v, units.currency, { digits: 0 })} glow="var(--dc)" sub={tot ? `${tot.sessions} sessions · ${duration(tot.duration_min)}` : undefined} className="col-span-2 lg:col-span-1" />
-            <StatTile label="Avg cost / kWh" icon={<Zap />} loading={stats.isLoading} value={tot?.avg_cost_per_kwh} format={(v) => money(v, units.currency, { digits: 3 })} unit="/kWh" />
+            <StatTile label="Avg cost / kWh" icon={<Flash />} loading={stats.isLoading} value={tot?.avg_cost_per_kwh} format={(v) => money(v, units.currency, { digits: 3 })} unit="/kWh" />
             <StatTile label="Energy added" icon={<BatteryCharging />} loading={stats.isLoading} value={tot?.energy_added_kwh} format={(v) => num(v)} unit="kWh" glow="var(--charge)" sub={tot ? `${fmt.kwh(tot.energy_used_kwh, 0)} drawn · ${fmt.ratio(tot.charger_efficiency)} efficient` : undefined} />
             <StatTile label="Free energy" icon={<Gift />} loading={stats.isLoading} value={tot?.free_kwh} format={(v) => num(v)} unit="kWh" glow="var(--accent-2)" sub={car?.free_supercharging ? 'Free Supercharging' : tot && tot.avg_cost_per_kwh ? `≈ ${money(tot.free_kwh * tot.avg_cost_per_kwh, units.currency, { digits: 0 })} saved` : undefined} />
           </section>
@@ -265,7 +265,7 @@ function SessionList({ carId, range, units }: { carId: number | undefined; range
     <Card data-reveal>
       <CardHeader
         title="Sessions"
-        icon={<PlugZap />}
+        icon={<EvPlugCharging />}
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <AnimatedTabs
@@ -299,7 +299,7 @@ function SessionList({ carId, range, units }: { carId: number | undefined; range
         ) : q.isError ? (
           <ErrorState error={q.error} onRetry={() => q.refetch()} />
         ) : !items.length ? (
-          <EmptyState icon={<PlugZap />} title="No charging sessions" hint="Try a wider date range or different filters." />
+          <EmptyState icon={<EvPlugCharging />} title="No charging sessions" hint="Try a wider date range or different filters." />
         ) : (
           <>
             <ul className="divide-y divide-line">

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { NavArrowRight } from 'iconoir-react'
 import { useInsightSettings, useTrips } from '@/api/queries'
 import type { TripSummary } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -95,7 +95,7 @@ function TripRow({ t, units }: { t: TripSummary; units: Units }) {
         </div>
         <div className="mt-1 text-[13px] text-subtle">{fmt.kwh(t.energy_kwh, 0)}</div>
       </div>
-      <ChevronRight className="size-5 shrink-0 text-subtle" />
+      <NavArrowRight className="size-5 shrink-0 text-subtle" />
     </Link>
   )
 }

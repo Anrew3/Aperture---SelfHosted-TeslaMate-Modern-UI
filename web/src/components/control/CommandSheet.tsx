@@ -1,5 +1,5 @@
 import { useCallback, useReducer, type ReactNode } from 'react'
-import { CheckCircle2, Loader2, ShieldAlert, TriangleAlert } from 'lucide-react'
+import { CheckCircle, ShieldAlert, SystemRestart, WarningTriangle } from 'iconoir-react'
 import { useCarCommand } from '@/api/queries'
 import { ApiError } from '@/api/client'
 import { Dialog } from '@/components/ui/dialog'
@@ -53,7 +53,7 @@ export function CommandSheetBody({
   if (state.step === 'sending') {
     return (
       <div className="flex items-center gap-3 py-2 text-[15px] text-muted" role="status">
-        <Loader2 className="size-5 animate-spin" /> Sending to the car…
+        <SystemRestart className="size-5 animate-spin" /> Sending to the car…
       </div>
     )
   }
@@ -61,7 +61,7 @@ export function CommandSheetBody({
   return (
     <div>
       <div className={`flex items-start gap-3 text-[15px] ${ok ? 'text-ok' : 'text-warn'}`} role="status">
-        {ok ? <CheckCircle2 className="mt-0.5 size-5 shrink-0" /> : <TriangleAlert className="mt-0.5 size-5 shrink-0" />}
+        {ok ? <CheckCircle className="mt-0.5 size-5 shrink-0" /> : <WarningTriangle className="mt-0.5 size-5 shrink-0" />}
         <span className="text-fg">{state.step === 'done' ? resultMessage(state.result) : state.message}</span>
       </div>
       <div className="mt-6 flex justify-end">

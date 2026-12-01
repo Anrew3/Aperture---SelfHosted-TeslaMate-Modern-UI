@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { BatteryCharging, Car as CarIcon, ChevronRight, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
+import { BatteryCharging, Car as CarIcon, NavArrowRight, PathArrow as RouteIcon, Wifi, WifiOff } from 'iconoir-react'
 import { useCarControl, useCarSummary, useSavings } from '@/api/queries'
 import { SavingsTiles } from '@/components/insights/SavingsTiles'
 import { comparedWith } from '@/lib/fuel'
@@ -216,7 +216,7 @@ function RecentCard({ units, summary }: { units: Units; summary: ReturnType<type
               <div className="font-medium">{fmt.dist(d.distance_km, units, 1)}</div>
               <div className="text-xs text-subtle">{duration(d.duration_min)}</div>
             </div>
-            <ChevronRight className="size-4 text-subtle" />
+            <NavArrowRight className="size-4 text-subtle" />
           </Link>
         ) : null}
         {c ? (
@@ -230,7 +230,7 @@ function RecentCard({ units, summary }: { units: Units; summary: ReturnType<type
               <div className="font-medium">{fmt.kwh(c.energy_added_kwh)}</div>
               <div className="text-xs text-subtle">{money(c.cost, units.currency)}</div>
             </div>
-            <ChevronRight className="size-4 text-subtle" />
+            <NavArrowRight className="size-4 text-subtle" />
           </Link>
         ) : null}
       </div>

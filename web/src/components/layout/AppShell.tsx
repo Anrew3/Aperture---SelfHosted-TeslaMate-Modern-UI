@@ -1,5 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Search } from 'lucide-react'
+import { Search } from 'iconoir-react'
 import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { NAV } from './nav'

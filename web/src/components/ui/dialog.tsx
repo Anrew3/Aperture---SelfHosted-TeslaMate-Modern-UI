@@ -1,6 +1,6 @@
 import * as D from '@radix-ui/react-dialog'
 import * as A from '@radix-ui/react-alert-dialog'
-import { X } from 'lucide-react'
+import { Xmark } from 'iconoir-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { buttonVariants } from './button'
@@ -33,7 +33,7 @@ export function Dialog({
           {description ? <D.Description className="mt-1 text-sm text-muted">{description}</D.Description> : <D.Description className="sr-only">{String(title)}</D.Description>}
           <div className="mt-4">{children}</div>
           <D.Close className="absolute right-4 top-4 grid size-8 place-items-center rounded-full bg-sunken text-muted hover:text-fg" aria-label="Close">
-            <X className="size-4" />
+            <Xmark className="size-4" />
           </D.Close>
         </D.Content>
       </D.Portal>

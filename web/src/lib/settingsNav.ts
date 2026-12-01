@@ -16,7 +16,7 @@ export type SectionId =
   | 'tesla'
   | 'about'
 
-/** lucide icon names, mapped to components in the UI. */
+/** Icon keys, mapped to Iconoir components in the UI (components/settings/ios.tsx). */
 export type IconName =
   | 'user' | 'sliders' | 'car' | 'bolt' | 'fuel' | 'gauge' | 'map-pin' | 'sparkles' | 'bell' | 'shield' | 'globe' | 'plug' | 'info'
 

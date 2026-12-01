@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { ShieldCheck } from 'iconoir-react'
 import { useAiSettings, useUpdateAiSettings } from '@/api/queries'
 import type { AiEffort, AiProvider, AiSettings } from '@/api/types'
 import { Button } from '@/components/ui/button'

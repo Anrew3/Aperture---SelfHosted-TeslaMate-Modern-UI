@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KeyRound, Link2, Send } from 'lucide-react'
+import { Key, Link, Send } from 'iconoir-react'
 import { useCarControl, useNotifications, useTestNotifications, useUpdateNotifications } from '@/api/queries'
 import type { NotifyProvider } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
@@ -166,7 +166,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
                 validate={notifyUrlError}
                 chip={
                   <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 text-sm">
-                    <Link2 className="size-3.5 text-muted" />
+                    <Link className="size-3.5 text-muted" />
                     {s.target.host ?? 'configured'}
                     <span className="font-mono text-subtle">/••••</span>
                   </span>
@@ -212,7 +212,7 @@ export function NotificationsSection({ part = 'all' }: { part?: Part }) {
                 validate={(v) => (!v.trim() ? 'Enter a token' : /\s/.test(v.trim()) ? 'No spaces' : null)}
                 chip={
                   <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider">
-                    <KeyRound className="size-3.5 text-muted" />
+                    <Key className="size-3.5 text-muted" />
                     {maskedKey(s.token.last4)}
                   </span>
                 }

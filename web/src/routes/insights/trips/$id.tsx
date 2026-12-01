@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { PathLayer, ScatterplotLayer } from '@deck.gl/layers'
-import { ArrowLeft, BatteryCharging, ChevronRight, Route as RouteIcon } from 'lucide-react'
+import { ArrowLeft, BatteryCharging, NavArrowRight, PathArrow as RouteIcon } from 'iconoir-react'
 import { useTrip } from '@/api/queries'
 import type { TripDetail, TripLeg } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -94,7 +94,7 @@ function LegRow({ leg, units }: { leg: TripLeg; units: Units }) {
             <div className="font-semibold">{fmt.dist(d.distance_km, units)}</div>
             <div className="text-[13px] text-subtle">{fmt.kwh(d.energy_kwh)}</div>
           </div>
-          <ChevronRight className="size-4 shrink-0 text-subtle" />
+          <NavArrowRight className="size-4 shrink-0 text-subtle" />
         </Link>
       </li>
     )
@@ -116,7 +116,7 @@ function LegRow({ leg, units }: { leg: TripLeg; units: Units }) {
           <div className="font-semibold">+{fmt.kwh(c.energy_added_kwh)}</div>
           <div className="text-[13px] text-subtle">{money(c.cost, units.currency)}</div>
         </div>
-        <ChevronRight className="size-4 shrink-0 text-subtle" />
+        <NavArrowRight className="size-4 shrink-0 text-subtle" />
       </Link>
     </li>
   )

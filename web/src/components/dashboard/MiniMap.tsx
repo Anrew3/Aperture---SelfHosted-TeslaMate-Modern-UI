@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import { PolygonLayer } from '@deck.gl/layers'
-import { MapPin } from 'lucide-react'
+import { MapPin } from 'iconoir-react'
 import type { Geofence, LiveState } from '@/api/types'
 import { useGeofences } from '@/api/queries'
 import { Card } from '@/components/ui/card'

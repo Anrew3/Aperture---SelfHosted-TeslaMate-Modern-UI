@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ArrowRight, Clock, Gauge, Leaf, Route as RouteIcon, Zap } from 'lucide-react'
+import { ArrowRight, Clock, DashboardSpeed, Flash, Leaf, PathArrow as RouteIcon } from 'iconoir-react'
 import { useDriveStats, useDrivesInfinite } from '@/api/queries'
 import type { Bucket, DriveStats, DriveSummary } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -56,7 +56,7 @@ function Drives() {
         <>
           <section className="grid grid-cols-2 gap-5 lg:grid-cols-4">
             <StatTile label="Distance" icon={<RouteIcon />} loading={stats.isLoading} value={stats.data ? distance(stats.data.totals.distance_km, units.length) : null} format={(v) => num(v)} unit={distanceLabel(units.length)} sub={stats.data ? `${stats.data.totals.drives} drives` : undefined} />
-            <StatTile label="Energy used" icon={<Zap />} loading={stats.isLoading} value={stats.data?.totals.energy_kwh} format={(v) => num(v)} unit="kWh" glow="var(--dc)" />
+            <StatTile label="Energy used" icon={<Flash />} loading={stats.isLoading} value={stats.data?.totals.energy_kwh} format={(v) => num(v)} unit="kWh" glow="var(--dc)" />
             <StatTile label="Efficiency" icon={<Leaf />} loading={stats.isLoading} value={stats.data?.totals.efficiency_wh_km != null ? efficiency(stats.data.totals.efficiency_wh_km, units.length) : null} format={(v) => num(v)} unit={effLabel(units.length)} glow="var(--charge)" />
             <StatTile label="Time driving" icon={<Clock />} loading={stats.isLoading} value={stats.data?.totals.duration_min} format={(v) => duration(v)} sub={stats.data?.totals.avg_speed_kmh != null ? `avg ${fmt.speed(stats.data.totals.avg_speed_kmh, units)}` : undefined} glow="var(--accent-2)" />
           </section>
@@ -180,7 +180,7 @@ function DriveRow({ d, units }: { d: DriveSummary; units: Units }) {
             <span>{date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
             <span>{duration(d.duration_min)}</span>
             <span className="hidden sm:inline">
-              <Gauge className="mr-0.5 inline size-3" />
+              <DashboardSpeed className="mr-0.5 inline size-3" />
               {fmt.speed(d.speed_max, units)}
             </span>
             <span className="hidden sm:inline">{fmt.temp(d.outside_temp_avg, units, 0)}</span>

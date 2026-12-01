@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react'
+import { Refresh } from 'iconoir-react'
 import { useDcfc, useDcfcStatus, useSyncDcfc, useTestDcfc, useUpdateDcfc } from '@/api/queries'
 import type { DcfcMode } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
@@ -146,7 +146,7 @@ export function DcfcSection({ part = 'all' }: { part?: Part }) {
               }
             >
               <Button size="sm" variant="secondary" disabled={!s.key.configured || sync.isPending || status.data?.running || !!blocked} onClick={() => sync.mutate()}>
-                <RefreshCw className={status.data?.running ? 'animate-spin' : undefined} /> Sync now
+                <Refresh className={status.data?.running ? 'animate-spin' : undefined} /> Sync now
               </Button>
             </SettingsRow>
           ) : null}

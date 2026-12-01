@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Check, KeyRound, RefreshCw, Shuffle } from 'lucide-react'
+import { ArrowRight, Check, Key, Refresh, Shuffle } from 'iconoir-react'
 import {
   useRematchTeslaFleet, useSyncTeslaFleet, useTeslaFleet, useTeslaFleetStatus, useTeslaSessions, useTestTeslaFleet, useUpdateTeslaFleet,
 } from '@/api/queries'
@@ -341,7 +341,7 @@ function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: Fl
       ) : s.token.configured ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider">
-            <KeyRound className="size-3.5 text-muted" />
+            <Key className="size-3.5 text-muted" />
             {maskedToken(s.token.last4)}
           </span>
           {sourceBadge(s.token.source) ? <Badge tone="neutral">{sourceBadge(s.token.source)}</Badge> : null}
@@ -498,7 +498,7 @@ function StatusBlock({ blocked, configured, status }: { blocked: boolean; config
             <Shuffle /> Re-match
           </Button>
           <Button size="sm" variant="secondary" disabled={!configured || blocked || sync.isPending || running} onClick={() => sync.mutate({})}>
-            <RefreshCw className={running ? 'animate-spin' : undefined} /> Sync now
+            <Refresh className={running ? 'animate-spin' : undefined} /> Sync now
           </Button>
         </div>
       </div>

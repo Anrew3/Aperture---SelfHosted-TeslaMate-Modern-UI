@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { NavArrowRight } from 'iconoir-react'
 import { useSession } from '@/lib/session'
 
 /**
@@ -15,7 +15,7 @@ export function SessionBanner({ reload = () => window.location.reload() }: { rel
       <span className="text-muted">Sign in again to keep things up to date.</span>{' '}
       <button type="button" onClick={reload} className="inline-flex items-center gap-0.5 font-medium text-link hover:underline">
         Reload
-        <ChevronRight className="size-3.5" />
+        <NavArrowRight className="size-3.5" />
       </button>
     </div>
   )

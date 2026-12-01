@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { H3HexagonLayer } from '@deck.gl/geo-layers'
 import { LineLayer, ScatterplotLayer } from '@deck.gl/layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { Box, Check, ChevronDown, Hexagon, ListFilter, Loader2, Navigation, X } from 'lucide-react'
+import { BoxIso, Check, FilterList, Hexagon, NavArrowDown, Navigator, SystemRestart, Xmark } from 'iconoir-react'
 import { useDrivesInfinite, useHeatmap, useMapConfig, useSettings } from '@/api/queries'
 import type { HeatCell, HeatMetric, RangePrediction } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -161,7 +161,7 @@ function HeatMapPage() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Hexagon className="size-4 text-muted" /> Filters
-                {q.isFetching ? <Loader2 className="size-3.5 animate-spin text-muted" /> : null}
+                {q.isFetching ? <SystemRestart className="size-3.5 animate-spin text-muted" /> : null}
               </div>
               <AnimatedTabs
                 size="sm"
@@ -183,15 +183,15 @@ function HeatMapPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => setPickerOpen(true)}>
-                <ListFilter /> {driveIds.length ? `${driveIds.length} drive${driveIds.length > 1 ? 's' : ''}` : 'All drives in range'}
+                <FilterList /> {driveIds.length ? `${driveIds.length} drive${driveIds.length > 1 ? 's' : ''}` : 'All drives in range'}
               </Button>
               {driveIds.length ? (
                 <Button variant="ghost" size="sm" onClick={() => setDriveIds([])}>
-                  <X /> Clear
+                  <Xmark /> Clear
                 </Button>
               ) : null}
               <Button variant={extruded ? 'secondary' : 'ghost'} size="sm" onClick={() => setExtruded((e) => !e)} aria-pressed={extruded} className="ml-auto">
-                <Box /> 3D
+                <BoxIso /> 3D
               </Button>
             </div>
 
@@ -203,9 +203,9 @@ function HeatMapPage() {
                 aria-expanded={rangeOpen}
                 className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-muted transition-colors hover:bg-sunken hover:text-fg"
               >
-                <Navigation className={cn('size-4', rangeOpen && 'text-accent')} />
+                <Navigator className={cn('size-4', rangeOpen && 'text-accent')} />
                 <span className={cn('flex-1', rangeOpen && 'font-medium text-fg')}>Can I make it?</span>
-                <ChevronDown className={cn('size-4 transition-transform duration-200', rangeOpen && 'rotate-180')} />
+                <NavArrowDown className={cn('size-4 transition-transform duration-200', rangeOpen && 'rotate-180')} />
               </button>
               {rangeOpen ? (
                 <div className="pb-1 pt-2">

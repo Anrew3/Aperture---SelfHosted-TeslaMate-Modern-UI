@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ChevronRight, Navigation } from 'lucide-react'
+import { NavArrowRight, Navigator } from 'iconoir-react'
 import { useFsdSummary } from '@/api/queries'
 import type { FsdSummary } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -38,7 +38,7 @@ function FsdPage() {
     return (
       <Card data-fsd-empty>
         <EmptyState
-          icon={<Navigation />}
+          icon={<Navigator />}
           title="No FSD miles yet"
           hint={
             <>
@@ -113,7 +113,7 @@ function DriveTable({ f, loading, unit }: { f: FsdSummary | undefined; loading: 
                     <div className="font-semibold">≈ {fsdDistance(d.fsd_km, unit)}</div>
                     <div className="text-[13px] text-subtle">{pctLabel(d.pct)}</div>
                   </div>
-                  <ChevronRight className="size-4 shrink-0 text-subtle group-hover:text-fg" />
+                  <NavArrowRight className="size-4 shrink-0 text-subtle group-hover:text-fg" />
                 </Link>
               </li>
             ))}
