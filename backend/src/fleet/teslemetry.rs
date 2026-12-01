@@ -154,13 +154,20 @@ pub fn parse_sse_data(v: &Value) -> Option<SseData> {
     (!readings.is_empty() || cursor.is_some()).then_some(SseData { readings, cursor })
 }
 
-/// Reads one SSE connection until it ends (the egress timeout closes it after ≤ 30 s).
-/// Calls `on_data` for every event; returns the last cursor seen.
-pub async fn stream_once<F, Fut>(ctx: &Ctx<'_>, vin: &str, cursor: Option<u64>, mut on_data: F) -> Result<Option<u64>, FleetError>
+/// Reads one SSE connection until it ends (connection drop, 90 s without data) or `stop` is
+/// set (checked every few seconds). Calls `on_data` for every event; returns the last cursor seen.
+pub async fn stream_once<F, Fut>(
+    ctx: &Ctx<'_>,
+    vin: &str,
+    cursor: Option<u64>,
+    stop: &std::sync::atomic::AtomicBool,
+    mut on_data: F,
+) -> Result<Option<u64>, FleetError>
 where
     F: FnMut(SseData) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
+    use std::sync::atomic::Ordering;
     let mut path = format!("/sse/{}?topics=data", enc(vin));
     if let Some(c) = cursor {
         path.push_str(&format!("&cursor={c}"));
@@ -169,9 +176,17 @@ where
     let mut stream = resp.bytes_stream();
     let mut parser = SseParser::default();
     let mut last = cursor;
-    while let Some(chunk) = stream.next().await {
-        // A timeout or reset just ends this connection; the caller reconnects with the cursor.
-        let Ok(bytes) = chunk else { break };
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let chunk = tokio::select! {
+            c = stream.next() => c,
+            _ = tick.tick() => continue,
+        };
+        // End of stream, idle timeout or reset: the caller reconnects with the cursor.
+        let Some(Ok(bytes)) = chunk else { break };
         for d in parser.push(&bytes) {
             if d.cursor.is_some() {
                 last = d.cursor;

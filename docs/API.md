@@ -1056,8 +1056,9 @@ interface CommandLogEntry {
     (`interval_seconds: 1`, `minimum_delta: 1`) and `MilesSinceReset` (`interval_seconds: 60`, `minimum_delta: 1`) to its own
     streaming fields (`PATCH /api/config/{vin}`; merged with other subscribers) and turns on Teslemetry's recording of both
     (`PATCH /api/config/{vin}/record`, `interval_seconds: 60`). Live: `GET /sse/{vin}?topics=data&cursor=` while TeslaMate
-    reports the car `driving` (and 10 min after); connections end with the 30 s egress timeout and resume from the last
-    `cursor`. Gaps: `GET /api/1/vehicles/{vin}/telemetry/history?fields=SelfDrivingMilesSinceReset;MilesSinceReset&cursor=`
+    reports the car `driving` (and 10 min after), one long-lived connection per car through
+    `egress::external_stream` (no total timeout, closed after 90 s without data); a dropped connection resumes from the
+    last `cursor`, with backoff (5 s doubling to 5 min) after failures or connections shorter than 10 s. Gaps: `GET /api/1/vehicles/{vin}/telemetry/history?fields=SelfDrivingMilesSinceReset;MilesSinceReset&cursor=`
     every 30 min and after each drive. Values are stored with their vehicle `createdAt` in
     `aperture.fsd_samples(car_id, ts, miles, total_miles, source)`, PK `(car_id, ts)`.
   - Attribution (pure, `fleet/fsd.rs`): each counter step (`Δ = v − v_prev`; a decrease is a reset, `Δ = v`) is attributed to

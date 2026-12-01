@@ -1,0 +1,113 @@
+---
+title: Tesla connection (optional)
+description: Import billed Supercharger sessions and FSD miles with MyTeslaMate, Teslemetry or the Tesla Fleet API.
+---
+
+# Tesla connection (optional)
+
+Aperture can open its **own, optional** connection to Tesla for two extras that TeslaMate cannot record:
+
+- **Billed Supercharger sessions**: the amount Tesla actually charged you. Aperture matches each bill to a TeslaMate
+  charging session and stores it as that session's cost (shown as "Billed by Tesla").
+- **FSD miles** (Teslemetry only): how many miles each drive spent on Full Self-Driving, with an approximate map overlay.
+
+## How the pieces fit
+
+- **TeslaMate keeps its own connection.** Leave TeslaMate on the free Owner API. It streams about once per second;
+  Fleet Telemetry sends at most about once a minute. Nothing here changes TeslaMate's settings or tokens.
+- **Aperture's connection is separate** and only used for the two extras. Pick one provider in
+  **Settings → Tesla connection**. "Off" is the default.
+- Aperture contacts only the selected provider's host, over HTTPS on port 443, with certificate checks. With
+  **Ultra Secure Mode** (`APERTURE_ULTRA_SECURE=on`) the connection is blocked, and Settings tells you so.
+
+| Provider | Hosts Aperture contacts | Cost | Unlocks |
+|---|---|---|---|
+| Off (default) | none | free | nothing extra |
+| MyTeslaMate | `api.myteslamate.com` | paid, pay-as-you-go: 500 credits for €1 (excl. tax), 1 credit = 300 API calls ([pricing](https://www.myteslamate.com/pricing/)) | Supercharger history |
+| Teslemetry | `api.teslemetry.com` | paid subscription per vehicle, 7-day trial ([pricing](https://teslemetry.com/pricing)) | Supercharger history + FSD miles |
+| Tesla Fleet API (direct) | `fleet-api.prd.na.vn.cloud.tesla.com`, `fleet-api.prd.eu.vn.cloud.tesla.com` or `fleet-api.prd.cn.vn.cloud.tesla.cn`, plus `fleet-auth.prd.vn.cloud.tesla.com` (China: `auth.tesla.cn`) | Tesla's pay-per-use pricing with a $10/month credit ([billing](https://developer.tesla.com/docs/fleet-api/billing-and-limits)) | Supercharger history |
+
+<Note>
+Tokens are saved to `$APERTURE_STATE_DIR/secrets.env` (mode 0600). They are never stored in the database, never shown
+again (Settings shows only the last four characters) and never logged. An environment variable always wins over the file.
+</Note>
+
+## MyTeslaMate
+
+1. Sign in at [app.myteslamate.com](https://app.myteslamate.com) with your Tesla account.
+2. Open the **Fleet** page ([app.myteslamate.com/fleet](https://app.myteslamate.com/fleet)) and copy your API token.
+   Check MyTeslaMate's current pricing: API use is billed in credits.
+3. In Aperture, go to **Settings → Tesla connection** and choose **MyTeslaMate**.
+4. Paste the token and click **Save**. Or set `APERTURE_MYTESLAMATE_TOKEN` in the Aperture container's environment.
+5. Click **Test connection**. You should see your vehicles, and how many of them match TeslaMate cars.
+6. Optional: set **Import history from**, a date for the first backfill (default: two years back), and a **Daily API
+   call cap** (default 200).
+
+Aperture never uses MyTeslaMate's streaming endpoint, because it would take over TeslaMate's own stream. FSD miles are
+not available with MyTeslaMate.
+
+## Teslemetry
+
+1. Create an account at [teslemetry.com](https://teslemetry.com), connect your Tesla account and subscribe to a plan.
+2. In the Teslemetry console, create an access token.
+3. In Aperture, go to **Settings → Tesla connection**, choose **Teslemetry** and paste the token. Or set
+   `APERTURE_TESLEMETRY_TOKEN` in the container's environment.
+4. Click **Test connection**.
+5. Leave **FSD miles** on to record FSD distance. Aperture then:
+   - adds `SelfDrivingMilesSinceReset` and `MilesSinceReset` to its own Teslemetry streaming fields (merged with any
+     fields you already stream),
+   - turns on Teslemetry's recording of those two fields, so gaps can be filled later,
+   - listens to Teslemetry's live stream while TeslaMate reports the car as driving,
+   - pulls the recorded history every 30 minutes and after each drive.
+
+**FSD requirements:** HW4 and firmware 2025.44.25.5 or later. Miles are counted only from the moment recording starts;
+Teslemetry cannot replay earlier data.
+
+<Warning>
+FSD miles are an **approximation**. Tesla's counter goes up in 1-mile steps and has no "FSD engaged" state. Aperture
+shows how many FSD miles each drive added and shades the stretch of road just before each step, labelled
+"≈ FSD (1-mile resolution)". FSD % uses the car's own `MilesSinceReset` counter when it covers the drive, otherwise the
+drive distance.
+</Warning>
+
+## Tesla Fleet API (direct)
+
+For people who already run their own Tesla developer app. Supercharger history only: Fleet Telemetry would need your
+own public fleet-telemetry server, which Aperture does not support.
+
+1. At [developer.tesla.com](https://developer.tesla.com) ([developer.tesla.cn](https://developer.tesla.cn) in China),
+   create an app with the `vehicle_charging_cmds` scope (charging history and billed amounts) plus `offline_access`.
+   Register it in your region as Tesla describes. Hosting the public key is only needed for commands and telemetry,
+   which Aperture does not use.
+2. Sign in once with your app (Tesla's third-party OAuth flow) and keep the **refresh token**.
+3. In Aperture, choose **Tesla Fleet API (direct)** and your region (North America / Asia-Pacific, Europe / Middle East /
+   Africa, or China).
+4. Enter your app's **client id** (not secret) and paste the **refresh token**. Or set `APERTURE_TESLA_REFRESH_TOKEN`
+   in the environment and enter only the client id in Settings.
+5. Click **Test connection**.
+
+Tesla refresh tokens are **single use**. Every refresh returns a new one, and Aperture saves it to `secrets.env`
+straight away, before using it. Keep the state directory writable. If you set the refresh token through the
+environment, Aperture still stores the rotated token in `secrets.env`, and uses it only while your environment value
+stays the same. Changing the environment variable always starts over from the new value. If Tesla rejects the token
+(for example after a password change), sign in again and enter the new refresh token.
+
+## What happens to your costs
+
+- Each billed session is matched to a TeslaMate session using time overlap (±10 min), the site name/address, and the
+  billed kWh. Bills have no coordinates.
+- The bill's total is written as the session cost ("Billed by Tesla"). It replaces costs from TeslaMate, geofence
+  tariffs, time-of-use schedules and DCFC Tracker. It **never replaces a cost you entered by hand**, unless you turn on
+  **Replace manual costs**.
+- A bill in another currency than Aperture's is converted with ECB rates (**Settings → Insights → exchange rates**).
+  Without a rate, the bill waits as "Needs exchange rate".
+- **Sync now** fetches immediately. **Re-match** re-runs matching on stored bills without any network call. Bills that
+  match nothing, or match two sessions equally, are listed but never guessed.
+
+## Privacy
+
+- **MyTeslaMate** and **Teslemetry** see every request Aperture makes, including your charging history (sites and
+  amounts) and, for Teslemetry, the FSD counters. Both hold your Tesla authorization on their side. See their privacy
+  policies.
+- **Tesla direct:** only Tesla sees the requests.
+- Aperture keeps bills (without the VIN) and FSD samples in its own `aperture` schema, next to TeslaMate's data.

@@ -631,79 +631,112 @@ async fn fsd_history_inner(st: &AppState, pool: &PgPool, s: &FleetSettings, f: &
     Ok(stored)
 }
 
-/// Live FSD samples: an SSE connection per driving car (and 10 min after), resumed with the
-/// cursor. Runs forever; idle (no connection) unless FSD is on and a car is driving.
+/// Reconnect backoff after a failed or very short connection: 5 s doubling to 5 min.
+pub fn backoff(failures: u32) -> Duration {
+    Duration::from_secs((5u64 << failures.min(6)).min(300))
+}
+
+/// One car's live stream: reconnects (resuming from the cursor) until `stop` is set, with
+/// backoff for real drops. Long-lived connections (`egress::external_stream`).
+async fn car_stream(st: AppState, pool: PgPool, car_id: i64, vin: String, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::Ordering;
+    let mut failures = 0u32;
+    while !stop.load(Ordering::SeqCst) {
+        let s = FleetSettings::load(&st.kv).await;
+        let c = ctx(&st, &s);
+        let cursor = st.fleet.fsd().cursors.get(&car_id).copied();
+        let started = Instant::now();
+        st.fleet.set_fsd(|f| f.stream = "connected");
+        let pool2 = pool.clone();
+        let res = teslemetry::stream_once(&c, &vin, cursor, &stop, |d| {
+            let pool = pool2.clone();
+            async move {
+                if let Err(e) = store::insert_samples(&pool, car_id, &d.readings, "stream").await {
+                    tracing::warn!(error = %e, "could not store FSD samples");
+                }
+            }
+        })
+        .await;
+        match res {
+            Ok(cur) => {
+                if let Some(c) = cur {
+                    st.fleet.set_fsd(|f| {
+                        f.cursors.insert(car_id, c);
+                    });
+                }
+                // A connection that dropped right away counts as a failure.
+                failures = if started.elapsed() >= Duration::from_secs(10) { 0 } else { failures + 1 };
+            }
+            Err(e) => {
+                tracing::warn!(car_id, error = %e, "Teslemetry SSE failed");
+                st.fleet.set_fsd(|f| {
+                    f.stream = "error";
+                    f.last_error = Some(e.to_string());
+                });
+                failures += 1;
+            }
+        }
+        if failures > 0 && !stop.load(Ordering::SeqCst) {
+            let until = Instant::now() + backoff(failures - 1);
+            while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+/// Live FSD samples: one long-lived SSE connection per car while TeslaMate reports it
+/// `driving` (and 10 min after). Idle (no connection) otherwise.
 pub async fn run_fsd_stream(st: AppState) {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
     tokio::time::sleep(Duration::from_secs(20)).await;
     let mut last_driving: HashMap<i64, Instant> = HashMap::new();
+    let mut tasks: HashMap<i64, (Arc<AtomicBool>, tokio::task::JoinHandle<()>)> = HashMap::new();
     loop {
+        tasks.retain(|_, (_, h)| !h.is_finished());
         let s = FleetSettings::load(&st.kv).await;
         let active = s.fsd_active() && configured(&st, &s) && egress::internet_access();
-        let Some(pool) = st.db.clone().filter(|_| active) else {
+        let pool = st.db.clone().filter(|_| active);
+        let ready = match &pool {
+            Some(p) => st.fleet.ensure_schema(p, st.cfg.no_migrate).await,
+            None => false,
+        };
+        if !ready {
+            for (_, (stop, _)) in tasks.drain() {
+                stop.store(true, Ordering::SeqCst);
+            }
             st.fleet.set_fsd(|f| f.stream = "off");
             tokio::time::sleep(Duration::from_secs(30)).await;
             continue;
-        };
-        if !st.fleet.ensure_schema(&pool, st.cfg.no_migrate).await {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            continue;
         }
-        let vins = store::car_vins(&pool).await.unwrap_or_default();
-        let mut streamed = false;
-        for (car_id, vin) in vins {
+        let pool = pool.expect("checked");
+        for (car_id, vin) in store::car_vins(&pool).await.unwrap_or_default() {
             let driving = st.live.get(car_id).await.and_then(|l| l.state).is_some_and(|s| s == "driving");
             if driving {
                 last_driving.insert(car_id, Instant::now());
-            } else if let Some(t) = last_driving.get(&car_id).copied() {
-                if t.elapsed() > STREAM_AFTER_DRIVE {
-                    // The drive is over: pull recorded history once to fill any gap.
-                    last_driving.remove(&car_id);
-                    st.fleet.set_fsd(|f| f.history_due = true);
-                    st.fleet.wake();
-                    continue;
-                }
-            } else {
-                continue;
             }
-            streamed = true;
-            let c = ctx(&st, &s);
-            let cursor = st.fleet.fsd().cursors.get(&car_id).copied();
-            st.fleet.set_fsd(|f| f.stream = "connected");
-            let pool2 = pool.clone();
-            let res = teslemetry::stream_once(&c, &vin, cursor, |d| {
-                let pool = pool2.clone();
-                async move {
-                    if let Err(e) = store::insert_samples(&pool, car_id, &d.readings, "stream").await {
-                        tracing::warn!(error = %e, "could not store FSD samples");
-                    }
+            let wanted = last_driving.get(&car_id).is_some_and(|t| t.elapsed() <= STREAM_AFTER_DRIVE);
+            if wanted && !tasks.contains_key(&car_id) {
+                let stop = Arc::new(AtomicBool::new(false));
+                let h = tokio::spawn(car_stream(st.clone(), pool.clone(), car_id, vin, stop.clone()));
+                tasks.insert(car_id, (stop, h));
+            } else if !wanted && last_driving.remove(&car_id).is_some() {
+                // The drive is over: stop streaming and pull recorded history to fill any gap.
+                if let Some((stop, _)) = tasks.remove(&car_id) {
+                    stop.store(true, Ordering::SeqCst);
                 }
-            })
-            .await;
-            match res {
-                Ok(Some(c)) => st.fleet.set_fsd(|f| {
-                    f.cursors.insert(car_id, c);
-                }),
-                Ok(None) => {}
-                Err(e) => {
-                    tracing::warn!(car_id, error = %e, "Teslemetry SSE failed");
-                    st.fleet.set_fsd(|f| {
-                        f.stream = "error";
-                        f.last_error = Some(e.to_string());
-                    });
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                }
+                st.fleet.set_fsd(|f| f.history_due = true);
+                st.fleet.wake();
             }
         }
-        if !streamed {
+        if tasks.is_empty() {
             st.fleet.set_fsd(|f| {
                 if f.stream != "error" {
                     f.stream = "idle";
                 }
             });
-            tokio::time::sleep(Duration::from_secs(15)).await;
-        } else {
-            tokio::time::sleep(Duration::from_secs(1)).await;
         }
+        tokio::time::sleep(Duration::from_secs(15)).await;
     }
 }
 
@@ -959,5 +992,8 @@ mod tests {
         assert!(path.contains("&pageNo=2&pageSize=50&sortBy=chargeStartDateTime&sortOrder=ASC"));
         assert_eq!(pct(1.0, 4.0), Some(25.0));
         assert_eq!(pct(1.0, 0.0), None);
+        assert_eq!(backoff(0), Duration::from_secs(5));
+        assert_eq!(backoff(2), Duration::from_secs(20));
+        assert_eq!(backoff(10), Duration::from_secs(300));
     }
 }

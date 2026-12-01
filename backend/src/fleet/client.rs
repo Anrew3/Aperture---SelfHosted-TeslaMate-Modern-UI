@@ -332,11 +332,13 @@ impl Ctx<'_> {
         }
     }
 
-    /// Opens a Server-Sent Events stream (Teslemetry). Not counted against the call cap.
+    /// Opens a Server-Sent Events stream (Teslemetry only, `egress::external_stream`). Not counted
+    /// against the call cap.
     pub async fn sse(&self, path: &str) -> Result<reqwest::Response, FleetError> {
         let (id, p) = self.provider()?;
         self.check_backoff()?;
-        let http: EgressClient = egress::external(Purpose::TeslaFleet(p)).map_err(egress_error)?;
+        // A long-lived stream: no total timeout, closed after 90 s without data (Teslemetry only).
+        let http: EgressClient = egress::external_stream(Purpose::TeslaFleet(p)).map_err(egress_error)?;
         let token = self.bearer(id, p).await?;
         let url = format!("{}{path}", self.api_base(p));
         let resp = http

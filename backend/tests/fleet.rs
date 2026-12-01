@@ -558,7 +558,8 @@ async fn teslemetry_fsd_attribution_sse_and_tools() {
     let ctx = aperture::fleet::client::Ctx { fleet: &st.fleet, cfg: &st.cfg, secrets: &st.secrets, kv: &st.kv, settings: &s };
     let got = Arc::new(StdMutex::new(Vec::new()));
     let g2 = got.clone();
-    let cursor = aperture::fleet::teslemetry::stream_once(&ctx, VIN, None, |d| {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let cursor = aperture::fleet::teslemetry::stream_once(&ctx, VIN, None, &stop, |d| {
         let g = g2.clone();
         let pool = pool.clone();
         async move {
