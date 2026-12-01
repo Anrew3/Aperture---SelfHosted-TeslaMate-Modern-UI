@@ -95,10 +95,11 @@ jobs:
                     'Use "reject" if anything is blocking or you are unsure.')
           user = f"<repo_rules>\n{rules}\n</repo_rules>\n<diff>\n{diff}\n</diff>"
           resp = http("https://api.anthropic.com/v1/messages", {
-              "model": os.environ["MODEL"], "max_tokens": 2000, "system": system,
+              "model": os.environ["MODEL"], "max_tokens": 4000, "system": system,
               "messages": [{"role": "user", "content": user}]},
               {"authorization": "Bearer " + tok, "anthropic-version": "2026-10-21", "content-type": "application/json"})
           text = "".join(b.get("text", "") for b in resp["content"])
+          print("stop_reason:", resp.get("stop_reason"), "| blocks:", [b.get("type") for b in resp["content"]], "| head:", text[:300].replace("\n", " "))
           try:
               out = json.loads(text[text.index("{"): text.rindex("}") + 1])
               verdict = out["verdict"]
