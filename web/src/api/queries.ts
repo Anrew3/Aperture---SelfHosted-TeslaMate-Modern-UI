@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
-import type { AppSettings, Bucket, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
+import type { AppSettings, Bucket, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric } from './types'
 
 export const qk = {
   health: ['health'] as const,
@@ -19,6 +19,9 @@ export const qk = {
   chargeStats: (id: number, q: object) => ['car', id, 'charge-stats', q] as const,
   charge: (id: number) => ['charge', id] as const,
   geofences: ['geofences'] as const,
+  priceSuggestion: (id: number) => ['charge', id, 'price-suggestion'] as const,
+  dcfc: ['dcfc'] as const,
+  dcfcStatus: ['dcfc', 'status'] as const,
   heatmap: (id: number, q: object) => ['car', id, 'heatmap', q] as const,
 }
 
@@ -136,5 +139,51 @@ export function useUpdateDeparture(id: number | undefined) {
   return useMutation({
     mutationFn: (plan: DeparturePlanInput) => api.updateDeparture(id!, plan),
     onSuccess: (data) => qc.setQueryData(qk.departure(id ?? 0), data),
+  })
+}
+
+// ---------------------------------------------------------------- DCFC Tracker
+export const useDcfc = () => useQuery({ queryKey: qk.dcfc, queryFn: api.dcfc })
+export const useDcfcStatus = (enabled = true) =>
+  useQuery({
+    queryKey: qk.dcfcStatus,
+    queryFn: api.dcfcStatus,
+    enabled,
+    // poll faster while a sync runs
+    refetchInterval: (q) => (q.state.data?.running ? 2_000 : 60_000),
+  })
+
+export function useUpdateDcfc() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: DcfcSettingsInput) => api.updateDcfc(body),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.dcfc, data)
+      qc.invalidateQueries({ queryKey: qk.dcfcStatus })
+    },
+  })
+}
+export const useTestDcfc = () => {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: api.testDcfc, onSuccess: () => qc.invalidateQueries({ queryKey: qk.dcfcStatus }) })
+}
+export function useSyncDcfc() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: api.syncDcfc, onSuccess: (data) => qc.setQueryData(qk.dcfcStatus, data) })
+}
+
+export const usePriceSuggestion = (id: number, enabled: boolean) =>
+  useQuery({ queryKey: qk.priceSuggestion(id), queryFn: () => api.priceSuggestion(id), enabled, retry: false })
+
+export function usePriceSuggestionAction(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (action: 'accept' | 'reject' | 'undo') => api.priceSuggestionAction(id, action),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.priceSuggestion(id), data)
+      qc.invalidateQueries({ queryKey: qk.charge(id) })
+      qc.invalidateQueries({ queryKey: ['car'] })
+      qc.invalidateQueries({ queryKey: qk.dcfcStatus })
+    },
   })
 }

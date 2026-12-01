@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
+import { DcfcSection } from '@/components/settings/DcfcSection'
 
 export const Route = createFileRoute('/settings')({ component: SettingsPage })
 
@@ -173,6 +174,8 @@ function SettingsPage() {
           ) : null}
         </CardBody>
       </Card>
+
+      <DcfcSection />
     </Reveal>
   )
 }
