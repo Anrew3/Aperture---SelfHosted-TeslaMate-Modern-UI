@@ -1,0 +1,56 @@
+name: fuzz
+# cargo-fuzz (libFuzzer) targets for the backend's untrusted-input parsers: TeslaMate MQTT
+# payloads, the secrets file, and the Cloudflare Access JWKS (backend/fuzz/). Short run on PRs
+# that touch the backend, longer run weekly. A crash fails the job and uploads the reproducer.
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "43 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [mqtt_payload, secrets_parse, jwks_parse]
+    env:
+      CARGO_TERM_COLOR: always
+      # Seconds per target: 60 on PRs, 600 on the weekly schedule / manual runs.
+      FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Plain rustup (preinstalled on the runner); libFuzzer needs nightly sanitizers.
+      - name: Toolchain
+        run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend/fuzz
+          key: ${{ matrix.target }}
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version 0.13.1
+      - name: Fuzz
+        working-directory: backend
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048
+      - name: Upload crash reproducers
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: backend/fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore

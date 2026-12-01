@@ -7,7 +7,7 @@ version: 2
 updates:
   - package-ecosystem: cargo
     # Every Rust workspace (own Cargo.lock); add new tools/ crates here and to supply-chain.yml.
-    directories: ["/backend", "/egress-proxy", "/tools/demo-gen-fetch"]
+    directories: ["/backend", "/backend/fuzz", "/egress-proxy", "/tools/demo-gen-fetch"]
     schedule:
       interval: weekly
       day: monday

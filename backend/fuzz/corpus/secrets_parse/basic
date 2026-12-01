@@ -1,0 +1,6 @@
+# demo secrets
+APERTURE_EXAMPLE=demo-value-0000
+TESLAMATE_API_TOKEN=not-a-real-token
+
+bad line
+KEY=has space

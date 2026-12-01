@@ -111,6 +111,13 @@ fn parse_jwks(body: &[u8]) -> Result<HashMap<String, Arc<RsaKey>>, String> {
     Ok(out)
 }
 
+/// Fuzzing entry point (backend/fuzz): feeds untrusted bytes to the JWKS parser and returns
+/// how many keys it accepted. Not part of the public API.
+#[doc(hidden)]
+pub fn fuzz_parse_jwks(body: &[u8]) -> usize {
+    parse_jwks(body).map(|m| m.len()).unwrap_or(0)
+}
+
 struct Keys {
     map: HashMap<String, Arc<RsaKey>>,
     fetched_at: Option<Instant>,
