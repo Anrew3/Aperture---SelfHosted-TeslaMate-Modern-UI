@@ -70,7 +70,10 @@ export type RawDrive = DriveSummary & {
   /** dataset month file (local time) */
   month: string
 }
-export type RawCharge = ChargeSummary & {
+export type RawCharge = Omit<ChargeSummary, 'network'> & {
+  /** set by newer datasets (a NetworkRef or a key); classified when absent */
+  network?: unknown
+  fast_charger_type?: string | null
   place_id: string
   geofence_id: number | null
   site?: 'home' | 'campus' | 'supercharger'
