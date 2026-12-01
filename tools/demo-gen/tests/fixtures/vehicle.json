@@ -1,0 +1,57 @@
+{
+  "model": "2022 Tesla Model 3 Long Range AWD (Dual Motor), US build",
+  "demo_identity": { "name": "Demo", "vin": "5YJ3E1EA0XF000000", "note": "Fake identity per repo rules; never a real VIN." },
+  "battery": {
+    "nominal_kwh": 82.0,
+    "usable_kwh": 76.5,
+    "usable_note": "approx: tests put usable at 76-77 kWh",
+    "chemistry": "NCA",
+    "cells": "Panasonic 2170 (Giga Nevada), Fremont-built car",
+    "chemistry_note": "approx: Panasonic NCA is the norm for US 2022 LR cars; the LG 5L NMC pack (78.1/75 kWh) is the Shanghai/EU car.",
+    "sources": ["https://insideevs.com/news/519382/tesla-model3-82kwh-charging-analysis/", "https://electrek.co/2020/11/10/tesla-model-3-82-kwh-battery-pack-new-cells/", "https://ev-database.org/car/1591/Tesla-Model-3-Long-Range-AWD"]
+  },
+  "epa": {
+    "range_mi_18in": 358, "range_km_18in": 576,
+    "range_mi_19in": 334, "range_km_19in": 538,
+    "demo_wheels": "18in Aero",
+    "mpge_combined": 131, "mpge_city": 134, "mpge_highway": 126,
+    "kwh_per_100mi": 26,
+    "wall_to_wheels_wh_per_km": 160,
+    "sources": ["https://www.fueleconomy.gov/feg/bymodel/2022_Tesla_Model_3.shtml", "https://insideevs.com/news/556299/2022-tesla-model3-epa-range/"]
+  },
+  "teslamate": {
+    "rated_wh_per_km": 152,
+    "approx": true,
+    "note": "TeslaMate derives efficiency from rated range; ~150-153 Wh/km is typical for this car. 76.5 kWh * 1000 / 576 km = 133 Wh/km would be the naive usable/EPA figure, but rated range uses its own constant."
+  },
+  "body": {
+    "curb_mass_kg": 1844, "curb_mass_lb": 4065, "curb_mass_note": "sources range 4034-4065 lb",
+    "drag_coefficient": 0.23,
+    "frontal_area_m2": 2.22, "frontal_area_approx": true,
+    "rolling_resistance_coefficient": 0.0095, "rolling_resistance_approx": true,
+    "sources": ["https://www.edmunds.com/tesla/model-3/2022/st-401922686/features-specs/", "https://electrek.co/2016/04/28/tesla-model-3-aerodynamic-drag/", "https://teslamotorsclub.com/tmc/threads/model-3-battery-size.67538/page-5"]
+  },
+  "ac_charging": {
+    "onboard_charger_max_kw": 11.5, "onboard_charger_max_a": 48,
+    "home_wall_connector": { "amps": 48, "volts": 240, "kw": 11.5 },
+    "campus_level2_kw": 6.6, "campus_level2_approx": true, "campus_note": "ChargePoint CT4000-class J1772 ports, typically 30-32 A when both ports are in use",
+    "efficiency": 0.88, "efficiency_range": [0.85, 0.90], "efficiency_approx": true,
+    "sources": ["https://ev-database.org/car/1591/Tesla-Model-3-Long-Range-AWD"]
+  },
+  "dc_charging": {
+    "peak_kw": 250,
+    "avg_kw_20_80": 94,
+    "minutes_20_80": 31,
+    "v3_curve_kw_vs_soc": [[5, 245], [10, 245], [20, 200], [30, 150], [40, 120], [50, 100], [60, 80], [70, 62], [80, 45], [90, 30], [100, 10]],
+    "curve_approx": true,
+    "curve_note": "synthesised from the cited tests; real curves depend on pack temperature (preconditioning) and stall sharing. V2 (120-150 kW) sites cap the curve at their max.",
+    "sources": ["https://insideevs.com/news/519382/tesla-model3-82kwh-charging-analysis/", "https://cleantechnica.com/2019/06/24/tesla-model-3-on-supercharger-v3-adds-50-range-in-under-12-minutes-charts/"]
+  },
+  "regen": { "max_kw": 75, "approx": true, "note": "~70-80 kW; reduced when the pack is cold or near full" },
+  "hvac_hot_weather_kw": { "steady_ac": [1.5, 3.0], "initial_cooldown": [4.0, 6.0], "cabin_overheat_protection": 0.3, "approx": true },
+  "degradation": {
+    "at_28000_mi_pct": 6, "range_pct": [5, 7], "approx": true,
+    "note": "Tesla's curve drops early then flattens (~15% at 200k mi). Recurrent reports ~95% range retained at 3 years.",
+    "sources": ["https://insideevs.com/news/723734/tesla-model-3y-battery-capacity-degradation-200000miles/", "https://www.recurrentauto.com/questions/how-much-battery-degradation-should-i-expect-in-my-tesla-model-3-after-the-first-three-years"]
+  }
+}

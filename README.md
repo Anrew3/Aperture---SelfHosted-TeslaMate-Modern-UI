@@ -13,8 +13,8 @@
 # Aperture
 
 A modern, self-hosted UI for [TeslaMate](https://github.com/teslamate-org/teslamate).
-It has a Rust (axum) backend and a React 19 frontend, ships as one small container, runs fully offline, and is meant to be reached
-over Tailscale.
+It has a Rust (axum) backend and a React 19 frontend, ships as small signed containers, and by default runs with no internet route of its own,
+behind Tailscale, Pangolin or Cloudflare.
 
 - **Live dashboard**: SoC, range, charging, climate, locks, TPMS and location, streamed from TeslaMate's MQTT
 - **Time to go**: when the charge will finish, and the ETA and arrival SoC while navigating
@@ -30,29 +30,29 @@ See [PLAN.md](PLAN.md) for the architecture and [docs/API.md](docs/API.md) for t
 
 ## Deploy (next to TeslaMate)
 
-1. Clone this repo into your TeslaMate folder as `./aperture`.
-2. Create the least-privilege DB role:
-   ```sh
-   docker compose exec -T database psql -U teslamate teslamate \
-     -v pw="'a-strong-password'" < aperture/deploy/sql/aperture-role.sql
-   ```
-3. Copy the two services from `deploy/docker-compose.example.yml` into your `docker-compose.yml`.
-   Use `build: ./aperture` for the `aperture` service. Put the Tailscale serve config at
-   `./aperture/tailscale/serve.json` (copy it from `deploy/tailscale/serve.json`). Then set `TS_AUTHKEY` and
-   `APERTURE_DB_PASS` in `.env`.
-4. `docker compose up -d --build aperture aperture-ts`, then open `https://aperture.<tailnet>.ts.net`.
+The default deployment is hardened. The Aperture container holds your API keys and is **offline**: it has no
+route to the internet. Outbound traffic goes only through `aperture-egress`, a separate proxy that passes
+end-to-end-encrypted TLS tunnels to the hosts in a read-only allowlist, so it never sees keys or payloads. Inbound,
+Tailscale, Pangolin or Cloudflare reaches only the web UI, after you sign in. No host ports are published.
 
-No ports are published on the host. Aperture listens on `127.0.0.1` inside the Tailscale sidecar's
-network namespace, so the tailnet is the only way in. With `APERTURE_AUTH=tailscale`, the user comes from
-the `Tailscale-User-Login` header that `tailscale serve` adds. You can restrict access with `APERTURE_ALLOWED_USERS`.
+```sh
+git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
+cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
+mkdir -p state tiles && sudo chown 65532:65532 state && $EDITOR .env allowlist.toml
+docker compose -f compose.yml -f compose.tailscale.yml up -d     # or compose.pangolin.yml / compose.cloudflare.yml
+```
 
-Prefer a browser-only setup with single sign-on? Aperture also runs behind **Pangolin** (`APERTURE_AUTH=pangolin`)
-or **Cloudflare Tunnel + Access** (`APERTURE_AUTH=cloudflare_access`). You sign in once at the proxy and land on the
-dashboard. See [`docs/ACCESS.md`](docs/ACCESS.md) and `deploy/pangolin/` or `deploy/cloudflare/`.
+Then, in your TeslaMate folder, copy `deploy/compose/teslamate.override.yml` in as `docker-compose.override.yml`,
+create Aperture's least-privilege DB role from [`deploy/sql/aperture-role.sql`](deploy/sql/aperture-role.sql), and
+run `docker compose up -d`. Full steps, allowlist trimming and the lockdown checks:
+[`deploy/compose/README.md`](deploy/compose/README.md).
 
-Want the network to enforce the egress policy too, even against a modified Aperture? [`deploy/hardened/`](deploy/hardened/README.md)
-puts Aperture on a Docker network with no internet route, behind `aperture-egress`, a small allowlist-only CONNECT
-proxy ([`egress-proxy/`](egress-proxy/)). It works with all three access modes.
+- **Access methods:** Tailscale (tailnet only), Pangolin or Cloudflare Tunnel + Access (browser SSO). One overlay
+  file each; see [`docs/ACCESS.md`](docs/ACCESS.md).
+- **Basic install:** [`deploy/basic/`](deploy/basic/README.md) is a single container plus a Tailscale sidecar with
+  no egress proxy. It is **less isolated**: only the in-code guard limits what Aperture contacts.
+- **Security:** [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) (what is protected, from whom, and what isn't) and
+  [`docs/NETWORK.md`](docs/NETWORK.md) (the egress policy).
 
 ### Charging prices from DCFC Tracker (optional)
 When a DC fast-charging session has no price from TeslaMate or a geofence, Aperture can look up the station's price
@@ -60,9 +60,9 @@ with the [DCFC Tracker API](https://dcfctracker.com/developers) (Pro plan, bring
 for you to confirm or apply it automatically. Only the backend contacts `dcfctracker.com`, and only once a key is set.
 
 - **Key in Settings (no extra setup):** paste it under Settings → Charging prices. It is written to
-  `$APERTURE_STATE_DIR/secrets.env` (default `/data/state`, mounted from `./aperture/state`) with mode 0600 and
+  `$APERTURE_STATE_DIR/secrets.env` (default `/data/state`, mounted from `deploy/compose/state`) with mode 0600 and
   loaded immediately. **This folder holds secrets:** it is gitignored; back it up privately. The container user
-  (uid 65532) must be able to write it: `mkdir -p aperture/state && sudo chown 65532:65532 aperture/state`.
+  (uid 65532) must be able to write it: `mkdir -p state && sudo chown 65532:65532 state`.
 - **Key via environment:** `APERTURE_DCFC_API_KEY=dcfc_…` takes precedence and is shown read-only in Settings.
 - The key is never stored in the database, never returned by the API and never logged.
 
@@ -94,7 +94,7 @@ when you configure a DCFC key, and Cloudflare's key endpoint in `cloudflare_acce
 TeslaMateApi can only reach services on your private Docker network. See [docs/NETWORK.md](docs/NETWORK.md). For a street basemap, download a regional extract with the
 [Protomaps CLI](https://docs.protomaps.com/pmtiles/cli), for example
 `pmtiles extract https://build.protomaps.com/<date>.pmtiles basemap.pmtiles --bbox=<your area>`.
-Put it at `./aperture/tiles/basemap.pmtiles`. Without it, maps still draw routes, hexes and geofences on a
+Put it at `deploy/compose/tiles/basemap.pmtiles`. Without it, maps still draw routes, hexes and geofences on a
 plain background.
 
 ## Development
@@ -114,9 +114,10 @@ Tagged releases publish signed multi-arch images (amd64 + arm64) to GHCR:
 |---|---|
 | `ghcr.io/apertureev/aperture` | Default, **read-only** build (no car-command code) |
 | `ghcr.io/apertureev/aperture-car-control` | Includes car commands (still off until `APERTURE_CAR_CONTROL=on`) |
-| `ghcr.io/apertureev/aperture-egress` | Allowlist-only egress proxy for the hardened topology |
+| `ghcr.io/apertureev/aperture-egress` | Allowlist-only egress proxy of the default deployment |
 
-Every release lists image digests and the egress policy fingerprint. Verify before running:
+Every release lists image digests and the egress policy fingerprint. Pin a version in `.env` (`APERTURE_VERSION`),
+or a digest (`image: ghcr.io/apertureev/aperture:<version>@sha256:<digest>`). Verify before running:
 ```sh
 cosign verify ghcr.io/apertureev/aperture:<version> \
   --certificate-identity-regexp '^https://github.com/ApertureEV/aperture/.github/workflows/release.yml@refs/tags/v' \

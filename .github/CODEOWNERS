@@ -9,4 +9,5 @@
 /.github/workflows/              @Anrew3
 /.github/CODEOWNERS              @Anrew3
 /egress-proxy/                   @Anrew3
+/deploy/compose/                 @Anrew3
 /deploy/hardened/                @Anrew3
