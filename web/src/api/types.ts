@@ -23,17 +23,7 @@ export type RangeRequestQuery = NonNullable<operations['range_predict']['paramet
 // Mirrors docs/API.md exactly. Do not diverge — change the contract first.
 export type ISO = string
 
-export interface Health {
-  status: 'ok' | 'degraded'
-  db: boolean
-  mqtt: boolean
-  teslamate_schema_version: string | null
-  version: string
-  egress: EgressStatus
-  car_control: CarControlStatus
-  /** null when enabled */
-  car_control_reason: CarControlReason | null
-}
+export type Health = Schemas['Health']
 
 /** docs/NETWORK.md: what Aperture may contact right now. */
 export interface EgressStatus {
@@ -244,27 +234,8 @@ export type CarCommandName =
   | 'set_scheduled_departure'
 export type CommandParams = Record<string, number | boolean>
 export type CarCommandRequest = Schemas['CarCommandRequest']
-export interface CommandResult {
-  /** audit log id */
-  id: number
-  car_id: number
-  command: CarCommandName
-  ok: boolean
-  reason: string | null
-  at: ISO
-}
-export interface CommandLogEntry {
-  id: number
-  at: ISO
-  car_id: number
-  user: string | null
-  via: 'ui' | (string & {})
-  command: CarCommandName
-  params: CommandParams
-  result: 'ok' | 'failed' | 'error' | 'pending'
-  detail: string | null
-  duration_ms: number | null
-}
+export type CommandResult = Schemas['CommandResult']
+export type CommandLogEntry = Schemas['CommandLogEntry']
 
 export interface LiveState {
   car_id: number
@@ -426,27 +397,7 @@ export interface ChargeDetail extends ChargeSummary {
 
 export type Bucket = 'day' | 'week' | 'month' | 'year'
 
-export interface DriveStats {
-  totals: {
-    drives: number
-    distance_km: number
-    duration_min: number
-    energy_kwh: number
-    efficiency_wh_km: number | null
-    speed_max: number | null
-    avg_speed_kmh: number | null
-  }
-  buckets: {
-    start: ISO
-    drives: number
-    distance_km: number
-    duration_min: number
-    energy_kwh: number
-    efficiency_wh_km: number | null
-  }[]
-  efficiency_by_temp: { temp_c: number; efficiency_wh_km: number; distance_km: number }[]
-  efficiency_by_speed: { speed_kmh: number; efficiency_wh_km: number; distance_km: number }[]
-}
+export type DriveStats = Schemas['DriveStats']
 
 export interface ChargeStats {
   totals: {
@@ -492,24 +443,8 @@ export interface Geofence {
   tariff: GeofenceTariff | null
 }
 export type GeofenceInput = Schemas['GeofenceInput']
-export interface GeofenceImpact {
-  charges_matched: number
-  drives_start_matched: number
-  drives_end_matched: number
-  overlaps: { id: number; name: string }[]
-  charges_cost_recalculable: number
-}
-export interface RecalcResult {
-  dry_run: boolean
-  /** schedule when the geofence's tariff is enabled */
-  mode: 'flat' | 'schedule'
-  charges_updated: number
-  /** manual costs left alone (overwrite_manual = false) */
-  skipped_manual: number
-  total_cost_before: number | null
-  total_cost_after: number | null
-  sample: { charge_id: number; start_date: ISO; before: number | null; after: number | null; segments: CostSegment[] | null }[]
-}
+export type GeofenceImpact = Schemas['GeofenceImpact']
+export type RecalcResult = Schemas['RecalcResult']
 
 // ---- Time-of-use pricing. Rule times are local wall-clock in `timezone`.
 export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
@@ -567,12 +502,7 @@ export interface CostBreakdown {
   energy_kwh: number | null
   segments: CostSegment[]
 }
-export interface TariffPreview {
-  from: ISO
-  to: ISO
-  segments: { start: ISO; end: ISO; rate: Rate; rule: string | null }[]
-  hours: { rate: Rate; hours: number }[]
-}
+export type TariffPreview = Schemas['TariffPreview']
 
 export interface HeatCell {
   h3: string
@@ -594,10 +524,7 @@ export interface Heatmap {
   bounds: [number, number, number, number] | null
 }
 
-export interface MapConfig {
-  pmtiles_url: string | null
-  attribution: string | null
-}
+export type MapConfig = Schemas['MapConfig']
 
 export type LiveEvent = { type: 'state'; car_id: number; state: LiveState }
 
@@ -678,14 +605,7 @@ export interface DcfcSettings {
   }
 }
 export type DcfcSettingsInput = Schemas['DcfcSettingsInput']
-export interface DcfcTestResult {
-  ok: true
-  plan: string
-  limit: number
-  used: number
-  remaining: number
-  resets_at: ISO | null
-}
+export type DcfcTestResult = Schemas['DcfcTestResult']
 export interface DcfcRunResult {
   processed: number
   suggested: number
@@ -693,16 +613,7 @@ export interface DcfcRunResult {
   unmatched: number
   errors: number
 }
-export interface DcfcStatus {
-  enabled: boolean
-  configured: boolean
-  running: boolean
-  last_sync: ISO | null
-  last_result: DcfcRunResult | null
-  last_error: string | null
-  pending: number
-  quota: { limit: number | null; remaining: number | null; reset_at: ISO | null; plan: string | null; updated_at: ISO | null } | null
-}
+export type DcfcStatus = Schemas['DcfcStatus']
 
 // ---------------------------------------------------------------- Insights pack (PLAN.md §5c)
 export type VehicleMode = 'auto' | 'class' | 'custom'
@@ -710,26 +621,7 @@ export type VehicleClassId = 'midsize_sedan_v6' | 'large_luxury_sedan_v8' | 'mid
 export type FuelGrade = 'regular' | 'premium'
 export type FuelPriceSource = 'manual' | 'eia'
 export type EiaArea = 'NUS' | 'R10' | 'R20' | 'R30' | 'R40' | 'R50' | 'SCA'
-export interface InsightSettings {
-  /** 0.5..48, default 4 */
-  trip_gap_hours: number
-  /** 10..5000, default 150 */
-  trip_min_km: number
-  /** 0..2000, default 400 */
-  grid_co2_g_per_kwh: number
-  /** default auto: class from cars.model */
-  vehicle_mode: VehicleMode
-  vehicle_class: VehicleClassId | null
-  /** 1..40, default 8: custom comparison (the UI shows MPG with miles) */
-  petrol_l_per_100km: number
-  fuel_grade: 'auto' | FuelGrade
-  fuel_price_source: FuelPriceSource
-  /** 0..20, default 1.8: "My price", app currency per litre */
-  petrol_price_per_l: number
-  eia_enabled: boolean
-  eia_area: EiaArea
-  ecb_enabled: boolean
-}
+export type InsightSettings = Schemas['InsightSettings']
 export interface VehicleClass {
   id: VehicleClassId
   label: string
@@ -792,23 +684,7 @@ export interface BatteryMonth {
   range_at_100_km: number
   samples: number
 }
-export interface BatteryHealth {
-  car_id: number
-  samples: number
-  baseline_capacity_kwh: number | null
-  baseline_range_at_100_km: number | null
-  current_capacity_kwh: number | null
-  current_range_at_100_km: number | null
-  /** usable capacity when new, from the vehicle spec table */
-  nominal_capacity_kwh: number | null
-  /** what health_pct compares against */
-  basis: 'nominal' | 'estimate'
-  health_pct: number | null
-  degradation_pct: number | null
-  months: BatteryMonth[]
-  /** [unix_ms, capacity_kwh] */
-  points: [number, number][]
-}
+export type BatteryHealth = Schemas['BatteryHealth']
 
 export interface IdlePeriod {
   start: ISO
@@ -843,19 +719,7 @@ export interface VampireDrain {
   rates: { asleep_w: number | null; awake_w: number | null }
   periods: IdlePeriod[]
 }
-export interface EnergyBreakdown {
-  car_id: number
-  from: ISO | null
-  to: ISO | null
-  charged_kwh: number
-  added_kwh: number
-  charging_loss_kwh: number
-  driving_kwh: number
-  idle_kwh: number
-  idle_awake_kwh: number
-  idle_asleep_kwh: number
-  other_kwh: number
-}
+export type EnergyBreakdown = Schemas['EnergyBreakdown']
 export interface Savings {
   car_id: number
   from: ISO | null
@@ -966,10 +830,7 @@ export interface NotificationSettings {
   last_error: string | null
 }
 export type NotificationSettingsInput = Schemas['NotificationSettingsInput']
-export interface NotificationTestResult {
-  ok: true
-  status: number
-}
+export type NotificationTestResult = Schemas['NotificationTestResult']
 
 // ---- Ion: the AI assistant + MCP server (docs/API.md). Money in USD.
 export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'local'
@@ -1022,15 +883,7 @@ export interface AiSettings {
 }
 export type AiSettingsInput = Schemas['AiSettingsInput']
 
-export interface AiConversation {
-  id: string
-  title: string
-  car_id: number | null
-  model: string
-  spent_usd: number
-  created_at: ISO
-  updated_at: ISO
-}
+export type AiConversation = Schemas['AiConversation']
 export interface AiToolActivity {
   id: string
   name: string
@@ -1048,10 +901,7 @@ export interface AiMessage {
   created_at: ISO
   stop_reason: AiStopReason
 }
-export interface AiConversationDetail {
-  conversation: AiConversation
-  messages: AiMessage[]
-}
+export type AiConversationDetail = Schemas['AiConversationDetail']
 
 export type AiProposalKind = 'charge_cost' | 'geofence_create' | 'geofence_update' | 'geofence_delete' | 'geofence_schedule' | 'dcfc_accept' | 'departure_plan' | 'smart_charge_plan' | 'car_command'
 export type AiProposalStatus = 'pending' | 'applied' | 'dismissed' | 'undone' | 'expired'
@@ -1074,29 +924,10 @@ export interface AiProposal {
   applied_at: ISO | null
   expires_at: ISO
 }
-export interface AiAuditEntry {
-  id: number
-  at: ISO
-  actor: string | null
-  action: 'propose' | 'apply' | 'undo' | 'dismiss'
-  proposal_id: string | null
-  kind: string | null
-  summary: string | null
-}
+export type AiAuditEntry = Schemas['AiAuditEntry']
 
-export interface McpClient {
-  id: string
-  name: string
-  token_prefix: string
-  created_at: ISO
-  last_used_at: ISO | null
-  revoked_at: ISO | null
-}
-export interface McpClientCreated {
-  client: McpClient
-  /** shown once */
-  token: string
-}
+export type McpClient = Schemas['McpClient']
+export type McpClientCreated = Schemas['McpClientCreated']
 
 export type AiChatRequest = Schemas['ChatInput']
 export type AiChatEvent =
@@ -1330,55 +1161,7 @@ export interface PastCharger {
   along_km: number
   off_route_km: number
 }
-export interface RangePrediction {
-  car_id: number
-  origin: { latitude: number; longitude: number; label: string | null; source: 'live' | 'last_drive' | 'input' }
-  destination: { latitude: number; longitude: number; label: string | null }
-  route: {
-    source: 'past_drive' | 'estimate'
-    distance_km: number
-    straight_km: number
-    detour_factor: number | null
-    drive_id: number | null
-    matched_drives: number
-    reversed: boolean
-    ascent_m: number | null
-    descent_m: number | null
-    elevation_source: 'past_drive' | 'endpoints' | null
-    speed_kmh: number
-    duration_min: number
-  }
-  round_trip: boolean
-  start_soc: number
-  start_soc_source: 'live' | 'input'
-  outside_temp_c: number | null
-  temp_source: 'live' | 'input' | 'history' | null
-  reserve_pct: number
-  model: {
-    base_wh_km: number
-    speed_band_kmh: number | null
-    temp_band_c: number | null
-    base_source: 'history' | 'car_efficiency' | 'default'
-    climate_kw: number
-    climate_kwh: number
-    elevation_kwh: number
-    regen_fraction: number
-    regen_source: 'learned' | 'default'
-    mass_kg: number
-    capacity_kwh: number
-    capacity_source: 'estimate' | 'vehicle_profile' | 'default'
-    spread: [number, number]
-    samples: number
-  }
-  energy_kwh: { p10: number; p50: number; p90: number }
-  arrival: SocBand
-  return: SocBand | null
-  verdict: RangeVerdict
-  headline: string
-  min_departure_soc: number
-  chargers: PastCharger[]
-  notes: string[]
-}
+export type RangePrediction = Schemas['RangePrediction']
 /** Destination: exactly one of lat+lon, geofence_id, address_id, drive_id. */
 // ---- Parking history
 export interface ParkingStay {
@@ -1413,22 +1196,8 @@ export interface ParkingHeatmap {
   hidden_stays: number
   bounds: [number, number, number, number] | null
 }
-export interface ParkingSpot {
-  key: string
-  label: string
-  geofence_id: number | null
-  latitude: number
-  longitude: number
-  stays: number
-  total_hours: number
-  avg_hours: number
-  last_parked: ISO
-  soc_lost_per_day: number | null
-}
-export interface ParkingSettings {
-  hidden_geofence_ids: number[]
-  min_stay_minutes: number
-}
+export type ParkingSpot = Schemas['ParkingSpot']
+export type ParkingSettings = Schemas['ParkingSettings']
 
 // ---------------------------------------------------------------- Tesla Fleet connection (optional, off by default)
 // Aperture's own connection for two extras: billed Supercharger sessions and FSD miles (Teslemetry only).
@@ -1476,13 +1245,7 @@ export interface TeslaFleetSettings {
   ultra_secure_locked: boolean
 }
 export type TeslaFleetSettingsInput = Schemas['TeslaFleetSettingsInput']
-export interface TeslaFleetTestResult {
-  ok: true
-  provider: FleetProviderId
-  vehicles: number
-  /** vehicles whose VIN is a TeslaMate car */
-  matched_cars: number
-}
+export type TeslaFleetTestResult = Schemas['TeslaFleetTestResult']
 export interface TeslaSyncResult {
   fetched: number
   new: number
@@ -1492,30 +1255,7 @@ export interface TeslaSyncResult {
   skipped_manual: number
   needs_fx: number
 }
-export interface TeslaFleetStatus {
-  provider: FleetProviderId
-  configured: boolean
-  /** why nothing can be sent right now, e.g. "internet access is off (Ultra Secure Mode)" */
-  blocked: string | null
-  running: boolean
-  last_sync: ISO | null
-  last_result: TeslaSyncResult | null
-  last_error: string | null
-  backfill_done: boolean
-  synced_through: ISO | null
-  calls_today: number
-  daily_call_cap: number
-  retry_after: ISO | null
-  sessions: { total: number; applied: number; matched: number; unmatched: number; needs_fx: number; skipped_manual: number }
-  fsd: {
-    available: boolean
-    stream: 'off' | 'idle' | 'connected' | 'error'
-    last_sample_at: ISO | null
-    samples: number
-    history_synced_at: ISO | null
-    last_error: string | null
-  }
-}
+export type TeslaFleetStatus = Schemas['TeslaFleetStatus']
 export type TeslaSessionStatus = 'applied' | 'matched' | 'unmatched' | 'ambiguous' | 'skipped_manual' | 'needs_fx' | 'no_car'
 /** 1 `from` in `to`, ECB reference rates of the session day */
 export interface TeslaFx {
@@ -1566,12 +1306,7 @@ export interface TeslaBillBrief {
   applied_cost: number | null
   status: TeslaSessionStatus
 }
-export interface TeslaRematchResult {
-  sessions: number
-  matched: number
-  applied: number
-  unmatched: number
-}
+export type TeslaRematchResult = Schemas['TeslaRematchResult']
 
 // ---------------------------------------------------------------- FSD miles (Teslemetry only; an approximation)
 export interface FsdSegment {
@@ -1580,18 +1315,7 @@ export interface FsdSegment {
   /** counter steps × 1.609 */
   km: number
 }
-export interface DriveFsd {
-  drive_id: number
-  available: boolean
-  fsd_km: number | null
-  driven_km: number | null
-  /** fsd_km / driven_km × 100, ≤ 100 */
-  pct: number | null
-  denominator: 'telemetry' | 'distance' | null
-  increments: number
-  /** path time ranges driven before each step, ≈ 1 mile each */
-  segments: FsdSegment[]
-}
+export type DriveFsd = Schemas['DriveFsd']
 export interface FsdMonth {
   month: ISO
   fsd_km: number
@@ -1605,20 +1329,4 @@ export interface FsdDrive {
   fsd_km: number
   pct: number | null
 }
-export interface FsdSummary {
-  car_id: number
-  from: ISO | null
-  to: ISO | null
-  available: boolean
-  first_sample: ISO | null
-  last_sample: ISO | null
-  fsd_km: number
-  driven_km: number
-  pct: number | null
-  /** oldest first */
-  months: FsdMonth[]
-  /** all covered drives in the window */
-  covered_drives: number
-  /** newest first, ≤ 100 */
-  drives: FsdDrive[]
-}
+export type FsdSummary = Schemas['FsdSummary']
