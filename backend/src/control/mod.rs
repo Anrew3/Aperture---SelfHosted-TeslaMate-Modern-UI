@@ -42,13 +42,88 @@ pub struct Status {
     pub commands: Vec<&'static str>,
 }
 
-pub fn status(cfg: &Config) -> Status {
+// ------------------------------------------------------------ runtime gate
+
+/// Why vehicle controls are blocked at run time (Settings → Privacy & Security).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeBlock {
+    /// Ultra Secure Mode is on (from Settings, or forced by `APERTURE_ULTRA_SECURE`).
+    UltraSecure,
+    /// The Vehicle Controls switch is off.
+    SwitchedOff,
+}
+
+impl RuntimeBlock {
+    /// `car_control_reason` while blocked.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RuntimeBlock::UltraSecure => "Ultra Secure Mode",
+            RuntimeBlock::SwitchedOff => "turned off in Settings",
+        }
+    }
+
+    /// The error message every refused command carries.
+    pub fn message(self) -> &'static str {
+        match self {
+            RuntimeBlock::UltraSecure => "Vehicle controls are blocked by Ultra Secure Mode; nothing was sent to the car",
+            RuntimeBlock::SwitchedOff => "Vehicle controls are turned off in Settings → Privacy & Security; nothing was sent to the car",
+        }
+    }
+}
+
+/// 0 = not blocked, 1 = Ultra Secure Mode, 2 = Vehicle Controls switched off.
+static RUNTIME_BLOCK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Sets the run-time vehicle-controls gate (called at startup and on every change of the
+/// `security` settings). Process-wide, like the egress switches.
+pub fn set_runtime_block(b: Option<RuntimeBlock>) {
+    let v = match b {
+        None => 0,
+        Some(RuntimeBlock::UltraSecure) => 1,
+        Some(RuntimeBlock::SwitchedOff) => 2,
+    };
+    RUNTIME_BLOCK.store(v, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The active run-time block, if any. `APERTURE_ULTRA_SECURE=on` always blocks, whatever
+/// was set from Settings.
+pub fn runtime_block() -> Option<RuntimeBlock> {
+    gate(crate::egress::ultra_secure_locked(), RUNTIME_BLOCK.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+fn gate(env_locked: bool, stored: u8) -> Option<RuntimeBlock> {
+    match (env_locked, stored) {
+        (true, _) | (_, 1) => Some(RuntimeBlock::UltraSecure),
+        (_, 2) => Some(RuntimeBlock::SwitchedOff),
+        _ => None,
+    }
+}
+
+/// `Err` while vehicle controls are blocked at run time. Every path that could send a
+/// command (HTTP route, Ion proposals, smart-charging automation) checks this, and
+/// `CarControl::execute` checks it again before anything is logged or sent.
+pub fn check_runtime() -> Result<(), RuntimeBlock> {
+    runtime_block().map_or(Ok(()), Err)
+}
+
+/// The status as configured at startup (compile time + env), ignoring the run-time gate.
+pub fn configured_status(cfg: &Config) -> Status {
     match &cfg.car_control {
         CarControlConfig::Disabled(r) => Status { status: "disabled", reason: Some(r.as_str()), commands: Vec::new() },
         #[cfg(feature = "car-control")]
         CarControlConfig::Enabled(c) => {
             Status { status: "enabled", reason: None, commands: c.commands.iter().map(|n| n.as_str()).collect() }
         }
+    }
+}
+
+/// What `Health` / `Settings` report: the configured status, reported as disabled while the
+/// run-time gate blocks commands.
+pub fn status(cfg: &Config) -> Status {
+    let s = configured_status(cfg);
+    match runtime_block() {
+        Some(b) if s.status == "enabled" => Status { status: "disabled", reason: Some(b.as_str()), commands: Vec::new() },
+        _ => s,
     }
 }
 
@@ -87,5 +162,22 @@ pub fn log_startup(cfg: &Config) {
             commands = %c.commands.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(","),
             "car control: ENABLED - commands are sent through TeslaMateApi after explicit confirmation"
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gate_env_lock_wins() {
+        assert_eq!(gate(false, 0), None);
+        assert_eq!(gate(false, 1), Some(RuntimeBlock::UltraSecure));
+        assert_eq!(gate(false, 2), Some(RuntimeBlock::SwitchedOff));
+        // APERTURE_ULTRA_SECURE blocks even when Settings says "not blocked".
+        assert_eq!(gate(true, 0), Some(RuntimeBlock::UltraSecure));
+        assert_eq!(gate(true, 2), Some(RuntimeBlock::UltraSecure));
+        assert_eq!(RuntimeBlock::UltraSecure.as_str(), "Ultra Secure Mode");
+        assert!(RuntimeBlock::SwitchedOff.message().contains("nothing was sent"));
     }
 }

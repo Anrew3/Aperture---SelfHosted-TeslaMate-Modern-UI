@@ -3,7 +3,7 @@ import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
-  NotificationSettingsInput, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
+  NotificationSettingsInput, SecurityPatch, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -11,6 +11,7 @@ export const qk = {
   health: ['health'] as const,
   me: ['me'] as const,
   settings: ['settings'] as const,
+  security: ['security'] as const,
   mapConfig: ['map-config'] as const,
   cars: ['cars'] as const,
   state: (id: number) => ['car', id, 'state'] as const,
@@ -73,6 +74,18 @@ export const useMe = () =>
     staleTime: 5 * 60_000,
   })
 export const useSettings = () => useQuery({ queryKey: qk.settings, queryFn: api.settings, staleTime: 5 * 60_000 })
+export const useSecurity = () => useQuery({ queryKey: qk.security, queryFn: api.security, staleTime: 30_000 })
+export function useUpdateSecurity() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (p: SecurityPatch) => api.updateSecurity(p),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.security, data)
+      // Car-control status, egress and every feature that may now be blocked.
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'security' })
+    },
+  })
+}
 export const useMapConfig = () => useQuery({ queryKey: qk.mapConfig, queryFn: api.mapConfig, staleTime: Infinity })
 export const useCars = () => useQuery({ queryKey: qk.cars, queryFn: api.cars, staleTime: 5 * 60_000 })
 

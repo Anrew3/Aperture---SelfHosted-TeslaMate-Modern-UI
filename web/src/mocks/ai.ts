@@ -3,7 +3,7 @@
 // Fake data only; no real keys (the "key" is just a last4 placeholder).
 import { delay, http, HttpResponse } from 'msw'
 import { API_BASE } from '@/api/client'
-import type { AiChatEvent, AiProposal, AiSettings, AiSettingsInput, McpClient } from '@/api/types'
+import type { AiChatEvent, AiConversationDetail, AiProposal, AiSettings, AiSettingsInput, AiToolActivity, McpClient } from '@/api/types'
 import { charges, drives } from './data'
 import { batteryHealth } from './insights'
 
@@ -47,6 +47,13 @@ const state = {
   requests: 37,
 }
 
+const AI_HOSTS: Record<string, string> = { anthropic: 'api.anthropic.com', openai: 'api.openai.com', gemini: 'generativelanguage.googleapis.com' }
+/** The selected AI provider for `Health.egress` (null while Ion is off). */
+export function aiEgress(): { provider: 'anthropic' | 'openai' | 'gemini' | 'local'; host: string } | null {
+  if (!state.enabled || !state.provider) return null
+  return { provider: state.provider, host: AI_HOSTS[state.provider] ?? 'local' }
+}
+
 function settings(): AiSettings {
   return {
     enabled: state.enabled,
@@ -88,6 +95,8 @@ function settings(): AiSettings {
 }
 
 const proposals = new Map<string, AiProposal>()
+/** Conversations started in this tab (kept in memory only). */
+const conversations = new Map<string, AiConversationDetail>()
 let clients: McpClient[] = [
   { id: '1a2b3c4d', name: 'Claude Code (laptop)', token_prefix: 'apmcp_1a2b3c4d', created_at: '2026-11-02T18:20:00Z', last_used_at: new Date(Date.now() - 3_600_000).toISOString(), revoked_at: null },
 ]
@@ -222,6 +231,30 @@ function script(message: string, conversation: string): { ev: AiChatEvent; wait:
   return out
 }
 
+function recordTurn(id: string, message: string, events: AiChatEvent[]) {
+  const at = now()
+  const c = conversations.get(id) ?? {
+    conversation: { id, title: message.slice(0, 60), car_id: 1, model: state.models[state.provider ?? 'anthropic'] ?? '', spent_usd: 0, created_at: at, updated_at: at },
+    messages: [],
+  }
+  const tools = new Map<string, AiToolActivity>()
+  let text = ''
+  const props: AiProposal[] = []
+  for (const e of events) {
+    if (e.type === 'text') text += e.delta
+    else if (e.type === 'tool') tools.set(e.id, { id: e.id, name: e.name, label: e.label, ok: e.status === 'running' ? null : e.status === 'ok' })
+    else if (e.type === 'proposal') props.push(e.proposal)
+  }
+  const n = c.messages.length
+  c.messages.push(
+    { id: `${id}_m${n + 1}`, role: 'user', text: message, tools: [], proposals: [], created_at: at, stop_reason: null },
+    { id: `${id}_m${n + 2}`, role: 'assistant', text, tools: [...tools.values()], proposals: props, created_at: at, stop_reason: 'end_turn' },
+  )
+  c.conversation.updated_at = at
+  c.conversation.spent_usd = Math.round((c.conversation.spent_usd + 0.0214) * 10_000) / 10_000
+  conversations.set(id, c)
+}
+
 export const aiHandlers = [
   http.get(`${API}/ai/settings`, async () => {
     await delay(120)
@@ -247,21 +280,39 @@ export const aiHandlers = [
     const body = (await request.json()) as { message: string; conversation_id?: string | null }
     const conversation = body.conversation_id ?? `conv_${Math.random().toString(36).slice(2, 8)}`
     const steps = script(body.message, conversation)
+    recordTurn(conversation, body.message, steps.map((s) => s.ev))
     const enc = new TextEncoder()
+    // The page may close the stream mid-answer (navigation, a new question): stop writing then.
+    let closed = false
     const stream = new ReadableStream({
       async start(ctl) {
         for (const s of steps) {
           await new Promise((r) => setTimeout(r, s.wait))
+          if (closed || request.signal.aborted) return
           ctl.enqueue(enc.encode(`event: ${s.ev.type}\ndata: ${JSON.stringify(s.ev)}\n\n`))
         }
         state.spent += 0.0214
         state.requests += 2
+        closed = true
         ctl.close()
+      },
+      cancel() {
+        closed = true
       },
     })
     return new HttpResponse(stream, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } })
   }),
-  http.get(`${API}/ai/conversations`, () => HttpResponse.json([])),
+  http.get(`${API}/ai/conversations`, () => HttpResponse.json([...conversations.values()].map((c) => c.conversation).sort((a, b) => b.updated_at.localeCompare(a.updated_at)))),
+  http.get(`${API}/ai/conversations/:id`, ({ params }) => {
+    const c = conversations.get(String(params.id))
+    if (!c) return HttpResponse.json({ error: { code: 'not_found', message: 'no such conversation' } }, { status: 404 })
+    return HttpResponse.json(c)
+  }),
+  http.delete(`${API}/ai/conversations/:id`, ({ request, params }) => {
+    if (request.headers.get('X-Aperture') !== '1') return HttpResponse.json({ error: { code: 'csrf', message: 'Missing X-Aperture header' } }, { status: 403 })
+    if (!conversations.delete(String(params.id))) return HttpResponse.json({ error: { code: 'not_found', message: 'no such conversation' } }, { status: 404 })
+    return new HttpResponse(null, { status: 204 })
+  }),
   http.get(`${API}/ai/proposals`, ({ request }) => {
     const st = new URL(request.url).searchParams.get('status')
     return HttpResponse.json([...proposals.values()].filter((p) => !st || p.status === st))

@@ -44,7 +44,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function Root() {
   const navigate = useNavigate()
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  // Decide the layout from the matches being rendered, not the location: during the navigation to
+  // /login (e.g. a 401 in password mode) the location changes first while the outlet still renders
+  // the previous page, which must stay inside AppProvider ("useApp outside AppProvider").
+  const onLogin = useRouterState({ select: (s) => s.matches.some((m) => m.routeId === '/login') })
   const reduced = useReducedMotion()
   const { expired } = useSession()
   useEffect(() => configureMotion(reduced), [reduced])
@@ -69,7 +72,7 @@ function Root() {
       }),
     [navigate],
   )
-  if (pathname === '/login')
+  if (onLogin)
     return (
       <>
         <Demo part="banner" />

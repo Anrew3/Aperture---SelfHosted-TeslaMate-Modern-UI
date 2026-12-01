@@ -26,7 +26,7 @@ jobs:
       CARGO_TERM_COLOR: always
       FEATURES: ${{ matrix.features }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -58,11 +58,11 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -73,3 +73,7 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm build:demo
+      # Every route, tab and demo control at 1440/390 px in the runner's preinstalled Google Chrome
+      # (headless, DevTools protocol, no extra downloads); fails on console errors or error states.
+      - name: Smoke-test the demo
+        run: pnpm smoke:demo

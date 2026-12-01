@@ -1,0 +1,189 @@
+//! Settings → Privacy & Security: Ultra Secure Mode, the Internet Access switch and the
+//! Vehicle Controls switch (docs/API.md "Ultra Secure Mode").
+//!
+//! Stored in `aperture.settings` under [`KEY`] and applied to two process-wide gates at
+//! startup and on every change:
+//! - internet: `egress::set_internet_access(!ultra_secure && internet_access)` (egress.rs
+//!   itself ignores the call while `APERTURE_ULTRA_SECURE` locks it);
+//! - vehicle controls: [`crate::control::set_runtime_block`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{control::RuntimeBlock, settings::KvStore};
+
+/// `aperture.settings` key.
+pub const KEY: &str = "security";
+
+/// The three switches as stored.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct SecurityState {
+    pub ultra_secure: bool,
+    pub internet_access: bool,
+    pub vehicle_controls: bool,
+}
+
+impl Default for SecurityState {
+    fn default() -> Self {
+        Self { ultra_secure: false, internet_access: true, vehicle_controls: true }
+    }
+}
+
+/// `PUT /api/v1/security` body.
+#[derive(Deserialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityPatch {
+    pub ultra_secure: Option<bool>,
+    pub internet_access: Option<bool>,
+    pub vehicle_controls: Option<bool>,
+    #[serde(default)]
+    pub confirm: Option<Value>,
+}
+
+/// Why a patch was refused (mapped to HTTP by the handler).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatchError {
+    /// `APERTURE_ULTRA_SECURE=on`: nothing can be loosened (409 `ultra_secure_locked`).
+    Locked,
+    /// Turning Ultra Secure off needs `confirm: true` (400 `confirmation_required`).
+    ConfirmationRequired,
+}
+
+impl SecurityState {
+    pub async fn load(kv: &KvStore) -> Self {
+        kv.get(KEY).await.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
+    pub async fn save(&self, kv: &KvStore) {
+        kv.put(KEY, serde_json::to_value(self).unwrap_or(Value::Null)).await;
+    }
+
+    /// Internet access for external purposes, given the env lock.
+    pub fn internet_allowed(&self, env_locked: bool) -> bool {
+        !env_locked && !self.ultra_secure && self.internet_access
+    }
+
+    /// The run-time vehicle-controls block, given the env lock.
+    pub fn controls_block(&self, env_locked: bool) -> Option<RuntimeBlock> {
+        if env_locked || self.ultra_secure {
+            Some(RuntimeBlock::UltraSecure)
+        } else if !self.vehicle_controls {
+            Some(RuntimeBlock::SwitchedOff)
+        } else {
+            None
+        }
+    }
+
+    /// Pushes this state into the egress guard and the vehicle-controls gate.
+    pub fn apply(&self) {
+        let locked = crate::egress::ultra_secure_locked();
+        crate::egress::set_internet_access(!self.ultra_secure && self.internet_access);
+        crate::control::set_runtime_block(self.controls_block(locked));
+    }
+
+    /// Loads the stored state and applies it (startup).
+    pub async fn load_and_apply(kv: &KvStore) -> Self {
+        let s = Self::load(kv).await;
+        s.apply();
+        if s.ultra_secure {
+            tracing::warn!("Ultra Secure Mode is on (Settings): no vehicle controls, no internet access");
+        } else {
+            if !s.internet_access {
+                tracing::info!("internet access is off (Settings → Privacy & Security)");
+            }
+            if !s.vehicle_controls {
+                tracing::info!("vehicle controls are off (Settings → Privacy & Security)");
+            }
+        }
+        s
+    }
+
+    /// The new state after `p`, or why it is refused.
+    pub fn patched(&self, p: &SecurityPatch, env_locked: bool) -> Result<Self, PatchError> {
+        if env_locked && (p.ultra_secure == Some(false) || p.internet_access == Some(true) || p.vehicle_controls == Some(true)) {
+            return Err(PatchError::Locked);
+        }
+        if self.ultra_secure && p.ultra_secure == Some(false) && p.confirm != Some(Value::Bool(true)) {
+            return Err(PatchError::ConfirmationRequired);
+        }
+        let mut n = *self;
+        if let Some(v) = p.ultra_secure {
+            n.ultra_secure = v;
+        }
+        if let Some(v) = p.internet_access {
+            n.internet_access = v;
+        }
+        if let Some(v) = p.vehicle_controls {
+            n.vehicle_controls = v;
+        }
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(u: Option<bool>, i: Option<bool>, v: Option<bool>, confirm: bool) -> SecurityPatch {
+        SecurityPatch { ultra_secure: u, internet_access: i, vehicle_controls: v, confirm: confirm.then_some(Value::Bool(true)) }
+    }
+
+    #[tokio::test]
+    async fn persists_and_defaults() {
+        let kv = KvStore::memory_only();
+        assert_eq!(SecurityState::load(&kv).await, SecurityState::default());
+        let s = SecurityState { ultra_secure: true, internet_access: false, vehicle_controls: true };
+        s.save(&kv).await;
+        assert_eq!(SecurityState::load(&kv).await, s);
+        // Missing fields fall back to the defaults; garbage falls back entirely.
+        kv.put(KEY, serde_json::json!({"ultra_secure": true})).await;
+        assert_eq!(SecurityState::load(&kv).await, SecurityState { ultra_secure: true, ..Default::default() });
+        kv.put(KEY, serde_json::json!("nope")).await;
+        assert_eq!(SecurityState::load(&kv).await, SecurityState::default());
+    }
+
+    #[test]
+    fn effective_gates() {
+        let d = SecurityState::default();
+        assert!(d.internet_allowed(false));
+        assert_eq!(d.controls_block(false), None);
+        let ultra = SecurityState { ultra_secure: true, ..d };
+        assert!(!ultra.internet_allowed(false));
+        assert_eq!(ultra.controls_block(false), Some(RuntimeBlock::UltraSecure));
+        let net_off = SecurityState { internet_access: false, ..d };
+        assert!(!net_off.internet_allowed(false));
+        assert_eq!(net_off.controls_block(false), None);
+        let ctl_off = SecurityState { vehicle_controls: false, ..d };
+        assert!(ctl_off.internet_allowed(false));
+        assert_eq!(ctl_off.controls_block(false), Some(RuntimeBlock::SwitchedOff));
+        // The env lock overrides everything stored.
+        assert!(!d.internet_allowed(true));
+        assert_eq!(d.controls_block(true), Some(RuntimeBlock::UltraSecure));
+    }
+
+    #[test]
+    fn turning_on_is_instant_turning_off_needs_confirmation() {
+        let d = SecurityState::default();
+        let on = d.patched(&patch(Some(true), None, None, false), false).unwrap();
+        assert!(on.ultra_secure);
+        assert_eq!(on.patched(&patch(Some(false), None, None, false), false), Err(PatchError::ConfirmationRequired));
+        let off = on.patched(&patch(Some(false), None, None, true), false).unwrap();
+        assert_eq!(off, d);
+        // Sub-switches are independent and keep their value under Ultra Secure.
+        let s = d.patched(&patch(None, Some(false), Some(false), false), false).unwrap();
+        assert_eq!(s, SecurityState { ultra_secure: false, internet_access: false, vehicle_controls: false });
+        // A no-op "off" while already off needs nothing.
+        assert!(d.patched(&patch(Some(false), None, None, false), false).is_ok());
+    }
+
+    #[test]
+    fn env_lock_cannot_be_loosened() {
+        let d = SecurityState::default();
+        for p in [patch(Some(false), None, None, true), patch(None, Some(true), None, false), patch(None, None, Some(true), false)] {
+            assert_eq!(d.patched(&p, true), Err(PatchError::Locked));
+        }
+        // Tightening is still accepted (it is stored for when the lock goes away).
+        assert!(d.patched(&patch(Some(true), Some(false), Some(false), false), true).is_ok());
+    }
+}

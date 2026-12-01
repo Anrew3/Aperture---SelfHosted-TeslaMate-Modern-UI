@@ -7,6 +7,7 @@ import type {
   TeslaBillBrief, TeslaChargingSession, TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaSessionStatus, TeslaSyncResult,
 } from '@/api/types'
 import { car, charges, drivePath, drives, haversineKm, mulberry32, NOW } from './data'
+import { mockInternet, mockUltraLocked } from './control'
 
 const API_PATH = API_BASE
 const latency = () => delay(120 + Math.random() * 200)
@@ -72,14 +73,19 @@ export const fleetSettings: Omit<TeslaFleetSettings, 'providers' | 'token' | 'wr
   backfill_from: null,
 }
 
-/** Demo switch: sessionStorage `aperture.mockUltraSecure` = "1" (internet off) or "locked" (forced by env). */
+/**
+ * Internet access follows the mock Settings → Privacy & Security state (./control.ts). The older demo switch,
+ * sessionStorage `aperture.mockUltraSecure` = "1" (internet off) or "locked" (forced by env), still works.
+ */
 function ultraSecure(): 'off' | 'on' | 'locked' {
+  if (mockUltraLocked()) return 'locked'
   try {
     const v = window.sessionStorage.getItem('aperture.mockUltraSecure')
-    return v === 'locked' ? 'locked' : v === '1' ? 'on' : 'off'
+    if (v === 'locked' || v === '1') return v === 'locked' ? 'locked' : 'on'
   } catch {
-    return 'off'
+    /* no storage (tests) */
   }
+  return mockInternet() ? 'off' : 'on'
 }
 
 const providerInfo = (id: FleetProviderId) => FLEET_PROVIDERS.find((p) => p.id === id)!

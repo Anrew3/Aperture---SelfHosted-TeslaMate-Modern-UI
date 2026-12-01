@@ -22,11 +22,33 @@ export interface EgressStatus {
   tailnet: boolean
   ai_provider: 'anthropic' | 'openai' | 'gemini' | 'local' | null
   ai_host: string | null
-  fingerprint: string
-  /** false while internet access is off (Ultra Secure Mode) */
+  /** false while Ultra Secure Mode (or the Internet Access switch) has external purposes off */
   internet_access: boolean
-  /** forced by APERTURE_ULTRA_SECURE */
+  /** APERTURE_ULTRA_SECURE=on forces the mode for the life of the process */
   ultra_secure_locked: boolean
+  fingerprint: string
+}
+
+/** Settings → Privacy & Security (GET/PUT /security). */
+export interface SecuritySettings {
+  /** effective: the stored switch, or forced by APERTURE_ULTRA_SECURE */
+  ultra_secure: boolean
+  /** the Internet Access switch as stored; ignored while ultra_secure */
+  internet_access: boolean
+  /** the Vehicle Controls switch as stored; ignored while ultra_secure */
+  vehicle_controls: boolean
+  /** APERTURE_ULTRA_SECURE=on: nothing can be loosened */
+  locked: boolean
+  effective: { internet: boolean; vehicle_controls: boolean }
+  /** as configured at startup (compile time + env), ignoring the runtime block */
+  car_control: CarControlStatus
+  car_control_reason: CarControlReason | null
+}
+export interface SecurityPatch {
+  ultra_secure?: boolean
+  internet_access?: boolean
+  vehicle_controls?: boolean
+  confirm?: boolean
 }
 
 export type AuthMode = 'tailscale' | 'password' | 'none' | 'cloudflare_access' | 'pangolin' | 'proxy_header'
@@ -170,7 +192,7 @@ export interface SmartCharge {
 
 // ---- Car control (optional TeslaMateApi; off by default)
 export type CarControlStatus = 'enabled' | 'disabled'
-export type CarControlReason = 'disabled by environment' | 'not compiled in'
+export type CarControlReason = 'disabled by environment' | 'not compiled in' | 'Ultra Secure Mode' | 'turned off in Settings'
 export type CarCommandName =
   | 'wake_up'
   | 'charge_start'

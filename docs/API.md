@@ -30,12 +30,13 @@ interface Health {
 //   compiled in and on), "ai_local" (Ion enabled with the local provider); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
 // ai_provider: the AI provider selected in settings; ai_host: its host ("local" for the internal provider).
 // fingerprint: sha256 build fingerprint of the egress policy; compare with the release notes.
-// internet_access: false while internet access is off (Ultra Secure Mode); ultra_secure_locked: forced by APERTURE_ULTRA_SECURE.
+// internet_access: false while Ultra Secure Mode (or the Internet Access switch) has external purposes off;
+// ultra_secure_locked: APERTURE_ULTRA_SECURE=on forces the mode for the life of the process.
 // The selected Tesla Fleet provider's hosts (TeslaFleetSettings) appear in `external` while internet access is on.
 interface EgressStatus {
   external: string[]; internal_allowed: boolean; internal: string[]; tailnet: boolean;
-  ai_provider: "anthropic" | "openai" | "gemini" | "local" | null; ai_host: string | null; fingerprint: string;
-  internet_access: boolean; ultra_secure_locked: boolean;
+  ai_provider: "anthropic" | "openai" | "gemini" | "local" | null; ai_host: string | null;
+  internet_access: boolean; ultra_secure_locked: boolean; fingerprint: string;
 }
 
 type AuthMode = "tailscale" | "password" | "none" | "cloudflare_access" | "pangolin" | "proxy_header";
@@ -845,9 +846,28 @@ type AiChatEvent =
   | { type: "error"; code: string /* refusal | spend_cap_reached | ai_invalid_key | ai_rate_limited | ai_unavailable | ai_bad_request | internal */; message: string };
 ```
 
+// ---- Privacy & Security: Ultra Secure Mode (aperture.settings key `security`; see "Ultra Secure Mode" below)
+interface SecuritySettings {
+  ultra_secure: boolean      /* effective: the stored switch, or forced by APERTURE_ULTRA_SECURE (default false) */;
+  internet_access: boolean   /* the Internet Access switch as stored (default true); ignored while ultra_secure */;
+  vehicle_controls: boolean  /* the Vehicle Controls switch as stored (default true); ignored while ultra_secure */;
+  locked: boolean            /* APERTURE_ULTRA_SECURE=on: nothing here can be loosened */;
+  effective: {
+    internet: boolean         /* = Health.egress.internet_access: external purposes may reach the internet now */;
+    vehicle_controls: boolean /* commands can be sent now (car control enabled and not blocked) */;
+  };
+  car_control: CarControlStatus /* as configured at startup (compile time + env), ignoring the runtime block */;
+  car_control_reason: CarControlReason | null /* configured reason; null when configured enabled */;
+}
+// PUT body: { ultra_secure?: boolean; internet_access?: boolean; vehicle_controls?: boolean; confirm?: boolean }
+//   ultra_secure true → false needs confirm: true (400 confirmation_required).
+//   While locked, ultra_secure: false, internet_access: true or vehicle_controls: true → 409 ultra_secure_locked.
+
 // ---- Car control (optional, off by default; see "Car control" below)
 type CarControlStatus = "enabled" | "disabled";
-type CarControlReason = "disabled by environment" | "not compiled in";
+// "Ultra Secure Mode": APERTURE_ULTRA_SECURE=on, or Ultra Secure Mode switched on in Settings → Privacy & Security;
+// "turned off in Settings": the Vehicle Controls switch is off. Both runtime blocks report car_commands: [].
+type CarControlReason = "disabled by environment" | "not compiled in" | "Ultra Secure Mode" | "turned off in Settings";
 type CarCommandName =
   | "wake_up" | "charge_start" | "charge_stop" | "set_charge_limit" | "set_charging_amps"
   | "charge_port_door_open" | "charge_port_door_close" | "auto_conditioning_start" | "auto_conditioning_stop"
@@ -880,6 +900,8 @@ interface CommandLogEntry {
 | POST | `/api/v1/auth/logout` | 204 | clears the password-mode cookie; in SSO modes the UI then navigates to `Me.logout_url` |
 | GET | `/api/v1/settings` | `Settings` | |
 | PUT | `/api/v1/settings` | `Settings` | body `Partial<AppSettings>` |
+| GET | `/api/v1/security` | `SecuritySettings` | |
+| PUT | `/api/v1/security` | `SecuritySettings` | body see `SecuritySettings`; applied at once (egress + vehicle-controls gate); 400 `confirmation_required`, 409 `ultra_secure_locked` |
 | GET | `/api/v1/map/config` | `MapConfig` | |
 | GET | `/api/v1/cars` | `Car[]` | |
 | GET | `/api/v1/cars/:id/state` | `LiveState` | MQTT cache; falls back to latest DB position/state |
@@ -1321,6 +1343,28 @@ When enabled:
   opens a confirmation sheet; `door_unlock` and `charge_port_door_open` need a second confirmation.
 - Service API (for the AI agent, later): `CarControl::execute(car_id, CarCommand, ConfirmedBy)` in `backend/src/control`.
   An agent may only *propose* a command; it is executed when the user presses Apply, with `ConfirmedBy { user, via }`.
+
+## Ultra Secure Mode
+
+Settings → Privacy & Security. Stored in `aperture.settings` under `security` (`{ultra_secure, internet_access,
+vehicle_controls}`), applied at startup and on every change:
+- **Internet:** `egress::set_internet_access(!ultra_secure && internet_access)`. Off blocks every external purpose
+  (DCFC Tracker, Ion's cloud providers, NHTSA, EIA, ECB, Tesla Fleet); Cloudflare Access signing keys stay reachable in
+  `cloudflare_access` mode. Internal services (TeslaMate DB/MQTT, ntfy/webhook, a local AI model) keep working.
+- **Vehicle controls:** a runtime gate in `backend/src/control` (not compile time): blocked while `ultra_secure` or
+  `!vehicle_controls`. While blocked, `CarControl::execute` refuses before the audit row and before any TeslaMateApi call,
+  so nothing is sent even in a car-control build with `APERTURE_CAR_CONTROL=on`:
+  - `POST /cars/:id/commands/:command` → 409 `vehicle_controls_blocked`;
+  - Ion: `propose_car_command` returns a tool error (no proposal is created); applying an older `car_command`
+    proposal → 409 `vehicle_controls_blocked`;
+  - smart charging: `automation.available` is false, turning automation on → 409 `vehicle_controls_blocked`, and the
+    scheduler sends nothing (it resumes when the block is lifted; the task keeps running).
+  `Health` / `Settings` report `car_control: "disabled"` with reason `"Ultra Secure Mode"` or `"turned off in Settings"`
+  and `car_commands: []`, so the UI hides every control.
+- **Env lock:** `APERTURE_ULTRA_SECURE=on` (docs/NETWORK.md) forces both off for the life of the process:
+  `SecuritySettings.locked = true`, `ultra_secure = true`, and loosening anything returns 409 `ultra_secure_locked`.
+- **UI:** turning Ultra Secure on is instant; turning it off opens a confirmation sheet (`confirm: true`). Sections whose
+  feature is blocked show "Blocked by Ultra Secure Mode", and the top bar shows a shield while the mode is on.
 
 ## Auth & SSO proxies
 

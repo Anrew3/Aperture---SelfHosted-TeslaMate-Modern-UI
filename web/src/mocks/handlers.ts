@@ -1,19 +1,19 @@
 import { bypass, delay, http, HttpResponse, sse } from 'msw'
 import { withBase } from '@/lib/base'
 import { API_BASE } from '@/api/client'
-import { aiHandlers } from './ai'
+import { aiEgress, aiHandlers } from './ai'
 import { latLngToCell } from 'h3-js'
 import type {
-  AppSettings, Bucket, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
-  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, TariffPreview,
+  AppSettings, Bucket, EgressStatus, CarCommandName, CarSummary, CommandLogEntry, CommandParams, CommandResult, LiveState, ChargeStats, ChargeSummary, DcfcSettingsInput, DcfcStatus, DeparturePlan, DriveStats,
+  DriveSummary, Geofence, GeofenceImpact, GeofenceInput, GeofenceTariff, HeatCell, Heatmap, LiveEvent, Page, RateSchedule, RecalcResult, SecurityPatch, TariffPreview,
 } from '@/api/types'
 import { hoursByRate, validateSchedule } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
-import { mockCarControl } from './control'
+import { mockCarControl, mockCarControlConfigured, mockControlsBlock, mockSecurity, mockUpdateSecurity } from './control'
 import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCharge'
-import { insightHandlers, insightSettings } from './insights'
-import { vehicleHandlers } from './vehicle'
+import { insightHandlers, insightSettings, notifyState } from './insights'
+import { vehicleHandlers, vehicleSettings } from './vehicle'
 import { rangeHandlers } from './range'
 import { fleetHandlers, mockEgress } from './fleet'
 import {
@@ -426,6 +426,30 @@ function dcfcStatus(): DcfcStatus {
   }
 }
 
+/**
+ * `Health.egress`, following the opt-ins switched on in this tab (same rules as backend/src/egress.rs).
+ * Internet access, Ultra Secure Mode and the Tesla Fleet provider's hosts come from the fleet mock.
+ */
+function egressStatus(carControl: boolean): EgressStatus {
+  const base = mockEgress()
+  const net = base.internet_access
+  const external: string[] = []
+  if (net && dcfcSettings.key.configured) external.push('dcfctracker.com')
+  if (net && vehicleSettings.nhtsa_vin_decode) external.push('vpic.nhtsa.dot.gov')
+  if (net && vehicleSettings.nhtsa_recalls) external.push('api.nhtsa.gov')
+  if (net && insightSettings.eia_enabled) external.push('api.eia.gov')
+  if (net && insightSettings.ecb_enabled) external.push('www.ecb.europa.eu')
+  for (const h of base.external) if (h !== 'dcfctracker.com' && !external.includes(h)) external.push(h)
+  const ai = aiEgress()
+  if (net && ai && ai.host !== 'local') external.push(ai.host)
+  const internal: string[] = []
+  if (notifyState.target.configured) internal.push('notifications')
+  if (carControl) internal.push('teslamate_api')
+  if (ai?.host === 'local') internal.push('ai_local')
+  if (mockAuthMode() === 'cloudflare_access') external.push('your-team.cloudflareaccess.com')
+  return { ...base, external, internal, ai_provider: ai?.provider ?? null, ai_host: ai?.host ?? null }
+}
+
 // ---------------------------------------------------------------- handlers
 async function json<T>(request: Request): Promise<T | null> {
   try {
@@ -448,7 +472,7 @@ export const handlers = [
   http.get(`${API}/health`, async () => {
     await latency()
     const cc = mockCarControl()
-    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock', egress: mockEgress(), car_control: cc.car_control, car_control_reason: cc.car_control_reason })
+    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock', egress: egressStatus(cc.car_control === 'enabled'), car_control: cc.car_control, car_control_reason: cc.car_control_reason })
   }),
   http.get(`${API}/auth/me`, () => HttpResponse.json(mockMe())),
   http.post(`${API}/auth/login`, async ({ request }) => {
@@ -467,6 +491,17 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 })
   }),
 
+  http.get(`${API}/security`, async () => {
+    await latency()
+    return HttpResponse.json(mockSecurity())
+  }),
+  http.put(`${API}/security`, async ({ request }) => {
+    const bad = csrf(request)
+    if (bad) return bad
+    const r = mockUpdateSecurity((await json<SecurityPatch>(request)) ?? {})
+    await latency()
+    return 'error' in r ? err(...r.error) : HttpResponse.json(r.ok)
+  }),
   http.get(`${API}/settings`, async () => {
     await latency()
     return HttpResponse.json({ ...settings, ...mockCarControl() })
@@ -572,8 +607,11 @@ export const handlers = [
 
   // ---- Car control: same rules as the backend (404 when disabled, X-Aperture, allowlist, confirm, 3 s/car).
   http.post(`${API}/cars/:id/commands/:command`, async ({ params, request }) => {
-    const cc = mockCarControl()
+    const cc = mockCarControlConfigured()
     if (cc.car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
+    const block = mockControlsBlock()
+    if (block)
+      return err(409, 'vehicle_controls_blocked', block === 'Ultra Secure Mode' ? 'Vehicle controls are blocked by Ultra Secure Mode; nothing was sent to the car' : 'Vehicle controls are turned off in Settings → Privacy & Security; nothing was sent to the car')
     const bad = csrf(request) ?? carGuard(params.id)
     if (bad) return bad
     const command = String(params.command) as CarCommandName
@@ -600,24 +638,38 @@ export const handlers = [
     return HttpResponse.json(result)
   }),
   http.get(`${API}/commands/log`, async () => {
-    if (mockCarControl().car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
+    if (mockCarControlConfigured().car_control !== 'enabled') return err(404, 'not_found', 'no such endpoint')
     await latency()
     return HttpResponse.json(commandLog.slice(0, 50))
   }),
 
   sse<{ state: LiveEvent }>(`${API}/stream`, ({ client, request }) => {
+    // One timer per connection, stopped as soon as the page closes it. In the browser worker the
+    // request signal does not always abort: msw then cancels the response stream and calls
+    // `client.close()`, which can leave the client thinking it is still open, so a later send logs
+    // "enqueue into a closed stream". Hook close() so every way the stream ends stops the timer.
+    let open = true
+    const stop = () => {
+      open = false
+      clearInterval(timer)
+      clearTimeout(first)
+    }
+    const close = client.close.bind(client)
+    client.close = () => {
+      stop()
+      close()
+    }
     const send = () => {
-      if (request.signal.aborted) return stop()
+      if (!open || request.signal.aborted) return stop()
       try {
         client.send({ event: 'state', data: { type: 'state', car_id: car.id, state: liveStateAt() } })
       } catch {
         stop()
       }
     }
-    const timer = setInterval(send, TICK_MS)
-    const stop = () => clearInterval(timer)
     request.signal.addEventListener('abort', stop, { once: true })
-    setTimeout(send, 50)
+    const timer = setInterval(send, TICK_MS)
+    const first = setTimeout(send, 50)
   }),
 
   http.get(`${API}/cars/:id/drives/stats`, async ({ params, request }) => {
@@ -878,6 +930,12 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 })
   }),
 
+  http.get(`${API}/geofences/:id/tariff`, async ({ params }) => {
+    const g = geofences.find((f) => f.id === Number(params.id))
+    if (!g?.tariff) return err(404, 'not_found', 'No schedule for this geofence')
+    await latency()
+    return HttpResponse.json(g.tariff)
+  }),
   http.put(`${API}/geofences/:id/tariff`, async ({ params, request }) => {
     const bad = csrf(request)
     if (bad) return bad

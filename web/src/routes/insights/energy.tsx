@@ -83,7 +83,7 @@ function EnergyPage() {
         )}
         <p className="text-[13px] text-subtle" data-reveal>
           Change the comparison in{' '}
-          <Link to="/settings" hash="savings" className="text-link hover:underline">
+          <Link to="/settings/$section" params={{ section: 'fuel' }} className="text-link hover:underline">
             Settings
           </Link>
           .

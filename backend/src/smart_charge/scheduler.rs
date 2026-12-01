@@ -320,6 +320,7 @@ impl Actuator for CarControl {
                 Err(CommandError::NotAllowed(n)) => Outcome::Error(format!("{} is not allowlisted", n.as_str())),
                 Err(CommandError::AuditUnavailable) => Outcome::Error("audit_unavailable".into()),
                 Err(CommandError::Upstream(u)) => Outcome::Error(u.code().into()),
+                Err(CommandError::Blocked(_)) => Outcome::Error("vehicle_controls_blocked".into()),
             }
         })
     }
@@ -461,7 +462,9 @@ async fn tick_car(st: &AppState, car_id: i64) {
 pub fn spawn(st: AppState) -> Option<tokio::task::JoinHandle<()>> {
     st.smart_charge.as_ref()?;
     st.control.as_ref()?;
-    if super::automation_available(&st).is_err() {
+    // Configured, not the run-time gate: the task keeps running while Ultra Secure Mode
+    // blocks vehicle controls (each step checks the gate) so automation resumes when lifted.
+    if super::automation_configured(&st).is_err() {
         tracing::info!("smart charging: automation unavailable (charge_start, charge_stop and set_charge_limit must be allowlisted)");
         return None;
     }

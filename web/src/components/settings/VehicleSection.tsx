@@ -1,73 +1,74 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
 import { useUpdateVehicle, useUpdateVehicleSettings, useVehicle, useVehicleSettings } from '@/api/queries'
 import { useApp } from '@/hooks/app'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { shortDate } from '@/lib/format'
 import { validDeliveryDate } from '@/lib/vehicle'
+import { BlockedNotice, BlockedPill, LoadingRows, NavRow, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { useBlockedLabel } from './useBlocked'
 
-function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
-        {hint ? <div className="text-xs text-subtle">{hint}</div> : null}
-      </div>
-      <div className="min-w-0 sm:shrink-0">{children}</div>
-    </div>
-  )
-}
-
-/** Settings → Vehicle: the two opt-in NHTSA lookups (both off by default) and the delivery date. */
-export function VehicleSection() {
-  const { carId } = useApp()
+/** Settings → Vehicle: profile link, delivery date (warranty), recalls; VIN decode behind Advanced. NHTSA is opt-in. */
+export function VehicleSection({ part = 'all' }: { part?: Part }) {
+  const { carId, car } = useApp()
   const q = useVehicleSettings()
   const update = useUpdateVehicleSettings()
   const v = useVehicle(carId)
+  const blocked = useBlockedLabel('internet')
   const s = q.data
+  const main = shows(part, false)
+  const adv = shows(part, true)
   return (
-    <Card data-reveal id="vehicle" data-vehicle-settings>
-      <CardHeader
-        eyebrow="Vehicle"
-        title="Vehicle profile"
-        subtitle={
-          <>
-            Decoded on this server from the VIN.{' '}
-            <Link to="/insights/vehicle" className="text-link">
-              Open the profile
-            </Link>
-          </>
+    <>
+      {main ? (
+        <SettingsGroup footer="Decoded on this server from the VIN. The full VIN never leaves the backend unmasked.">
+          <NavRow sid="vehicle.profile" to="/insights/vehicle" icon="car" label="Vehicle profile" detail={car?.name ?? 'Specs, battery, warranty'} />
+        </SettingsGroup>
+      ) : null}
+      <SettingsGroup
+        id="vehicle"
+        data-vehicle-settings
+        title={part === 'advanced' ? 'NHTSA' : 'Warranty & recalls'}
+        action={blocked && (s?.nhtsa_recalls || s?.nhtsa_vin_decode) ? <BlockedPill label={blocked} /> : <SaveState pending={update.isPending} success={update.isSuccess} />}
+        footer={
+          part === 'advanced'
+            ? 'Sends your VIN to vpic.nhtsa.dot.gov once, to fill gaps and cross-check the offline decode. Off by default.'
+            : 'Recalls send make, model and year only (no VIN) to api.nhtsa.gov, at most once a day. Off by default.'
         }
-        action={update.isPending ? <Badge>Saving…</Badge> : update.isSuccess ? <Badge tone="ok">Saved</Badge> : null}
-      />
-      <CardBody className="divide-y divide-line pt-1">
+      >
         {q.isError ? (
-          <ErrorState error={q.error} onRetry={() => q.refetch()} />
-        ) : !s ? (
-          <div className="space-y-3 py-3">
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
+          <div className="p-4">
+            <ErrorState error={q.error} onRetry={() => q.refetch()} />
           </div>
+        ) : !s ? (
+          <LoadingRows />
         ) : (
           <>
-            <Row label="Decode VIN with NHTSA" hint="Sends your VIN to vpic.nhtsa.dot.gov once, to fill gaps and cross-check the offline decode. Off by default.">
-              <Switch aria-label="Decode VIN with NHTSA" checked={s.nhtsa_vin_decode} onCheckedChange={(x) => update.mutate({ nhtsa_vin_decode: x })} />
-            </Row>
-            <Row label="Check recalls" hint="Sends make, model and year only (no VIN) to api.nhtsa.gov, at most once a day. Off by default.">
-              <Switch aria-label="Check recalls" checked={s.nhtsa_recalls} onCheckedChange={(x) => update.mutate({ nhtsa_recalls: x })} />
-            </Row>
-            <DeliveryRow carId={carId} current={v.data?.delivery_override ?? null} teslamate={v.data?.warranty?.delivery_source === 'teslamate' ? v.data.warranty.delivery_date : null} />
-            {update.isError ? <div className="pt-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
+            {main ? (
+              <DeliveryRow
+                carId={carId}
+                current={v.data?.delivery_override ?? null}
+                teslamate={v.data?.warranty?.delivery_source === 'teslamate' ? v.data.warranty.delivery_date : null}
+              />
+            ) : null}
+            {main ? (
+              <SettingsRow sid="vehicle.recalls" label="Check recalls" hint={s.nhtsa_recalls && blocked ? blocked : 'NHTSA recall campaigns for your model and year'}>
+                <Switch aria-label="Check recalls" checked={s.nhtsa_recalls} onCheckedChange={(x) => update.mutate({ nhtsa_recalls: x })} />
+              </SettingsRow>
+            ) : null}
+            {adv ? <BlockedNotice label={part === 'advanced' ? blocked : null} /> : null}
+            {adv ? (
+              <SettingsRow sid="vehicle.vin-decode" label="Decode VIN with NHTSA" hint="Sends your VIN to vpic.nhtsa.dot.gov once. Off by default.">
+                <Switch aria-label="Decode VIN with NHTSA" checked={s.nhtsa_vin_decode} onCheckedChange={(x) => update.mutate({ nhtsa_vin_decode: x })} />
+              </SettingsRow>
+            ) : null}
+            {update.isError ? <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
           </>
         )}
-      </CardBody>
-    </Card>
+      </SettingsGroup>
+    </>
   )
 }
 
@@ -81,7 +82,11 @@ function DeliveryRow({ carId, current, teslamate }: { carId: number | undefined;
     save.mutate(draft === '' ? null : draft, { onSuccess: () => setDraft(null) })
   }
   return (
-    <Row label="Delivery date" hint={current ? 'Warranty starts on this date.' : teslamate ? `Using the first TeslaMate data (${shortDate(teslamate)}).` : 'Warranty start; defaults to the first TeslaMate data.'}>
+    <SettingsRow
+      sid="vehicle.delivery"
+      label="Delivery date"
+      hint={current ? 'Warranty starts on this date.' : teslamate ? `Using the first TeslaMate data (${shortDate(teslamate)}).` : 'Warranty start; defaults to the first TeslaMate data.'}
+    >
       <div className="flex flex-col items-start gap-1 sm:items-end">
         <div className="flex items-center gap-2">
           <Input
@@ -102,6 +107,6 @@ function DeliveryRow({ carId, current, teslamate }: { carId: number | undefined;
         </div>
         {error ? <div className="text-xs text-danger">{error}</div> : save.isError ? <div className="text-xs text-danger">{(save.error as Error).message}</div> : null}
       </div>
-    </Row>
+    </SettingsRow>
   )
 }

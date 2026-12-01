@@ -1,30 +1,17 @@
 import { useState } from 'react'
-import { KeyRound, ShieldCheck } from 'lucide-react'
+import { ShieldCheck } from 'lucide-react'
 import { useAiSettings, useUpdateAiSettings } from '@/api/queries'
 import type { AiEffort, AiProvider, AiSettings } from '@/api/types'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
-import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { IonMark } from '@/components/ai/IonMark'
 import { money } from '@/lib/format'
-import { maskedKey } from '@/lib/dcfc'
-
-function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
-        {hint ? <div className="text-xs text-subtle">{hint}</div> : null}
-      </div>
-      <div className="min-w-0 sm:max-w-[62%] sm:shrink-0">{children}</div>
-    </div>
-  )
-}
+import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { McpSection } from './McpSection'
+import { useBlockedLabel } from './useBlocked'
 
 const PROVIDER_SHORT: Record<AiProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', local: 'Local' }
 const KEY_PLACEHOLDER: Record<AiProvider, string> = { anthropic: 'sk-ant-…', openai: 'sk-…', gemini: 'API key', local: 'optional' }
@@ -49,61 +36,61 @@ export function SpendMeter({ usage }: { usage: AiSettings['usage'] }) {
   )
 }
 
-/** Settings → Ion: provider, key, model, effort, spend cap, location sharing, privacy note. Keys are write-only. */
-export function IonSection() {
+/** Settings → Ion: on/off, provider, key, spend cap; model, effort, location sharing and MCP behind Advanced. Keys are write-only. */
+export function IonSection({ part = 'all' }: { part?: Part }) {
   const q = useAiSettings()
   const update = useUpdateAiSettings()
-  const [key, setKey] = useState('')
-  const [editingKey, setEditingKey] = useState(false)
+  const internetBlocked = useBlockedLabel('internet')
   const [customModel, setCustomModel] = useState<string | null>(null)
   const [cap, setCap] = useState<string | null>(null)
   const [localUrl, setLocalUrl] = useState<string | null>(null)
   const s = q.data
   const p = s?.providers.find((x) => x.id === s.provider)
   const curated = p?.models.some((m) => m.id === p.model)
+  const blocked = s && s.provider !== 'local' ? internetBlocked : null
+  const main = shows(part, false)
+  const adv = shows(part, true)
 
   return (
-    <Card data-reveal id="ion" data-ion-settings>
-      <CardHeader
-        eyebrow="Assistant"
-        title={
-          <span className="inline-flex items-center gap-2">
-            <IonMark size={24} /> Ion
-          </span>
-        }
-        subtitle="Ask questions about your drives, charging and costs. Ion only proposes changes; you apply them."
-        action={update.isPending ? <Badge>Saving…</Badge> : null}
-      />
-      <CardBody className="divide-y divide-line pt-1">
+    <>
+    <SettingsGroup
+      id="ion"
+      data-ion-settings
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          <IonMark size={14} /> {part === 'advanced' ? 'Model' : 'Assistant'}
+        </span>
+      }
+      action={blocked ? <BlockedPill label={blocked} /> : <SaveState pending={update.isPending} />}
+      footer={part === 'advanced' ? null : 'Ask questions about your drives, charging and costs. Ion only proposes changes; you apply them.'}
+    >
         {q.isError ? (
-          <ErrorState error={q.error} onRetry={() => q.refetch()} />
+          <div className="p-4"><ErrorState error={q.error} onRetry={() => q.refetch()} /></div>
         ) : !s || !p ? (
-          <div className="space-y-3 py-3">
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-          </div>
+          <LoadingRows />
         ) : (
           <>
-            <Row label="Ion" hint="When off, Aperture contacts no AI provider at all">
+            {main ? <BlockedNotice label={blocked}>Cloud providers are unreachable; a local model on your network still works.</BlockedNotice> : null}
+            {main ? <>
+            <SettingsRow sid="ion.enabled" label="Ion" hint="When off, Aperture contacts no AI provider at all">
               <Switch aria-label="Enable Ion" checked={s.enabled} onCheckedChange={(v) => update.mutate({ enabled: v })} />
-            </Row>
+            </SettingsRow>
 
-            <Row label="Provider" hint={p.host ? `Only ${p.host} is contacted` : 'An OpenAI-compatible server on your private network'}>
+            <SettingsRow sid="ion.provider" label="Provider" hint={p.host ? `Only ${p.host} is contacted` : 'An OpenAI-compatible server on your private network'}>
               <Segmented<AiProvider>
                 size="sm"
                 ariaLabel="AI provider"
                 value={s.provider}
                 onChange={(v) => {
-                  setEditingKey(false)
                   setCustomModel(null)
                   update.mutate({ provider: v })
                 }}
                 options={s.providers.map((x) => ({ value: x.id, label: PROVIDER_SHORT[x.id] }))}
               />
-            </Row>
+            </SettingsRow>
 
             {s.provider === 'local' ? (
-              <Row label="Server URL" hint="e.g. http://ollama:11434 — private addresses only">
+              <SettingsRow sid="ion.provider" label="Server URL" hint="e.g. http://ollama:11434 — private addresses only">
                 <form
                   className="flex w-full gap-2 sm:w-[340px]"
                   onSubmit={(e) => {
@@ -116,60 +103,48 @@ export function IonSection() {
                     Save
                   </Button>
                 </form>
-              </Row>
+              </SettingsRow>
             ) : null}
 
-            <Row
+            <SettingsRow
+              sid="ion.key"
               label={s.provider === 'local' ? 'API key (optional)' : 'API key'}
               hint={p.key.configured ? (p.key.source === 'env' ? 'Set via environment variable' : 'Saved in secrets.env on the server') : 'Stored on the server only; never shown again'}
             >
-              {p.key.configured && !editingKey ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider">
-                    <KeyRound className="size-3.5 text-muted" />
-                    {maskedKey(p.key.last4)}
-                  </span>
-                  {p.key.source === 'env' ? (
-                    <Badge tone="neutral">Set via environment</Badge>
-                  ) : (
-                    <>
-                      <Button size="sm" variant="ghost" onClick={() => setEditingKey(true)}>
-                        Replace
-                      </Button>
-                      <Button size="sm" variant="ghost" className="text-danger" onClick={() => update.mutate({ clear_key: true })}>
-                        Remove
-                      </Button>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <form
-                  className="flex w-full gap-2 sm:w-[340px]"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    if (!key.trim()) return
-                    update.mutate({ api_key: key.trim() }, { onSuccess: () => (setKey(''), setEditingKey(false)) })
-                  }}
-                >
-                  <Input
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label={`${p.label} API key`}
-                    placeholder={KEY_PLACEHOLDER[s.provider]}
-                    value={key}
-                    onChange={(e) => setKey(e.target.value)}
-                    className="h-9 font-mono text-sm"
-                    disabled={!s.keys_writable}
-                  />
-                  <Button type="submit" size="md" disabled={!key.trim() || update.isPending}>
-                    Save
-                  </Button>
-                </form>
-              )}
-            </Row>
+              <KeyField
+                key={s.provider}
+                configured={p.key.configured}
+                last4={p.key.last4}
+                env={p.key.source === 'env'}
+                readOnly={s.keys_writable ? null : 'Mount a writable state volume to save keys from Settings, or set the key via environment.'}
+                placeholder={KEY_PLACEHOLDER[s.provider]}
+                ariaLabel={`${p.label} API key`}
+                pending={update.isPending}
+                onSave={(v, done) => update.mutate({ api_key: v }, { onSuccess: done })}
+                onRemove={() => update.mutate({ clear_key: true })}
+              />
+            </SettingsRow>
+            <SettingsRow sid="ion.cap" label="Monthly spend cap" hint={<SpendMeter usage={s.usage} />}>
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const v = Number(cap)
+                  if (cap !== null && Number.isFinite(v) && v >= 0 && v <= 1000) update.mutate({ monthly_cap_usd: v }, { onSuccess: () => setCap(null) })
+                }}
+              >
+                <span className="text-sm text-muted">$</span>
+                <Input aria-label="Monthly spend cap in USD" inputMode="decimal" value={cap ?? String(s.monthly_cap_usd)} onChange={(e) => setCap(e.target.value)} className="h-9 w-24 text-sm tabular" />
+                <Button type="submit" size="md" variant="secondary" disabled={cap === null}>
+                  Set
+                </Button>
+              </form>
+            </SettingsRow>
 
-            <Row
+            </> : null}
+            {adv ? <>
+            <SettingsRow
+              sid="ion.model"
               label="Model"
               hint={
                 p.priced
@@ -212,9 +187,9 @@ export function IonSection() {
                   </form>
                 ) : null}
               </div>
-            </Row>
+            </SettingsRow>
 
-            <Row label="Effort" hint="How hard the model thinks: higher is slower and costs more">
+            <SettingsRow sid="ion.effort" label="Effort" hint="How hard the model thinks: higher is slower and costs more">
               <Segmented<AiEffort>
                 size="sm"
                 ariaLabel="Effort"
@@ -226,30 +201,13 @@ export function IonSection() {
                   { value: 'high', label: 'High' },
                 ]}
               />
-            </Row>
+            </SettingsRow>
 
-            <Row label="Monthly spend cap" hint={<SpendMeter usage={s.usage} />}>
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const v = Number(cap)
-                  if (cap !== null && Number.isFinite(v) && v >= 0 && v <= 1000) update.mutate({ monthly_cap_usd: v }, { onSuccess: () => setCap(null) })
-                }}
-              >
-                <span className="text-sm text-muted">$</span>
-                <Input aria-label="Monthly spend cap in USD" inputMode="decimal" value={cap ?? String(s.monthly_cap_usd)} onChange={(e) => setCap(e.target.value)} className="h-9 w-24 text-sm tabular" />
-                <Button type="submit" size="md" variant="secondary" disabled={cap === null}>
-                  Set
-                </Button>
-              </form>
-            </Row>
-
-            <Row label="Share precise locations" hint="Off: coordinates rounded to about 1 km and addresses reduced to the city">
+            <SettingsRow sid="ion.location" label="Share precise locations" hint="Off: coordinates rounded to about 1 km and addresses reduced to the city">
               <Switch aria-label="Share precise locations" checked={s.share_precise_locations} onCheckedChange={(v) => update.mutate({ share_precise_locations: v })} />
-            </Row>
+            </SettingsRow>
 
-            <div className="flex gap-3 pt-4 text-xs text-muted" data-privacy-note>
+            <div className="flex gap-3 px-4 py-3 text-xs text-muted" data-privacy-note>
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-ok" />
               <p>
                 When you ask Ion something, Aperture sends {p.host ? <>to <span className="font-medium text-fg">{p.host}</span></> : 'to your local model server'}: your question, the
@@ -258,10 +216,12 @@ export function IonSection() {
                 your VIN, drive paths or TeslaMate credentials. Nothing is changed until you tap Apply.
               </p>
             </div>
-            {update.isError ? <div className="pt-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
+            </> : null}
+            {update.isError ? <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
           </>
         )}
-      </CardBody>
-    </Card>
+    </SettingsGroup>
+    {adv ? <McpSection /> : null}
+    </>
   )
 }

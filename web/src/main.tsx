@@ -26,6 +26,14 @@ const router = createRouter({
   defaultViewTransition: true,
 })
 
+// A navigation that starts while the previous view transition is still running makes the browser
+// skip the old one and reject its promises ("Transition was skipped"). That is expected on fast
+// clicks, not an error; keep it out of the console.
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason as { name?: string; message?: string } | null
+  if (r?.name === 'AbortError' && /transition was skipped/i.test(r.message ?? '')) e.preventDefault()
+})
+
 declare module '@tanstack/react-router' {
   interface Register {
     router: typeof router

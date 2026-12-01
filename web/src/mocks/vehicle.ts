@@ -1,6 +1,7 @@
 // MSW mocks for the vehicle profile (dev/demo only; never contacts NHTSA or any external URL).
 // The demo car is a FAKE Model 3 Long Range AWD; its VIN is never part of any response.
 import { delay, http, HttpResponse } from 'msw'
+import { API_BASE } from '@/api/client'
 import type {
   ChargingCurveCheck, NhtsaDecode, Recall, RecallList, SlowSession, VehicleProfile, VehicleReport, VehicleSettings, VehicleSpec,
 } from '@/api/types'
@@ -8,7 +9,8 @@ import { median } from '@/lib/insights'
 import { validDeliveryDate } from '@/lib/vehicle'
 import { car, charges, drives, odometerKm } from './data'
 
-const API_PATH = '/api/v1'
+// Under the Pages demo the API lives at /aperture/api/v1 (withBase), like every other mock.
+const API_PATH = API_BASE
 const latency = () => delay(120 + Math.random() * 200)
 const r1 = (v: number) => Math.round(v * 10) / 10
 

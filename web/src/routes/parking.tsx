@@ -124,7 +124,7 @@ function HeatSection() {
                 <span>{data ? stayDuration(data.max_hours) : ''}</span>
               </div>
               {data?.hidden_stays ? (
-                <Link to="/settings" hash="parking" className="mt-2 flex items-center gap-1 text-[11px] text-muted hover:text-fg">
+                <Link to="/settings/$section" params={{ section: 'places' }} search={{ hl: 'places.parking' }} className="mt-2 flex items-center gap-1 text-[11px] text-muted hover:text-fg">
                   <EyeOff className="size-3" /> {data.hidden_stays} stays at hidden places not shown
                 </Link>
               ) : null}

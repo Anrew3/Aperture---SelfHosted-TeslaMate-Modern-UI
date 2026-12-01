@@ -1,22 +1,27 @@
 import type { ChargeWindow, DeparturePlan, RateKind, RateSpan, SmartCharge, SmartChargeAutomation, SmartChargeSettings } from '@/api/types'
 import { nextDeparture } from '@/lib/departure'
 import { param } from './auth'
+import { geofences, liveStateAt } from './data'
 
 /**
- * Mock smart charging (dev only; fake data). The Demo car is parked and plugged in at "Home", whose fake
- * schedule is: free Friday 21:00 – Sunday 21:00, cheap 00:00–06:00 every night, regular otherwise.
+ * Mock smart charging (dev only; fake data). The Demo car is parked and plugged in at "Home", whose
+ * schedule is the "Free weekends" preset from the mock geofence (free Friday 21:00 – Sunday 21:00,
+ * 0.31/kWh otherwise, America/Los_Angeles). The plan starts from the live SoC and charger power.
  *   ?mockSmart=weekend  → departure next Monday 07:00 (free-weekend plan)
  *   ?mockSmart=short    → only 3 h left: "won't make it"
  *   ?mockSmart=away     → not at a geofence with a schedule
  *   ?mockSmart=failed   → automation gave up (car control on)
  *   ?mockSmartAuto=on   → automation already switched on (car control on)
  */
-const REGULAR = 0.38
-const CHEAP = 0.12
 const CAPACITY = 75
-const POWER = 7.4
-const SOC = 46
+const DEFAULT_POWER = 11
 const EFF = 0.9
+/** Home's schedule (data.ts): its time zone and regular price. */
+function homeTariff(): { tz: string; regular: number } {
+  const sch = geofences.find((g) => g.name === 'Home')?.tariff?.schedule
+  const d = sch?.default
+  return { tz: sch?.timezone ?? 'America/Los_Angeles', regular: d && d.type === 'per_kwh' ? d.price : 0.31 }
+}
 
 export const smartSettings = new Map<number, SmartChargeSettings>()
 
@@ -39,21 +44,21 @@ function localParts(t: number, tz: string): { wd: number; h: number; m: number }
   return { wd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday), h: +p.hour % 24, m: +p.minute }
 }
 
-function priceAt(t: number, tz: string): number {
+function priceAt(t: number): number {
+  const { tz, regular } = homeTariff()
   const { wd, h } = localParts(t, tz)
   const weekend = (wd === 5 && h >= 21) || wd === 6 || (wd === 0 && h < 21)
-  if (weekend) return 0
-  return h < 6 ? CHEAP : REGULAR
+  return weekend ? 0 : regular
 }
 
 /** Schedule spans between two instants, in 15-minute steps (merged). */
-function spans(from: number, to: number, tz: string): { start: number; end: number; price: number }[] {
+function spans(from: number, to: number): { start: number; end: number; price: number }[] {
   const out: { start: number; end: number; price: number }[] = []
   const step = 15 * 60_000
   let t = from
   while (t < to) {
     const next = Math.min(to, (Math.floor(t / step) + 1) * step)
-    const price = priceAt(t, tz)
+    const price = priceAt(t)
     const last = out[out.length - 1]
     if (last && last.price === price && last.end === t) last.end = next
     else out.push({ start: t, end: next, price })
@@ -83,7 +88,8 @@ export function mockSmartCharge(carId: number, plan: DeparturePlan, carControl: 
   const base = { car_id: carId, settings, automation }
   if (!settings.enabled) return { ...base, status: 'off', reason: 'Smart charging is off.', plan: null }
   if (!plan.enabled) return { ...base, status: 'planner_off', reason: 'Turn on the departure planner to plan charging.', plan: null }
-  if (scenario === 'away')
+  const live = liveStateAt(now)
+  if (scenario === 'away' || live.geofence !== 'Home')
     return { ...base, status: 'not_at_scheduled_geofence', reason: 'The car is not at a geofence with a rate schedule, so there is nothing to plan.', plan: null }
 
   const tz = plan.timezone || 'UTC'
@@ -97,9 +103,12 @@ export function mockSmartCharge(carId: number, plan: DeparturePlan, carControl: 
   }
   if (scenario === 'short') departure = now + 3 * 3600_000
   const target = plan.target_soc ?? 80
+  const SOC = live.battery_level ?? 50
+  const charging = (live.charger_power ?? 0) > 0
+  const POWER = charging ? Math.round((live.charger_power ?? DEFAULT_POWER) * 10) / 10 : DEFAULT_POWER
   const energy = Math.max(0, ((target - SOC) / 100) * CAPACITY)
   const hours = energy / POWER
-  const sched = spans(now, departure, tz)
+  const sched = spans(now, departure)
   const max = Math.max(...sched.map((s) => s.price), 0)
   const rates: RateSpan[] = sched.map((s) => ({ start: iso(s.start), end: iso(s.end), price_per_kwh: s.price, kind: kindOf(s.price, max) }))
 
@@ -133,7 +142,7 @@ export function mockSmartCharge(carId: number, plan: DeparturePlan, carControl: 
   const meets = soc >= target - 0.05
   const cost = r2(windows.reduce((a, w) => a + w.cost, 0))
   const nowHours = ((Math.min(soc, target) - SOC) / 100) * CAPACITY / POWER
-  const nowCost = r2(spans(now, now + nowHours * 3600_000, tz).reduce((a, s) => a + (((s.end - s.start) / 3600_000) * POWER) / EFF * s.price, 0))
+  const nowCost = r2(spans(now, now + nowHours * 3600_000).reduce((a, s) => a + (((s.end - s.start) / 3600_000) * POWER) / EFF * s.price, 0))
   const startAt = windows[0]?.start ?? null
   const fmt = (t: number) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', weekday: 'long', hourCycle: 'h23' }).format(new Date(t)).replace(/^(\w+) (.*)$/, '$2 $1')
   const advice = !meets
@@ -165,7 +174,7 @@ export function mockSmartCharge(carId: number, plan: DeparturePlan, carControl: 
       capacity_kwh: CAPACITY,
       capacity_source: 'estimate',
       power_kw: POWER,
-      power_source: 'last_session',
+      power_source: charging ? 'live' : 'last_session',
       energy_needed_kwh: r2(energy),
       charge_hours: r2(hours),
       windows,

@@ -200,7 +200,7 @@ function WarrantyCard({ r, units }: { r: VehicleReport; units: Units }) {
           w ? (
             <>
               From {shortDate(w.delivery_date)} ({w.delivery_source === 'override' ? 'your delivery date' : 'first TeslaMate data'}) ·{' '}
-              <Link to="/settings" hash="vehicle" className="text-link">
+              <Link to="/settings/$section" params={{ section: 'vehicle' }} className="text-link">
                 change
               </Link>
             </>
@@ -327,7 +327,7 @@ function RecallsCard({ enabled, list, loading, error }: { enabled: boolean; list
             hint={
               <>
                 Turn on “Check recalls” in{' '}
-                <Link to="/settings" hash="vehicle" className="text-link">
+                <Link to="/settings/$section" params={{ section: 'vehicle' }} className="text-link">
                   Settings
                 </Link>
                 . Only the make, model and year are sent to NHTSA.

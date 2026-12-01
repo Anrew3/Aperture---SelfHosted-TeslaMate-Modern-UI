@@ -2,29 +2,16 @@ import { useState } from 'react'
 import { KeyRound, Link2, Send } from 'lucide-react'
 import { useCarControl, useNotifications, useTestNotifications, useUpdateNotifications } from '@/api/queries'
 import type { NotifyProvider } from '@/api/types'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
-import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { ApiError } from '@/api/client'
 import { EGRESS_POLICY_NOTE, visibleNotifyEvents, notifyStatusLine, notifyUrlError, targetLabel, urlPlaceholder } from '@/lib/notify'
 import { maskedKey } from '@/lib/dcfc'
-
-function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
-        {hint ? <div className="text-xs text-subtle">{hint}</div> : null}
-      </div>
-      <div className="min-w-0 sm:max-w-[60%] sm:shrink-0">{children}</div>
-    </div>
-  )
-}
+import { LoadingRows, SettingsGroup, SettingsRow, shows, type Part } from './ios'
 
 /** Write-only secret field: shows a masked chip once saved, an input while editing. */
 function SecretField({
@@ -111,7 +98,9 @@ function SecretField({
 }
 
 /** Settings → Notifications. Opt-in egress: the backend POSTs only to the configured URL, only when enabled. */
-export function NotificationsSection() {
+export function NotificationsSection({ part = 'all' }: { part?: Part }) {
+  const main = shows(part, false)
+  const adv = shows(part, true)
   const q = useNotifications()
   const update = useUpdateNotifications()
   const test = useTestNotifications()
@@ -125,28 +114,28 @@ export function NotificationsSection() {
   const pctError = pct != null && !(Number.isInteger(pctNum) && pctNum >= 5 && pctNum <= 95) ? 'Use 5–95' : null
 
   return (
-    <Card data-reveal data-notifications id="notifications">
-      <CardHeader
-        eyebrow="Integrations"
-        title="Notifications"
-        subtitle="Push alerts to your own ntfy topic or a webhook."
-        action={update.isPending ? <Badge>Saving…</Badge> : s?.enabled && s.target.configured ? <Badge tone="ok">On</Badge> : null}
-      />
-      <CardBody className="divide-y divide-line pt-1">
+    <SettingsGroup
+      data-notifications
+      id="notifications"
+      title={part === 'advanced' ? 'Alerts' : 'Delivery'}
+      action={update.isPending ? <Badge>Saving…</Badge> : s?.enabled && s.target.configured ? <Badge tone="ok">On</Badge> : null}
+      footer={
+        part === 'advanced'
+          ? 'Choose which events send a message.'
+          : 'Push alerts to your own ntfy topic or a webhook on your Docker network. The Aperture server POSTs only to this exact URL, only when enabled, and never follows redirects. Your browser never contacts it. Internal, so it keeps working in Ultra Secure Mode.'
+      }
+    >
         {q.isError ? (
-          <ErrorState error={q.error} onRetry={() => q.refetch()} />
+          <div className="p-4"><ErrorState error={q.error} onRetry={() => q.refetch()} /></div>
         ) : !s ? (
-          <div className="space-y-3 py-3">
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-            <Skeleton className="h-10" />
-          </div>
+          <LoadingRows n={3} />
         ) : (
           <>
-            <Row label="Send notifications" hint="Off by default. Nothing leaves this server until you turn it on.">
+            {main ? <>
+            <SettingsRow sid="notifications.enabled" label="Send notifications" hint="Off by default. Nothing leaves this server until you turn it on.">
               <Switch aria-label="Send notifications" checked={s.enabled} onCheckedChange={(v) => update.mutate({ enabled: v })} />
-            </Row>
-            <Row label="Service" hint={s.provider === 'ntfy' ? 'The message is the body; title and tags go in headers' : 'JSON: event, car_id, car_name, title, message, at'}>
+            </SettingsRow>
+            <SettingsRow sid="notifications.service" label="Service" hint={s.provider === 'ntfy' ? 'The message is the body; title and tags go in headers' : 'JSON: event, car_id, car_name, title, message, at'}>
               <Segmented<NotifyProvider>
                 size="sm"
                 ariaLabel="Notification service"
@@ -157,8 +146,9 @@ export function NotificationsSection() {
                   { value: 'webhook', label: 'Webhook' },
                 ]}
               />
-            </Row>
-            <Row
+            </SettingsRow>
+            <SettingsRow
+              sid="notifications.url"
               label={s.provider === 'ntfy' ? 'Topic URL' : 'Webhook URL'}
               hint={
                 s.target.configured
@@ -192,8 +182,26 @@ export function NotificationsSection() {
               {!s.target.writable && s.target.source !== 'env' ? (
                 <div className="mt-1 max-w-[340px] text-xs text-warn">Mount a volume at {s.target.state_dir} to save it here, or set APERTURE_NOTIFY_URL.</div>
               ) : null}
-            </Row>
-            <Row label="Access token" hint="Optional. Sent as a Bearer token (ntfy access token or webhook secret)">
+            </SettingsRow>
+            <SettingsRow
+              sid="notifications.test"
+              label="Send test"
+              hint={
+                <>
+                  {notifyStatusLine(s)}
+                  {s.last_error ? <span className="block text-danger">{s.last_error}</span> : null}
+                  {test.isError ? <span className="block text-danger">{(test.error as Error).message}</span> : null}
+                  {test.isSuccess ? <span className="block text-ok">Test sent (HTTP {test.data.status}).</span> : null}
+                </>
+              }
+            >
+              <Button size="sm" variant="secondary" disabled={!s.target.configured || test.isPending} onClick={() => test.mutate()}>
+                <Send /> {test.isPending ? 'Sending…' : 'Send test'}
+              </Button>
+            </SettingsRow>
+            </> : null}
+            {adv ? <>
+            <SettingsRow sid="notifications.token" label="Access token" hint="Optional. Sent as a Bearer token (ntfy access token or webhook secret)">
               <SecretField
                 configured={s.token.configured}
                 readOnly={tokenReadOnly}
@@ -210,9 +218,9 @@ export function NotificationsSection() {
                 onSave={(token, done) => update.mutate({ token }, { onSuccess: done })}
                 onClear={() => update.mutate({ clear_token: true })}
               />
-            </Row>
-            {visibleNotifyEvents(carControl).map((e) => (
-              <Row key={e.key} label={e.label} hint={e.hint}>
+            </SettingsRow>
+            {visibleNotifyEvents(carControl).map((e, i) => (
+              <SettingsRow key={e.key} sid={i === 0 ? 'notifications.events' : undefined} label={e.label} hint={e.hint}>
                 <div className="flex items-center gap-3">
                   {e.key === 'unplugged_below' ? (
                     <span className="flex items-center gap-1.5">
@@ -238,28 +246,14 @@ export function NotificationsSection() {
                   ) : null}
                   <Switch aria-label={e.label} checked={s.events[e.key]} onCheckedChange={(v) => update.mutate({ events: { [e.key]: v } })} />
                 </div>
-              </Row>
+              </SettingsRow>
             ))}
-            <div className="flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 space-y-0.5">
-                <div className="text-xs text-muted">{notifyStatusLine(s)}</div>
-                {s.last_error ? <div className="text-xs text-danger">{s.last_error}</div> : null}
-                {test.isError ? <div className="text-xs text-danger">{(test.error as Error).message}</div> : null}
-                {test.isSuccess ? <div className="text-xs text-ok">Test sent (HTTP {test.data.status}).</div> : null}
-                <div className="max-w-md text-xs text-subtle">
-                  The Aperture server POSTs only to this exact URL, only when enabled, and never follows redirects. Your browser never contacts it.
-                </div>
-              </div>
-              <Button size="sm" variant="secondary" className="self-start sm:self-auto" disabled={!s.target.configured || test.isPending} onClick={() => test.mutate()}>
-                <Send /> {test.isPending ? 'Sending…' : 'Send test'}
-              </Button>
-            </div>
+            </> : null}
             {update.isError && !(update.error instanceof ApiError && update.error.code === 'egress_blocked') ? (
-              <div className="pt-2 text-xs text-danger">{(update.error as Error).message}</div>
+              <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div>
             ) : null}
           </>
         )}
-      </CardBody>
-    </Card>
+    </SettingsGroup>
   )
 }

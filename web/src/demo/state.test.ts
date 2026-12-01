@@ -26,26 +26,26 @@ describe('demo controls state', () => {
     s = new MemStore()
   })
 
-  it('defaults to a live car with controls, no auth and no expiry', () => {
-    expect(readDemoState(s)).toEqual({ phase: 'live', control: true, auth: 'none', expired: false })
+  it('defaults to a parked, charging car with controls, no auth and no expiry', () => {
+    expect(readDemoState(s)).toEqual({ phase: 'charging', control: true, auth: 'none', expired: false, ultraLocked: false })
   })
 
   it('falls back to defaults when storage is unavailable', () => {
-    expect(readDemoState(null)).toEqual({ phase: 'live', control: true, auth: 'none', expired: false })
-    expect(applyDemoChange({ type: 'phase', phase: 'charging' }, null).phase).toBe('live')
+    expect(readDemoState(null)).toEqual({ phase: 'charging', control: true, auth: 'none', expired: false, ultraLocked: false })
+    expect(applyDemoChange({ type: 'phase', phase: 'driving' }, null).phase).toBe('charging')
   })
 
   it('pins and unpins the car phase', () => {
     expect(applyDemoChange({ type: 'phase', phase: 'navigating' }, s).phase).toBe('navigating')
     expect(s.getItem(KEYS.phase)).toBe('navigating')
-    expect(applyDemoChange({ type: 'phase', phase: 'live' }, s).phase).toBe('live')
+    expect(applyDemoChange({ type: 'phase', phase: 'charging' }, s).phase).toBe('charging')
     expect(s.getItem(KEYS.phase)).toBeNull()
   })
 
   it('ignores unknown stored values', () => {
     s.setItem(KEYS.phase, 'flying')
     s.setItem(KEYS.auth, 'kerberos')
-    expect(readDemoState(s)).toMatchObject({ phase: 'live', auth: 'none' })
+    expect(readDemoState(s)).toMatchObject({ phase: 'charging', auth: 'none' })
   })
 
   it('toggles car control', () => {
@@ -78,7 +78,7 @@ describe('demo controls state', () => {
     s.setItem('other.key', 'kept')
     const clean = resetDemoSession(s, 'https://example.test/aperture/drives/1?mockPhase=charging&x=1#top')
     expect(clean).toBe('/aperture/drives/1?x=1#top')
-    expect(readDemoState(s)).toEqual({ phase: 'charging', control: true, auth: 'none', expired: false })
+    expect(readDemoState(s)).toEqual({ phase: 'charging', control: true, auth: 'none', expired: false, ultraLocked: false })
     expect(s.getItem('aperture.theme')).toBeNull()
     expect(s.getItem('other.key')).toBe('kept')
   })
