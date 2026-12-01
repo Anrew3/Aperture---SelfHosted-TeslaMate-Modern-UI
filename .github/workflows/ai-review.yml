@@ -4,6 +4,7 @@ name: ai-review
 # PR a real read of the diff. It is NOT a substitute for a human: the maintainer still merges,
 # and CODEOWNERS paths (egress, security, workflows) deserve a human eye.
 #
+# Auth: workload identity federation (no stored API key).
 # Safety:
 # - `pull_request` (not pull_request_target): fork PRs get no secrets, so they are skipped.
 # - Runs only for the maintainer and Dependabot (Dependabot needs the key as a *Dependabot* secret).
@@ -35,6 +36,7 @@ jobs:
       contents: read
       pull-requests: write   # post review comments and the approving review
       issues: write          # sticky progress comment
+      id-token: write        # OIDC token for Anthropic workload identity federation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +44,12 @@ jobs:
       - name: Review the diff
         uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Workload identity federation: GitHub's OIDC token is exchanged for a short-lived
+          # Anthropic token; no API key is stored. IDs are identifiers (not secrets), kept as Actions variables.
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: "dependabot"
           claude_args: >-
