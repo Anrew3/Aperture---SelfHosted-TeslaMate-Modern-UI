@@ -1,0 +1,73 @@
+{
+  "span": { "start": "2025-11-01", "end": "2026-10-31", "note": "matches weather.json; Fall 2026 and Nov 2026 holidays included for context" },
+  "timezone": "America/Chicago",
+  "ut_austin": {
+    "sources": ["https://registrar.utexas.edu/calendars/25-26", "https://registrar.utexas.edu/calendars/26-27"],
+    "terms": [
+      { "term": "Fall 2025", "first_class": "2025-08-25", "last_class": "2025-12-08",
+        "breaks": [ { "name": "Labor Day", "start": "2025-09-01", "end": "2025-09-01" }, { "name": "Thanksgiving break", "start": "2025-11-24", "end": "2025-11-29" } ],
+        "finals": ["2025-12-11", "2025-12-12", "2025-12-13", "2025-12-15"], "graduation": "2025-12-20" },
+      { "term": "Winter break", "start": "2025-12-16", "end": "2026-01-11", "approx": true, "note": "end of finals to the day before spring classes" },
+      { "term": "Spring 2026", "first_class": "2026-01-12", "last_class": "2026-04-27",
+        "breaks": [ { "name": "MLK Day", "start": "2026-01-19", "end": "2026-01-19" }, { "name": "Spring Break", "start": "2026-03-16", "end": "2026-03-21" } ],
+        "finals": ["2026-04-30", "2026-05-01", "2026-05-02", "2026-05-04"], "commencement": "2026-05-09" },
+      { "term": "Summer 2026", "first_class": "2026-06-04", "last_class": "2026-08-14",
+        "sub_terms": [
+          { "name": "First term", "first_class": "2026-06-04", "last_class": "2026-07-09", "finals": ["2026-07-10", "2026-07-11"] },
+          { "name": "Nine-week", "first_class": "2026-06-04", "last_class": "2026-07-28", "finals": ["2026-07-29", "2026-07-30"] },
+          { "name": "Second term", "first_class": "2026-07-16", "first_class_approx": true, "last_class": "2026-08-14", "finals": ["2026-08-15", "2026-08-17"] }
+        ],
+        "breaks": [ { "name": "Juneteenth", "start": "2026-06-19", "end": "2026-06-19" } ],
+        "graduation": "2026-08-17",
+        "demo_note": "The demo student is not enrolled in summer: they work more Starbucks shifts instead." },
+      { "term": "Fall 2026", "first_class": "2026-08-24", "last_class": "2026-12-07",
+        "breaks": [ { "name": "Labor Day", "start": "2026-09-07", "end": "2026-09-07" }, { "name": "Thanksgiving break", "start": "2026-11-23", "end": "2026-11-28" } ],
+        "finals": ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-14"], "graduation": "2026-12-19" }
+    ]
+  },
+  "us_federal_holidays": {
+    "source": "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/",
+    "dates": [
+      { "date": "2025-11-11", "name": "Veterans Day" },
+      { "date": "2025-11-27", "name": "Thanksgiving Day" },
+      { "date": "2025-12-25", "name": "Christmas Day" },
+      { "date": "2026-01-01", "name": "New Year's Day" },
+      { "date": "2026-01-19", "name": "Martin Luther King Jr. Day" },
+      { "date": "2026-02-16", "name": "Washington's Birthday" },
+      { "date": "2026-05-25", "name": "Memorial Day" },
+      { "date": "2026-06-19", "name": "Juneteenth" },
+      { "date": "2026-07-03", "name": "Independence Day (observed)" },
+      { "date": "2026-09-07", "name": "Labor Day" },
+      { "date": "2026-10-12", "name": "Columbus Day" },
+      { "date": "2026-11-11", "name": "Veterans Day" },
+      { "date": "2026-11-26", "name": "Thanksgiving Day" }
+    ]
+  },
+  "texas_state_holidays": {
+    "sources": ["https://hr.sao.texas.gov/Documents/Holidays/Holidays2026.pdf", "https://hr.sao.texas.gov/Documents/Holidays/Holidays2027.pdf", "https://comptroller.texas.gov/about/holidays.php"],
+    "dates": [
+      { "date": "2025-11-11", "name": "Veterans Day", "status": "closed" },
+      { "date": "2025-11-27", "name": "Thanksgiving Day", "status": "closed" },
+      { "date": "2025-11-28", "name": "Day after Thanksgiving", "status": "closed" },
+      { "date": "2025-12-24", "name": "Christmas Eve", "status": "closed" },
+      { "date": "2025-12-25", "name": "Christmas Day", "status": "closed" },
+      { "date": "2025-12-26", "name": "Day after Christmas", "status": "closed" },
+      { "date": "2026-01-01", "name": "New Year's Day", "status": "closed" },
+      { "date": "2026-01-19", "name": "Martin Luther King Jr. Day / Confederate Heroes Day", "status": "closed" },
+      { "date": "2026-02-16", "name": "Presidents' Day", "status": "closed" },
+      { "date": "2026-03-02", "name": "Texas Independence Day", "status": "skeleton crew" },
+      { "date": "2026-03-31", "name": "César Chávez Day", "status": "optional" },
+      { "date": "2026-04-03", "name": "Good Friday", "status": "optional" },
+      { "date": "2026-04-21", "name": "San Jacinto Day", "status": "skeleton crew" },
+      { "date": "2026-05-25", "name": "Memorial Day", "status": "closed" },
+      { "date": "2026-06-19", "name": "Emancipation Day", "status": "skeleton crew" },
+      { "date": "2026-07-04", "name": "Independence Day", "status": "falls on Saturday" },
+      { "date": "2026-08-27", "name": "Lyndon Baines Johnson Day", "status": "skeleton crew" },
+      { "date": "2026-09-07", "name": "Labor Day", "status": "closed" },
+      { "date": "2026-09-21", "name": "Yom Kippur", "status": "optional" },
+      { "date": "2026-11-11", "name": "Veterans Day", "status": "closed" },
+      { "date": "2026-11-26", "name": "Thanksgiving Day", "status": "closed" },
+      { "date": "2026-11-27", "name": "Day after Thanksgiving", "status": "closed" }
+    ]
+  }
+}

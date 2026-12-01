@@ -1,0 +1,382 @@
+{
+  "attribution": [
+    "routes.json: © OpenStreetMap contributors (ODbL), routing by OSRM (router.project-osrm.org); elevation: OpenTopoData SRTM 30 m (NASA SRTM GL1, public domain)",
+    "weather.json: Open-Meteo Historical Weather API (ERA5 / ERA5-Land reanalysis)"
+  ],
+  "car": {
+    "battery_capacity_kwh": 71.66,
+    "capacity_end_kwh": 71.66,
+    "capacity_start_kwh": 72.68,
+    "efficiency": 0.152,
+    "exterior_color": "MidnightSilver",
+    "free_supercharging": false,
+    "id": 1,
+    "marketing_name": "Long Range AWD",
+    "model": "3",
+    "name": "Demo",
+    "rated_range_new_km": 576.0,
+    "trim_badging": "74D",
+    "usable_capacity_new_kwh": 76.5,
+    "vin": "***********000000",
+    "wheel_type": "Pinwheel18",
+    "year": 2022
+  },
+  "files_total_bytes": 10074109,
+  "generator": "tools/demo-gen",
+  "months": [
+    {
+      "charges": 25,
+      "drives": 132,
+      "month": "2025-11",
+      "positions": 17380
+    },
+    {
+      "charges": 25,
+      "drives": 124,
+      "month": "2025-12",
+      "positions": 15650
+    },
+    {
+      "charges": 19,
+      "drives": 139,
+      "month": "2026-01",
+      "positions": 18502
+    },
+    {
+      "charges": 20,
+      "drives": 129,
+      "month": "2026-02",
+      "positions": 15653
+    },
+    {
+      "charges": 23,
+      "drives": 128,
+      "month": "2026-03",
+      "positions": 19830
+    },
+    {
+      "charges": 26,
+      "drives": 141,
+      "month": "2026-04",
+      "positions": 20364
+    },
+    {
+      "charges": 22,
+      "drives": 115,
+      "month": "2026-05",
+      "positions": 13788
+    },
+    {
+      "charges": 28,
+      "drives": 117,
+      "month": "2026-06",
+      "positions": 18699
+    },
+    {
+      "charges": 20,
+      "drives": 112,
+      "month": "2026-07",
+      "positions": 15014
+    },
+    {
+      "charges": 28,
+      "drives": 114,
+      "month": "2026-08",
+      "positions": 14030
+    },
+    {
+      "charges": 24,
+      "drives": 126,
+      "month": "2026-09",
+      "positions": 17148
+    },
+    {
+      "charges": 24,
+      "drives": 133,
+      "month": "2026-10",
+      "positions": 19176
+    }
+  ],
+  "persona": "Fictional UT Austin student (18–23): part-time Starbucks barista, gym most evenings, slightly heavy foot. All people and the home location are invented.",
+  "rates": {
+    "campus_name": "UT Austin Parking & Transportation Services (ChargePoint network)",
+    "campus_per_kwh": 0.09,
+    "home_name": "Austin Energy",
+    "home_per_kwh": 0.14,
+    "superchargers": {
+      "sc_austin_41st": {
+        "flat": 0.42,
+        "tou": []
+      },
+      "sc_columbus": {
+        "flat": 0.4,
+        "tou": []
+      },
+      "sc_dallas_riverfront": {
+        "flat": null,
+        "tou": [
+          [
+            720,
+            1200,
+            0.44
+          ],
+          [
+            480,
+            720,
+            0.34
+          ],
+          [
+            1200,
+            0,
+            0.34
+          ],
+          [
+            0,
+            480,
+            0.2
+          ]
+        ]
+      },
+      "sc_houston_kipling": {
+        "flat": null,
+        "tou": [
+          [
+            720,
+            1380,
+            0.44
+          ],
+          [
+            480,
+            720,
+            0.31
+          ],
+          [
+            1380,
+            480,
+            0.17
+          ]
+        ]
+      },
+      "sc_new_braunfels": {
+        "flat": null,
+        "tou": [
+          [
+            600,
+            1140,
+            0.44
+          ],
+          [
+            1140,
+            1380,
+            0.38
+          ],
+          [
+            1380,
+            600,
+            0.19
+          ]
+        ]
+      },
+      "sc_san_antonio_broadway": {
+        "flat": null,
+        "tou": [
+          [
+            720,
+            1140,
+            0.44
+          ],
+          [
+            480,
+            720,
+            0.35
+          ],
+          [
+            1140,
+            1380,
+            0.35
+          ],
+          [
+            1380,
+            480,
+            0.18
+          ]
+        ]
+      },
+      "sc_waco": {
+        "flat": 0.42,
+        "tou": []
+      }
+    }
+  },
+  "schema_version": 1,
+  "seed": 20221014,
+  "settings": {
+    "currency": "USD",
+    "preferred_range": "rated",
+    "unit_of_length": "mi",
+    "unit_of_pressure": "psi",
+    "unit_of_temperature": "F"
+  },
+  "sources": [
+    "places.json",
+    "routes.json",
+    "weather.json",
+    "rates.json",
+    "vehicle.json",
+    "calendar.json"
+  ],
+  "span": {
+    "end": "2026-11-01T05:00:00Z",
+    "start": "2025-11-01T05:00:00Z"
+  },
+  "summary": {
+    "capacity_end_kwh": 71.66,
+    "capacity_start_kwh": 72.68,
+    "charges": 284,
+    "cost": 403.94,
+    "cost_per_mi": 0.06,
+    "distance_km": 10839.7,
+    "distance_mi": 6735.5,
+    "drain_pct_per_day": 1.16,
+    "drive_energy_kwh": 2009.7,
+    "drives": 1510,
+    "energy_added_kwh": 2436.0,
+    "energy_used_kwh": 2674.3,
+    "mix_kwh": {
+      "campus": 92.6,
+      "home": 2213.3,
+      "supercharger": 130.1
+    },
+    "mix_pct": {
+      "campus": 3.8,
+      "home": 90.9,
+      "supercharger": 5.3
+    },
+    "odometer_end_km": 30081.7,
+    "odometer_start_km": 19242.1,
+    "parked_drain_kwh": 305.9,
+    "precondition_kwh": 115.3,
+    "purposes": [
+      [
+        "class",
+        138
+      ],
+      [
+        "costco",
+        13
+      ],
+      [
+        "errand",
+        27
+      ],
+      [
+        "finals",
+        2
+      ],
+      [
+        "friends",
+        52
+      ],
+      [
+        "gym",
+        215
+      ],
+      [
+        "home",
+        686
+      ],
+      [
+        "lake",
+        9
+      ],
+      [
+        "meal",
+        169
+      ],
+      [
+        "movie",
+        4
+      ],
+      [
+        "supercharge",
+        10
+      ],
+      [
+        "trip",
+        6
+      ],
+      [
+        "work",
+        179
+      ]
+    ],
+    "sentry_kwh": 112.6,
+    "supercharger_sessions": 10,
+    "trips": 3,
+    "wall_wh_per_mi": 397.1,
+    "wh_per_km": 185.4,
+    "wh_per_mi": 298.4
+  },
+  "timezone": "America/Chicago",
+  "trips": [
+    {
+      "back": [
+        "sc_new_braunfels",
+        "qdoba_texas_state"
+      ],
+      "depart": 1764173880,
+      "dest": "dest_san_antonio_pearl",
+      "label": "Thanksgiving: San Antonio",
+      "locals": [
+        [
+          "sc_san_antonio_broadway",
+          "supercharge"
+        ]
+      ],
+      "out": [
+        "qdoba_texas_state",
+        "sc_new_braunfels"
+      ],
+      "ret": 1764436380
+    },
+    {
+      "back": [
+        "sc_columbus"
+      ],
+      "depart": 1773494460,
+      "dest": "dest_houston_hermann_park",
+      "label": "Spring break: Houston",
+      "locals": [
+        [
+          "sc_houston_kipling",
+          "supercharge"
+        ]
+      ],
+      "out": [
+        "sc_columbus"
+      ],
+      "ret": 1773765060
+    },
+    {
+      "back": [
+        "sc_dallas_riverfront",
+        "sc_waco"
+      ],
+      "depart": 1781269500,
+      "dest": "dest_dallas_klyde_warren",
+      "label": "Summer weekend: Dallas",
+      "locals": [
+        [
+          "qdoba_dallas_midway",
+          "meal"
+        ]
+      ],
+      "out": [
+        "sc_waco",
+        "sc_dallas_riverfront"
+      ],
+      "ret": 1781454960
+    }
+  ],
+  "units": "metric (km, km/h, kWh, kW, °C, bar); money USD"
+}

@@ -1,0 +1,75 @@
+{
+  "currency": "USD",
+  "retrieved": "2026-11-30",
+  "home": {
+    "utility": "Austin Energy",
+    "schedule": "Residential Service, inside city limits, standard (non-TOU). Base energy rates do not vary by season.",
+    "tariffs": [
+      {
+        "fiscal_year": "FY2026", "effective_from": "2025-11-01", "effective_to": "2026-09-30",
+        "customer_charge_per_month": 16.50,
+        "energy_tiers_per_kwh": [
+          { "from_kwh": 0, "to_kwh": 300, "rate": 0.04640 },
+          { "from_kwh": 301, "to_kwh": 900, "rate": 0.05138 },
+          { "from_kwh": 901, "to_kwh": 2000, "rate": 0.07525 },
+          { "from_kwh": 2001, "to_kwh": null, "rate": 0.10884 }
+        ],
+        "per_kwh_adders": { "power_supply_adjustment": 0.04118, "community_benefit_cap": 0.00564, "community_benefit_lighting": 0.00254, "community_benefit_energy_efficiency": 0.00457, "regulatory": 0.01338 },
+        "per_kwh_adders_total": 0.06731,
+        "all_in_average_per_kwh_at_950kwh": 0.136,
+        "marginal_per_kwh_901_2000_tier": 0.143,
+        "source": "https://austinenergy.com/-/media/Project/Websites/shared/PDFs/Rates/City-of-Austin-Electric-Tariff-FY-2025-2026.pdf"
+      },
+      {
+        "fiscal_year": "FY2027", "effective_from": "2026-10-01", "effective_to": null,
+        "customer_charge_per_month": 17.35,
+        "energy_tiers_per_kwh": [
+          { "from_kwh": 0, "to_kwh": 300, "rate": 0.04872 },
+          { "from_kwh": 301, "to_kwh": 900, "rate": 0.05395 },
+          { "from_kwh": 901, "to_kwh": 2000, "rate": 0.07901 },
+          { "from_kwh": 2001, "to_kwh": null, "rate": 0.11428 }
+        ],
+        "per_kwh_adders": { "power_supply_adjustment": 0.03912, "community_benefit_cap": 0.00415, "community_benefit_lighting": 0.00272, "community_benefit_energy_efficiency": 0.00410, "regulatory": 0.01799 },
+        "per_kwh_adders_total": 0.06808,
+        "all_in_average_per_kwh_at_950kwh": 0.140,
+        "marginal_per_kwh_901_2000_tier": 0.147,
+        "source": "https://austinenergy.com/-/media/Project/Websites/shared/PDFs/Rates/City-of-Austin-Electric-Tariff-FY-2026-2027.pdf"
+      }
+    ],
+    "demo_simplified_per_kwh": 0.14,
+    "demo_simplified_note": "Single all-in $/kWh for the demo: EV charging (~250-350 kWh/month) lands mostly in the 901-2000 kWh tier on top of household load, so marginal ~0.143-0.147; 0.14 rounds the all-in average. Use it as TeslaMate's home geofence cost_per_unit.",
+    "alternatives": {
+      "residential_tou_pilot_fy2027": { "replaces": "power_supply_adjustment", "off_peak": { "hours": "weekdays 22:00-07:00, all weekend", "rate": 0.02543 }, "mid_peak": { "hours": "weekdays 07:00-15:00 and 18:00-22:00", "rate": 0.03912 }, "on_peak": { "hours": "weekdays 15:00-18:00", "rate": 0.08020 }, "minimum_term_months": 12 },
+      "ev360": { "status": "closed to new customers", "note": "Not used by the demo driver." }
+    },
+    "rates_page": "https://austinenergy.com/rates/residential-rates"
+  },
+  "campus": {
+    "site": "ut_manor_garage",
+    "operator": "UT Austin Parking & Transportation Services (ChargePoint network)",
+    "per_kwh": 0.09,
+    "session_fee": 0,
+    "idle_fee": 0,
+    "time_limit_h": 4,
+    "penalties": "4 h limit; $35 citation for overstaying, $75 for parking in an EV space without charging",
+    "approx": true,
+    "approx_note": "UT PTS does not publish the student/employee price; $0.09/kWh is the ChargePoint price shown by ChargeHub. Garage parking permit/hourly fees are not included.",
+    "source": "https://parking.utexas.edu/transportation/electric",
+    "price_source": "https://chargehub.com/en/ev-charging-stations/united-states/texas/austin/manor-parking-garage/electric-car-stations-near-me?locId=160658"
+  },
+  "public_level2_reference": { "network": "Austin Energy Plug-In EVerywhere", "per_kwh_fy2027": 0.12203, "per_kwh_fy2026": 0.09867, "source": "https://austinenergy.com/-/media/Project/Websites/shared/PDFs/Rates/City-of-Austin-Electric-Tariff-FY-2026-2027.pdf" },
+  "supercharger": {
+    "billing": "per kWh, Tesla-owner rate; time-of-use. Hours are local time (America/Chicago).",
+    "note": "dcfctracker snapshots are dated 2026-12-01 but show last confirmed 2026-06-18; treat as approximate current prices.",
+    "national_context": { "tesla_owner_avg_per_kwh_q3_2026": 0.396, "source": "https://insideevs.com/news/811797/tesla-supercharging-prices-increase-2026/" },
+    "sites": {
+      "sc_new_braunfels": { "tou": [ { "from": "10:00", "to": "19:00", "rate": 0.44 }, { "from": "19:00", "to": "23:00", "rate": 0.38 }, { "from": "23:00", "to": "10:00", "rate": 0.19 } ], "source": "https://dcfctracker.com/stations/220697", "approx": true },
+      "sc_san_antonio_broadway": { "tou": [ { "from": "12:00", "to": "19:00", "rate": 0.44 }, { "from": "08:00", "to": "12:00", "rate": 0.35 }, { "from": "19:00", "to": "23:00", "rate": 0.35 }, { "from": "23:00", "to": "08:00", "rate": 0.18 } ], "source": "https://dcfctracker.com/stations/324007", "approx": true, "approx_note": "prices from the San Antonio E Basse Rd site; Broadway assumed the same" },
+      "sc_houston_kipling": { "tou": [ { "from": "12:00", "to": "23:00", "rate": 0.44 }, { "from": "08:00", "to": "12:00", "rate": 0.31 }, { "from": "23:00", "to": "08:00", "rate": 0.17 } ], "source": "https://dcfctracker.com/stations/222344", "approx": true, "approx_note": "prices from the Houston Hempstead Rd site; Kipling assumed the same" },
+      "sc_dallas_riverfront": { "tou": [ { "from": "12:00", "to": "20:00", "rate": 0.44 }, { "from": "08:00", "to": "12:00", "rate": 0.34 }, { "from": "20:00", "to": "24:00", "rate": 0.34 }, { "from": "00:00", "to": "08:00", "rate": 0.20 } ], "source": "https://dcfctracker.com/stations/296737", "approx": true, "approx_note": "prices from the Irving site; Dallas Riverfront assumed the same" },
+      "sc_waco": { "flat": 0.42, "approx": true, "approx_note": "Tesla page snapshots showed $0.31-0.33 (likely stale); regional peak now ~$0.40-0.44", "source": "https://www.tesla.com/findus/location/supercharger/wacotxsupercharger" },
+      "sc_columbus": { "flat": 0.40, "approx": true, "approx_note": "no published price found; regional estimate", "source": "https://www.tesla.com/findus/location/supercharger/columbussupercharger" },
+      "sc_austin_41st": { "flat": 0.42, "approx": true, "approx_note": "no published price found; regional estimate", "source": "https://www.tesla.com/findus/location/supercharger/32768" }
+    }
+  }
+}
