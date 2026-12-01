@@ -356,7 +356,7 @@ fn cf_config(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<CfAccessCo
         bail!("APERTURE_AUTH=cloudflare_access requires APERTURE_CF_TEAM_DOMAIN (e.g. your-team.cloudflareaccess.com)");
     };
     let team = team.trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase();
-    if !team.contains('.') || !team.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
+    if crate::egress::validate_cf_team_domain(&team).is_err() {
         bail!("APERTURE_CF_TEAM_DOMAIN must be a host name like your-team.cloudflareaccess.com");
     }
     let Some(aud) = get("APERTURE_CF_AUD") else {
@@ -514,6 +514,11 @@ mod tests {
         );
         assert!(
             cfg(&[("APERTURE_AUTH", "cloudflare_access"), ("APERTURE_CF_TEAM_DOMAIN", "bad/domain"), ("APERTURE_CF_AUD", "x")])
+                .is_err()
+        );
+        // The JWKS host must be a Cloudflare Access team domain (egress allowlist).
+        assert!(
+            cfg(&[("APERTURE_AUTH", "cloudflare_access"), ("APERTURE_CF_TEAM_DOMAIN", "auth.example.com"), ("APERTURE_CF_AUD", "x")])
                 .is_err()
         );
     }

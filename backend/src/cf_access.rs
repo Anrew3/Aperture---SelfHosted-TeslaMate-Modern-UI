@@ -9,8 +9,8 @@
 //!
 //! See <https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/>.
 //!
-//! The JWKS (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`) is the
-//! only outbound call Aperture makes, and only in this mode. Keys are cached;
+//! The JWKS (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`) is
+//! fetched with an [`egress::cloudflare_jwks`] client, only in this mode. Keys are cached;
 //! an unknown `kid` triggers a refetch, rate-limited to one per
 //! [`JwksCache::min_refresh`].
 
@@ -27,7 +27,10 @@ use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
 
-use crate::error::AppError;
+use crate::{
+    egress::{self, EgressClient},
+    error::AppError,
+};
 
 pub const JWT_HEADER: &str = "cf-access-jwt-assertion";
 pub const JWT_COOKIE: &str = "CF_Authorization";
@@ -116,7 +119,7 @@ struct Keys {
 /// Cached team signing keys.
 pub struct JwksCache {
     url: String,
-    client: reqwest::Client,
+    client: EgressClient,
     keys: RwLock<Keys>,
     /// Serialises fetches; holds the time of the last attempt.
     last_attempt: Mutex<Option<Instant>>,
@@ -127,13 +130,10 @@ pub struct JwksCache {
 }
 
 impl JwksCache {
-    pub fn new(url: String) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("aperture/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("reqwest client");
+    /// `team_domain` must be `<team>.cloudflareaccess.com` (checked by the config);
+    /// the client can reach nothing else.
+    pub fn new(team_domain: &str, url: String) -> Self {
+        let client = egress::cloudflare_jwks(team_domain).expect("Cloudflare Access egress client");
         Self {
             url,
             client,
@@ -145,17 +145,12 @@ impl JwksCache {
     }
 
     async fn fetch(&self) -> Result<HashMap<String, Arc<RsaKey>>, String> {
-        let resp = self.client.get(&self.url).send().await.map_err(|e| format!("fetching JWKS: {e}"))?;
+        let req = self.client.get(&self.url).map_err(|e| format!("fetching JWKS: {e}"))?;
+        let resp = req.send().await.map_err(|e| format!("fetching JWKS: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("fetching JWKS: HTTP {}", resp.status()));
         }
-        if resp.content_length().is_some_and(|l| l as usize > MAX_JWKS_BYTES) {
-            return Err("JWKS response too large".into());
-        }
-        let body = resp.bytes().await.map_err(|e| format!("reading JWKS: {e}"))?;
-        if body.len() > MAX_JWKS_BYTES {
-            return Err("JWKS response too large".into());
-        }
+        let body = egress::read_limited(resp, MAX_JWKS_BYTES).await.map_err(|e| format!("reading JWKS: {e}"))?;
         parse_jwks(&body)
     }
 
@@ -235,7 +230,7 @@ fn invalid(msg: &str) -> AppError {
 impl CfVerifier {
     pub fn new(cfg: CfAccessConfig) -> Self {
         let issuer = cfg.issuer();
-        let jwks = JwksCache::new(cfg.certs_url.clone());
+        let jwks = JwksCache::new(&cfg.team_domain, cfg.certs_url.clone());
         Self { cfg, issuer, jwks }
     }
 

@@ -1,0 +1,9 @@
+# Outbound HTTP clients are built only in src/egress.rs (the egress guard).
+# Anywhere else, use egress::external / egress::cloudflare_jwks / egress::internal.
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "build HTTP clients with crate::egress (egress::external / egress::internal)" },
+    { path = "reqwest::Client::builder", reason = "build HTTP clients with crate::egress (egress::external / egress::internal)" },
+    { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients with crate::egress (egress::external / egress::internal)" },
+    { path = "reqwest::get", reason = "use an egress::EgressClient" },
+    { path = "reqwest::RequestBuilder::build_split", reason = "exposes the inner client and bypasses the egress URL check" },
+]

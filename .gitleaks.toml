@@ -21,6 +21,10 @@ regex = '''tskey-[a-z]+-[A-Za-z0-9]{8,}-[A-Za-z0-9]{16,}'''
 id = "tailscale-cgnat-ip"
 description = "Tailscale 100.x CGNAT address"
 regex = '''\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'''
+[rules.allowlist]
+# The range itself (100.64.0.0/10, RFC 6598) in docs about the egress policy; never a host.
+regexTarget = "match"
+regexes = ['''^100\.64\.0\.0$''']
 
 [[rules]]
 id = "dcfc-api-key"

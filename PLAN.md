@@ -46,9 +46,21 @@ Auth modes (`APERTURE_AUTH`):
 - `password`: argon2id hash in `APERTURE_PASSWORD_HASH`, HMAC-signed HttpOnly SameSite=Strict cookie.
 - `none`: development only. Refuses to start unless bound to loopback.
 - `cloudflare_access`: Cloudflare Tunnel + Access. The Access JWT is verified on every request (RS256, JWKS cached
-  with refetch on unknown `kid`). The JWKS fetch is the only outbound call.
+  with refetch on unknown `kid`). The JWKS fetch is the only outbound call for sign-in.
 - `pangolin` / `proxy_header`: identity headers from an SSO proxy (Pangolin's `Remote-Email`/`Remote-User`), trusted
   only from `APERTURE_TRUSTED_PROXIES` peers and/or with a shared-secret header. See `docs/ACCESS.md`.
+
+### 2.3b Network policy (egress guard)
+"ntfy or a webhook both stay on the backend and only communicate with their appropriate other containers or other
+things on that Docker network. The only outgoing internet traffic should be the DCFC API and whatever agent API the
+user is using." This is enforced in `backend/src/egress.rs` (docs/NETWORK.md):
+- `egress::external(Purpose)` (`DcfcTracker` → `dcfctracker.com`, `AiProvider` → `api.anthropic.com`) and
+  `egress::cloudflare_jwks(team)` reach only their exact host, over HTTPS on port 443, and only at public IPs.
+- `egress::internal(Purpose)` (`Notifications`, `TeslaMateApi`) reaches only RFC 1918 and `fd00::/8` addresses.
+  Tailnet `100.64.0.0/10` is allowed only with `APERTURE_EGRESS_ALLOW_TAILNET=1`.
+- Loopback, link-local, metadata, multicast and `0.0.0.0` are always refused. The check runs in a DNS resolver
+  at connect time, redirects are off, and env proxies are ignored (`APERTURE_EGRESS_PROXY` only).
+- Saved internal URLs are validated (`400 egress_blocked`). Clippy forbids building a reqwest client elsewhere.
 
 ### 2.4 Fully offline at runtime
 - No CDN fonts, scripts or tiles. Everything is bundled into the binary (`rust-embed`).
@@ -149,7 +161,8 @@ The backend stays **100% Rust**. There is no Node at runtime; Node is only used 
 [DCFC Tracker API](https://dcfctracker.com/developers) (`https://dcfctracker.com/api/v1`, `Authorization: Bearer dcfc_…`,
 Pro plan, 3,000 requests per day, at most 2 concurrent) fills in a charge's price when **neither TeslaMate nor a geofence** provides one.
 
-- **Egress: opt-in, backend only.** Only the Rust backend calls `dcfctracker.com`, and only after a key is entered.
+- **Egress: opt-in, backend only.** Only the Rust backend calls `dcfctracker.com`, and only after a key is entered
+  (through `egress::external(Purpose::DcfcTracker)`, §2.3b).
   The browser and CSP stay `'self'`. The key comes from env `APERTURE_DCFC_API_KEY` or, when entered in the UI, from
   `$APERTURE_STATE_DIR/secrets.env` (a 0600 env-style file on a small state volume; never the database). It is never
   returned to the UI (only `configured`, `source` and the last 4 characters), never logged, and never in the repo.
