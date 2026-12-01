@@ -61,7 +61,7 @@ your identity provider, and TeslaMate itself (report those to
 
 ### Dependency policy
 
-- **Rust:** `cargo deny check` runs for each workspace (`backend/deny.toml`, `egress-proxy/deny.toml`) on every PR,
+- **Rust:** `cargo deny check` runs for each Rust workspace (`backend/`, `egress-proxy/`, `tools/demo-gen-fetch/`, each with its own `deny.toml`) on every PR,
   on `main` and weekly. It fails on RustSec advisories (the `cargo audit` database), on licences outside the
   MIT-compatible allowlist, on git or non-crates.io sources, and on wildcard versions.
 - **Web:** `pnpm audit --prod --audit-level=high` runs in the `web` CI job: a high or critical advisory in a

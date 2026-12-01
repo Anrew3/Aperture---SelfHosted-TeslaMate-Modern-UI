@@ -20,7 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [backend, egress-proxy]
+        # One entry per Rust workspace (each has its own Cargo.lock and deny.toml).
+        workspace: [backend, egress-proxy, tools/demo-gen-fetch]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
