@@ -45,6 +45,8 @@ pub enum DisabledReason {
     Environment,
     /// The binary was built without the `car-control` Cargo feature.
     NotCompiled,
+    /// `APERTURE_ULTRA_SECURE=on` forces vehicle controls off, whatever else is set.
+    UltraSecure,
 }
 
 impl DisabledReason {
@@ -52,6 +54,7 @@ impl DisabledReason {
         match self {
             DisabledReason::Environment => "disabled by environment",
             DisabledReason::NotCompiled => "not compiled in",
+            DisabledReason::UltraSecure => "Ultra Secure Mode",
         }
     }
 }
@@ -389,6 +392,12 @@ impl Config {
 /// Reads the kill switch first. Only when it is `on` **and** the `car-control`
 /// feature is compiled in are any TeslaMateApi variables read at all.
 fn car_control_config(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<CarControlConfig> {
+    // Ultra Secure Mode wins over everything: no TeslaMateApi variable is read at all.
+    if get("APERTURE_ULTRA_SECURE")
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true" | "yes"))
+    {
+        return Ok(CarControlConfig::Disabled(DisabledReason::UltraSecure));
+    }
     let on = match get("APERTURE_CAR_CONTROL") {
         Some(v) => match v.to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => true,
@@ -693,6 +702,9 @@ mod tests {
             );
         }
         assert!(cfg(&[("APERTURE_CAR_CONTROL", "maybe")]).is_err());
+        // Ultra Secure Mode forces controls off even when the switch says on.
+        let c = cfg(&[("APERTURE_CAR_CONTROL", "on"), ("APERTURE_ULTRA_SECURE", "on")]).unwrap();
+        assert!(matches!(c.car_control, CarControlConfig::Disabled(DisabledReason::UltraSecure)));
     }
 
     #[cfg(not(feature = "car-control"))]
