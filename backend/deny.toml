@@ -25,6 +25,16 @@ ignore = [
   # Remove once we migrate to jiff (or `time`) and sqlx/rmcp no longer pull chrono.
   { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no known flaw; remove after moving to jiff" },
   { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained; no known flaw; remove after moving to jiff" },
+  # The three below come in only through `age` (secrets.age, docs/SECRETS.md); remove when age moves on.
+  # curve25519-dalek 4.1.3 (via x25519-dalek): the bug is in the AVX-512 backend, which 4.x only builds on
+  # nightly with `--cfg curve25519_dalek_backend="unstable_avx512"`; we build on stable without it, and
+  # X25519 uses the Montgomery ladder, not the affected Edwards/Ristretto scalar multiplication.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not compiled (stable, no cfg); remove when age uses dalek >= 5.1" },
+  # crypto-bigint 0.5.5 (via p256 for age's P-256/post-quantum recipient types): we only use X25519
+  # identities and recipients, so no P-256 arithmetic runs on secret data.
+  { id = "RUSTSEC-2026-0387", reason = "P-256 code in age unused (X25519 only); remove when age moves to elliptic-curve 0.14" },
+  # basic-toml: build-time only (i18n-embed-fl proc-macro reads age's i18n.toml); never in the binary's data path.
+  { id = "RUSTSEC-2026-0374", reason = "build-time proc-macro dependency of age's i18n; remove when i18n-config drops it" },
 ]
 
 [licenses]
