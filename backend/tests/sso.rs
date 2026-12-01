@@ -183,7 +183,7 @@ async fn cf_app(jwks: &Jwks, extra: &[(&str, &str)], min_refresh: Duration) -> R
 }
 
 async fn me_with(app: &Router, tok: &str) -> Resp {
-    send(app, req("/api/v1/auth/me", &[("cf-access-jwt-assertion", tok)], Some("172.30.0.2:5000"))).await
+    send(app, req("/api/v1/auth/me", &[("cf-access-jwt-assertion", tok)], Some("172.20.0.2:5000"))).await
 }
 
 #[tokio::test]
@@ -346,7 +346,7 @@ async fn pangolin_app(extra: &[(&str, &str)]) -> Router {
     let mut env = vec![
         ("APERTURE_AUTH", "pangolin"),
         ("APERTURE_BIND", "0.0.0.0:8080"),
-        ("APERTURE_TRUSTED_PROXIES", "172.30.0.0/24"),
+        ("APERTURE_TRUSTED_PROXIES", "172.20.0.0/24"),
         ("APERTURE_PROXY_SECRET", SECRET),
         ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles"),
     ];
@@ -354,7 +354,7 @@ async fn pangolin_app(extra: &[(&str, &str)]) -> Router {
     app_from(&env, |_| {}).await
 }
 
-const NEWT: &str = "172.30.0.2:41234";
+const NEWT: &str = "172.20.0.2:41234";
 
 #[tokio::test]
 async fn pangolin_trusted_peer_with_secret() {
@@ -365,7 +365,7 @@ async fn pangolin_trusted_peer_with_secret() {
     assert_eq!(r.json, json!({"user": "you@example.com", "auth_mode": "pangolin", "logout_url": null}));
     assert_eq!(send(&app, req("/api/v1/map/config", &h, Some(NEWT))).await.status, StatusCode::OK);
     // Dual-stack sockets report IPv4 peers as IPv4-mapped IPv6.
-    assert_eq!(send(&app, req("/api/v1/map/config", &h, Some("[::ffff:172.30.0.2]:5000"))).await.status, StatusCode::OK);
+    assert_eq!(send(&app, req("/api/v1/map/config", &h, Some("[::ffff:172.20.0.2]:5000"))).await.status, StatusCode::OK);
     // Users without an email fall back to Remote-User.
     let h2 = [("remote-user", "you"), ("x-aperture-proxy-secret", SECRET)];
     assert_eq!(send(&app, req("/api/v1/auth/me", &h2, Some(NEWT))).await.json["user"], "you");
@@ -378,8 +378,8 @@ async fn pangolin_untrusted_peer_spoofing_is_rejected() {
     let h = [
         ("remote-email", "you@example.com"),
         ("x-aperture-proxy-secret", SECRET),
-        ("x-forwarded-for", "172.30.0.2"),
-        ("x-real-ip", "172.30.0.2"),
+        ("x-forwarded-for", "172.20.0.2"),
+        ("x-real-ip", "172.20.0.2"),
     ];
     assert_401(&send(&app, req("/api/v1/auth/me", &h, Some("192.0.2.10:5000"))).await, "pangolin");
     assert_401(&send(&app, req("/api/v1/map/config", &h, Some("192.0.2.10:5000"))).await, "pangolin");

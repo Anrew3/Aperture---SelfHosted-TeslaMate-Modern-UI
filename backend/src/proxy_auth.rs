@@ -176,18 +176,18 @@ mod tests {
 
     #[test]
     fn cidr_parsing_and_matching() {
-        let l = parse_cidr_list("172.30.0.0/24, 10.1.2.3 ,fd00::/8").unwrap();
+        let l = parse_cidr_list("172.20.0.0/24, 10.1.2.3 ,fd00::/8").unwrap();
         assert_eq!(l.len(), 3);
-        assert!(ip_trusted(&l, ip("172.30.0.7")));
-        assert!(!ip_trusted(&l, ip("172.30.1.7")));
+        assert!(ip_trusted(&l, ip("172.20.0.7")));
+        assert!(!ip_trusted(&l, ip("172.20.1.7")));
         assert!(ip_trusted(&l, ip("10.1.2.3")));
         assert!(!ip_trusted(&l, ip("10.1.2.4")));
         assert!(ip_trusted(&l, ip("fd12::1")));
         assert!(!ip_trusted(&l, ip("fe80::1")));
         // IPv4-mapped IPv6 peers match IPv4 networks.
-        assert!(ip_trusted(&l, ip("::ffff:172.30.0.9")));
+        assert!(ip_trusted(&l, ip("::ffff:172.20.0.9")));
         assert!(Cidr::from_str("0.0.0.0/0").unwrap().contains(ip("8.8.8.8")));
-        for bad in ["172.30.0.0/33", "fd00::/129", "nope", "1.2.3.4/x", "1.2.3/24"] {
+        for bad in ["172.20.0.0/33", "fd00::/129", "nope", "1.2.3.4/x", "1.2.3/24"] {
             assert!(Cidr::from_str(bad).is_err(), "{bad}");
         }
     }
@@ -219,18 +219,18 @@ mod tests {
 
     #[test]
     fn trusted_peer_and_secret() {
-        let c = cfg("172.30.0.0/24", Some("s3cret"));
+        let c = cfg("172.20.0.0/24", Some("s3cret"));
         let ok = h(&[("remote-email", "you@example.com"), ("x-aperture-proxy-secret", "s3cret")]);
-        assert_eq!(authenticate(&c, &ok, Some(ip("172.30.0.2"))).unwrap(), "you@example.com");
+        assert_eq!(authenticate(&c, &ok, Some(ip("172.20.0.2"))).unwrap(), "you@example.com");
         // Untrusted peer, even with the right headers.
         assert!(authenticate(&c, &ok, Some(ip("192.0.2.1"))).is_err());
         // No connect info → untrusted.
         assert!(authenticate(&c, &ok, None).is_err());
         // Wrong or missing secret.
         let wrong = h(&[("remote-email", "you@example.com"), ("x-aperture-proxy-secret", "nope")]);
-        assert!(authenticate(&c, &wrong, Some(ip("172.30.0.2"))).is_err());
+        assert!(authenticate(&c, &wrong, Some(ip("172.20.0.2"))).is_err());
         let missing = h(&[("remote-email", "you@example.com")]);
-        assert!(authenticate(&c, &missing, Some(ip("172.30.0.2"))).is_err());
+        assert!(authenticate(&c, &missing, Some(ip("172.20.0.2"))).is_err());
     }
 
     #[test]
@@ -255,11 +255,11 @@ mod tests {
 
     #[test]
     fn forwarded_for_only_from_trusted_peers() {
-        let t = parse_cidr_list("172.30.0.0/24").unwrap();
-        let xff = h(&[("x-forwarded-for", "198.51.100.7, 172.30.0.3")]);
-        assert_eq!(client_ip(&t, &xff, Some(ip("172.30.0.2"))), Some(ip("198.51.100.7")));
+        let t = parse_cidr_list("172.20.0.0/24").unwrap();
+        let xff = h(&[("x-forwarded-for", "198.51.100.7, 172.20.0.3")]);
+        assert_eq!(client_ip(&t, &xff, Some(ip("172.20.0.2"))), Some(ip("198.51.100.7")));
         // Untrusted peer: XFF ignored.
         assert_eq!(client_ip(&t, &xff, Some(ip("192.0.2.5"))), Some(ip("192.0.2.5")));
-        assert_eq!(client_ip(&t, &h(&[]), Some(ip("172.30.0.2"))), Some(ip("172.30.0.2")));
+        assert_eq!(client_ip(&t, &h(&[]), Some(ip("172.20.0.2"))), Some(ip("172.20.0.2")));
     }
 }

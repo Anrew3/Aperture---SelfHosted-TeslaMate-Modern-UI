@@ -423,7 +423,7 @@ mod tests {
         let c = cfg(&[
             ("APERTURE_AUTH", "pangolin"),
             ("APERTURE_BIND", "0.0.0.0:8080"),
-            ("APERTURE_TRUSTED_PROXIES", "172.30.0.0/24"),
+            ("APERTURE_TRUSTED_PROXIES", "172.20.0.0/24"),
         ])
         .unwrap();
         assert_eq!(c.logout_url, None);
