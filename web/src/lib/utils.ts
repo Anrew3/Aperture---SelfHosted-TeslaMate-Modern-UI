@@ -5,17 +5,22 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** Preferences storage; the Pages demo keeps them per tab only (a reload resets the demo). */
+function prefs(): Storage {
+  return import.meta.env.VITE_DEMO === '1' ? window.sessionStorage : window.localStorage
+}
+
 export function storageGet(key: string): string | null {
   try {
-    return window.localStorage.getItem(key)
+    return prefs().getItem(key)
   } catch {
     return null
   }
 }
 export function storageSet(key: string, value: string | null): void {
   try {
-    if (value === null) window.localStorage.removeItem(key)
-    else window.localStorage.setItem(key, value)
+    if (value === null) prefs().removeItem(key)
+    else prefs().setItem(key, value)
   } catch {
     /* storage unavailable (private mode etc.) */
   }

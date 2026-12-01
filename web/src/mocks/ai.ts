@@ -2,10 +2,12 @@
 // tool chips and a proposal card, proposals apply/dismiss/undo, MCP clients.
 // Fake data only; no real keys (the "key" is just a last4 placeholder).
 import { delay, http, HttpResponse } from 'msw'
+import { API_BASE } from '@/api/client'
 import type { AiChatEvent, AiProposal, AiSettings, AiSettingsInput, McpClient } from '@/api/types'
-import { charges } from './data'
+import { charges, drives } from './data'
+import { batteryHealth } from './insights'
 
-const API = '/api/v1'
+const API = API_BASE
 const now = () => new Date().toISOString()
 
 const MODELS = {
@@ -90,18 +92,22 @@ let clients: McpClient[] = [
   { id: '1a2b3c4d', name: 'Claude Code (laptop)', token_prefix: 'apmcp_1a2b3c4d', created_at: '2026-11-02T18:20:00Z', last_used_at: new Date(Date.now() - 3_600_000).toISOString(), revoked_at: null },
 ]
 
-function costProposal(conversation: string): AiProposal {
-  const c = (charges.find((x) => x.summary.cost == null && x.summary.kind === 'dc') ?? charges[0]).summary
+function costProposal(conversation: string): AiProposal | null {
+  const rec = charges.find((x) => x.summary.cost == null && x.summary.kind === 'dc') ?? charges.find((x) => x.summary.cost == null)
+  if (!rec) return null
+  const c = rec.summary
+  const kwh = c.energy_added_kwh ?? 0
+  const cost = Math.round((kwh * 0.48 + 1) * 100) / 100
   const id = `prop_${Math.random().toString(36).slice(2, 10)}`
   const p: AiProposal = {
     id,
     kind: 'charge_cost',
     status: 'pending',
     title: 'Set charge cost',
-    summary: `Set the cost of the DC charge on ${c.start_date.slice(0, 10)} at ${c.place.geofence_name ?? 'Demo Fast Plaza'} (${(c.energy_added_kwh ?? 0).toFixed(1)} kWh) from no cost to 14.62 USD.`,
+    summary: `Set the cost of the ${c.kind === 'dc' ? 'DC' : 'AC'} charge on ${c.start_date.slice(0, 10)} at ${c.place.geofence_name ?? c.place.address ?? 'Demo Fast Plaza'} (${kwh.toFixed(1)} kWh) from no cost to ${cost.toFixed(2)} USD.`,
     reason: 'The station posted 0.48 USD/kWh plus a 1.00 USD session fee on that day.',
-    before: { cost: null, cost_source: null, currency: 'USD' },
-    after: { cost: 14.62, currency: 'USD' },
+    before: { cost: c.cost, cost_source: c.cost_source, currency: 'USD' },
+    after: { cost, currency: 'USD' },
     target: { type: 'charge', id: c.id },
     undoable: false,
     source: 'chat',
@@ -116,26 +122,98 @@ function costProposal(conversation: string): AiProposal {
   return p
 }
 
+/** Apply / undo a charge-cost proposal against the in-memory mock charges. */
+function writeChargeCost(p: AiProposal, undo: boolean) {
+  const rec = charges.find((x) => x.summary.id === p.target.id)
+  if (!rec) return
+  const s = rec.summary
+  const cost = ((undo ? p.before : p.after)?.cost ?? null) as number | null
+  s.cost = cost
+  s.cost_source = undo ? ((p.before?.cost_source ?? null) as typeof s.cost_source) : 'manual'
+  s.cost_per_kwh = cost != null && s.energy_added_kwh ? Math.round((cost / s.energy_added_kwh) * 1000) / 1000 : null
+}
+
+const usd = (v: number) => `${v.toFixed(2)} USD`
+
+function costAnswer(): string {
+  const since = Date.now() - 31 * 86_400_000
+  const recent = charges.map((c) => c.summary).filter((c) => Date.parse(c.start_date) >= since)
+  const sum = (xs: typeof recent, f: (c: (typeof recent)[number]) => number | null) => xs.reduce((a, c) => a + (f(c) ?? 0), 0)
+  const home = recent.filter((c) => c.kind !== 'dc')
+  const fast = recent.filter((c) => c.kind === 'dc')
+  const total = sum(recent, (c) => c.cost)
+  const kwh = sum(recent, (c) => c.energy_added_kwh)
+  const unpriced = recent.filter((c) => c.cost == null).length
+  return (
+    `Charging cost you **${usd(total)}** over the last 31 days across ${recent.length} sessions ` +
+    `(${kwh.toFixed(0)} kWh, ${kwh ? (total / kwh).toFixed(2) : '0.00'} USD/kWh on average).\n\n` +
+    `- Home and AC: ${usd(sum(home, (c) => c.cost))} (${sum(home, (c) => c.energy_added_kwh).toFixed(0)} kWh)\n` +
+    `- Fast chargers: ${usd(sum(fast, (c) => c.cost))} (${sum(fast, (c) => c.energy_added_kwh).toFixed(0)} kWh)\n\n` +
+    (unpriced ? `${unpriced} session${unpriced > 1 ? 's have' : ' has'} no price yet; ask me to propose one.` : 'Every session has a price.')
+  )
+}
+
+function efficiencyAnswer(): string {
+  const list = drives
+    .map((d) => d.summary)
+    .filter((d) => d.efficiency_wh_km != null && (d.distance_km ?? 0) > 5)
+    .sort((a, b) => (b.efficiency_wh_km ?? 0) - (a.efficiency_wh_km ?? 0))
+  const worst = list.slice(0, 3)
+  const avg = list.reduce((a, d) => a + (d.efficiency_wh_km ?? 0), 0) / Math.max(1, list.length)
+  const rows = worst
+    .map((d) => `- ${d.start_date.slice(0, 10)}: **${d.efficiency_wh_km?.toFixed(0)} Wh/km** over ${d.distance_km?.toFixed(1)} km`)
+    .join('\n')
+  return (
+    `Your average is **${avg.toFixed(0)} Wh/km**. The least efficient drives were:\n\n${rows}\n\n` +
+    'They share the usual causes: high motorway speeds, a cold cabin being heated at the start, and short hops where ' +
+    'warming the battery is a large share of the trip. Pre-conditioning while plugged in helps the most.'
+  )
+}
+
+function batteryAnswer(): string {
+  const b = batteryHealth()
+  const pct = b.health_pct != null ? `${b.health_pct.toFixed(1)}%` : 'not known yet'
+  return (
+    `Your battery health is **${pct}** of its original capacity, based on ${b.samples} charging sessions.\n\n` +
+    `- Estimated capacity: ${b.current_capacity_kwh?.toFixed(1) ?? '?'} kWh (was ${b.baseline_capacity_kwh?.toFixed(1) ?? '?'} kWh)\n` +
+    `- Range at 100%: ${b.current_range_at_100_km?.toFixed(0) ?? '?'} km\n\n` +
+    'That is a normal curve: most loss happens early and then flattens. Charging to 80% day to day is a good habit.'
+  )
+}
+
+const FALLBACK =
+  'This is the Aperture demo, so Ion answers from a short script on sample data. Try one of these:\n\n' +
+  '- What did charging cost me last month?\n- Which drives were least efficient and why?\n' +
+  '- Find charging sessions without a price and propose fixes\n- How healthy is my battery?\n\n' +
+  'With your own TeslaMate, Ion uses the provider and model you pick in Settings.'
+
 function script(message: string, conversation: string): { ev: AiChatEvent; wait: number }[] {
   const out: { ev: AiChatEvent; wait: number }[] = [{ ev: { type: 'conversation', conversation_id: conversation, turn_id: 'turn_mock' }, wait: 50 }]
-  const words = (t: string) => t.split(/(?<= )/).map((w) => ({ ev: { type: 'text', delta: w } as AiChatEvent, wait: 28 }))
+  const words = (t: string) => t.split(/(?<= )/).map((w) => ({ ev: { type: 'text', delta: w } as AiChatEvent, wait: 24 }))
   const tool = (id: string, name: string, label: string) => [
     { ev: { type: 'tool', id, name, label, status: 'running' } as AiChatEvent, wait: 250 },
-    { ev: { type: 'tool', id, name, label, status: 'ok' } as AiChatEvent, wait: 500 },
+    { ev: { type: 'tool', id, name, label, status: 'ok' } as AiChatEvent, wait: 450 },
   ]
-  const unpriced = /price|unpriced|without/i.test(message)
-  out.push(...tool('t1', 'search_charges', 'Charges'), ...tool('t2', 'get_charge_stats', 'Charge stats'))
-  if (unpriced) {
-    out.push(...words('One DC session has no price yet. Based on the posted rate at that station, I propose **14.62 USD**:\n\n'))
-    out.push(...tool('t3', 'propose_charge_cost', 'Proposed charge cost'))
-    out.push({ ev: { type: 'proposal', proposal: costProposal(conversation) }, wait: 120 })
-    out.push(...words('It waits for your approval: tap **Apply** to save it, or Dismiss.'))
+  if (/price|unpriced|without|propose|fix/i.test(message)) {
+    out.push(...tool('t1', 'search_charges', 'Charges'), ...tool('t2', 'get_dcfc_prices', 'Station prices'))
+    const p = costProposal(conversation)
+    if (p) {
+      out.push(...words(`I found a session without a price. Based on the posted rate at that station, I propose **${usd((p.after as { cost: number }).cost)}**:\n\n`))
+      out.push(...tool('t3', 'propose_charge_cost', 'Proposed charge cost'))
+      out.push({ ev: { type: 'proposal', proposal: p }, wait: 120 })
+      out.push(...words('It waits for your approval: tap **Apply** to save it (you can Undo), or Dismiss.'))
+    } else out.push(...words('Every charging session already has a price. Nothing to fix.'))
+  } else if (/efficien|consum|wh\/km|least/i.test(message)) {
+    out.push(...tool('t1', 'search_drives', 'Drives'), ...tool('t2', 'get_drive_stats', 'Drive stats'))
+    out.push(...words(efficiencyAnswer()))
+  } else if (/battery|health|degrad|capacity/i.test(message)) {
+    out.push(...tool('t1', 'get_battery_health', 'Battery health'))
+    out.push(...words(batteryAnswer()))
+  } else if (/cost|spend|spent|charg|month|price/i.test(message)) {
+    out.push(...tool('t1', 'search_charges', 'Charges'), ...tool('t2', 'get_charge_stats', 'Charge stats'))
+    out.push(...words(costAnswer()))
   } else {
-    out.push(
-      ...words(
-        'Charging cost you **42.18 USD** last month across 11 sessions (186 kWh, 0.23 USD/kWh on average).\n\n- Home: 27.40 USD (149 kWh)\n- Fast chargers: 14.78 USD (37 kWh)\n\nOne DC session has no price yet; I can propose one.',
-      ),
-    )
+    out.push(...words(FALLBACK))
   }
   out.push({
     ev: { type: 'done', stop_reason: 'end_turn', cost_usd: 0.0214, month_spent_usd: state.spent + 0.0214, usage: { input_tokens: 2100, output_tokens: 310, cache_read_input_tokens: 18400, cache_creation_input_tokens: 0 } },
@@ -193,9 +271,14 @@ export const aiHandlers = [
     if (!p) return HttpResponse.json({ error: { code: 'not_found', message: 'no such proposal' } }, { status: 404 })
     await delay(300)
     const action = String(params.action)
-    if (action === 'apply' && p.status === 'pending') Object.assign(p, { status: 'applied', undoable: true, applied_at: now() })
-    else if (action === 'dismiss' && p.status === 'pending') p.status = 'dismissed'
-    else if (action === 'undo' && p.status === 'applied') Object.assign(p, { status: 'undone', undoable: false })
+    if (action === 'apply' && p.status === 'pending') {
+      writeChargeCost(p, false)
+      Object.assign(p, { status: 'applied', undoable: true, applied_at: now() })
+    } else if (action === 'dismiss' && p.status === 'pending') p.status = 'dismissed'
+    else if (action === 'undo' && p.status === 'applied') {
+      writeChargeCost(p, true)
+      Object.assign(p, { status: 'undone', undoable: false })
+    }
     else return HttpResponse.json({ error: { code: 'proposal_not_pending', message: `the proposal is ${p.status}` } }, { status: 409 })
     return HttpResponse.json(p)
   }),

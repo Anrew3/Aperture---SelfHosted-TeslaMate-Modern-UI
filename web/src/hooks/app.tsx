@@ -102,3 +102,5 @@ export function useApp(): AppCtx {
   return v
 }
 export const useUnits = () => useApp().units
+/** The app context when inside AppProvider (null on the bare login page). */
+export const useMaybeApp = (): AppCtx | null => useContext(Ctx)

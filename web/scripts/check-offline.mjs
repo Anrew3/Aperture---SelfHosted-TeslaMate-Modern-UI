@@ -13,6 +13,8 @@ const ALLOW = [
   /^https?:\/\/(localhost|127\.0\.0\.1)/,
   // attribution/outbound links only (CSP connect-src 'self' blocks any fetch)
   /^https:\/\/dcfctracker\.com(\/|$)/,
+  // Pages demo only: the ribbon's link to the docs site
+  /^https:\/\/apertureev\.github\.io\/docs\/$/,
 ]
 const found = new Map()
 function walk(d) {

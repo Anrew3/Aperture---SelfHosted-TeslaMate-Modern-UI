@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "node scripts/copy-glyphs.mjs && vite",
     "dev:mock": "node scripts/copy-glyphs.mjs && msw init public --save=false >/dev/null && VITE_MOCK=1 vite",
-    "build": "node scripts/copy-glyphs.mjs && vite build && node scripts/check-offline.mjs",
+    "build": "node scripts/copy-glyphs.mjs && vite build && node scripts/check-offline.mjs && node scripts/check-build.mjs",
+    "build:demo": "node scripts/copy-glyphs.mjs && VITE_DEMO=1 vite build && node scripts/check-offline.mjs && node scripts/check-build.mjs --demo",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",
     "copy-glyphs": "node scripts/copy-glyphs.mjs",
-    "check-offline": "node scripts/check-offline.mjs"
+    "check-offline": "node scripts/check-offline.mjs",
+    "serve:demo": "node scripts/serve-demo.mjs",
+    "smoke:demo": "node scripts/smoke-demo.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "9.4.2",

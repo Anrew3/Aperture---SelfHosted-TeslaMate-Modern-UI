@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo-only favicon: the Ion mark (concept). TODO: switch to brand/favicon.svg once brand/ is on main. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Aperture">
+  <style>.ink{fill:#000}.arc{stroke:#000}.particle{fill:#0071e3}@media (prefers-color-scheme:dark){.ink{fill:#fff}.arc{stroke:#fff}.particle{fill:#2997ff}}</style>
+  <path class="arc" d="M54.22 26.05 A23 23 0 1 1 37.95 9.78" fill="none" stroke-width="6.5" stroke-linecap="round"/>
+  <circle class="particle" cx="48.26" cy="15.74" r="4.6"/>
+  <circle class="ink" cx="32" cy="32" r="9.5"/>
+</svg>

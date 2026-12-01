@@ -683,27 +683,30 @@ const ROUTE_KM = round(outPath.cum[outPath.cum.length - 1] * 1.15, 1)
 
 /**
  * Mock-only: pin the simulated car to one phase for demos/screenshots with
- * `?mockPhase=charging|done|driving|asleep` (remembered for the tab session).
+ * `?mockPhase=charging|done|driving|navigating|asleep` (remembered for the tab session).
+ * `driving` is a drive without a route in the nav; `navigating` has a destination and ETA.
  */
 const PHASE_TICKS: Record<string, number> = {
   charging: 60,
   done: P_CHARGE + 5,
   driving: P_CHARGE + P_DONE + 40,
+  navigating: P_CHARGE + P_DONE + 40,
   asleep: P_CHARGE + P_DONE + P_DRIVE + 20,
 }
-function pinnedTick(): number | null {
+function pinnedPhase(): string | null {
   try {
     const q = new URL(window.location.href).searchParams.get('mockPhase')
     if (q !== null) window.sessionStorage.setItem('aperture.mockPhase', q)
     const v = window.sessionStorage.getItem('aperture.mockPhase')
-    return v && v in PHASE_TICKS ? PHASE_TICKS[v] : null
+    return v && v in PHASE_TICKS ? v : null
   } catch {
     return null
   }
 }
 
 export function liveStateAt(now = Date.now()): LiveState {
-  const pin = pinnedTick()
+  const phase = pinnedPhase()
+  const pin = phase ? PHASE_TICKS[phase] : null
   const tickAbs = pin != null ? pin : Math.floor((now - T0) / TICK_MS) + START_OFFSET
   const cycleIdx = Math.floor(tickAbs / CYCLE)
   const tick = tickAbs % CYCLE
@@ -786,6 +789,11 @@ export function liveStateAt(now = Date.now()): LiveState {
   st.est_battery_range_km = round(soc * RANGE_PER_PCT * 0.86, 1)
   // A pinned phase has a synthetic start; keep "since" in the past.
   if (pin != null && st.since && Date.parse(st.since) > now) st.since = new Date(now - 25 * 60_000).toISOString()
+  if (phase === 'driving')
+    Object.assign(st, {
+      active_route_destination: null, active_route_minutes_to_arrival: null, active_route_miles_to_arrival: null,
+      active_route_km_to_arrival: null, active_route_energy_at_arrival: null, active_route_traffic_minutes_delay: null,
+    })
   if (now < controlOverride.until) Object.assign(st, controlOverride.patch)
   return st
 }

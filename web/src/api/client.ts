@@ -1,4 +1,5 @@
 import { isSsoMode, session } from '@/lib/session'
+import { withBase } from '@/lib/base'
 import type {
   ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
   DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
@@ -9,7 +10,8 @@ import type {
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
-export const API_BASE = '/api/v1'
+/** `/api/v1` (under the base path in the Pages demo, where MSW answers it). */
+export const API_BASE = withBase('/api/v1')
 
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError'
 

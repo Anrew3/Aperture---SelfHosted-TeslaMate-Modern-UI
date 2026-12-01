@@ -4,10 +4,15 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { fileURLToPath, URL } from 'node:url'
-import { createReadStream, rmSync, statSync } from 'node:fs'
+import { copyFileSync, createReadStream, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import type { Plugin } from 'vite'
 
 const backend = 'http://127.0.0.1:8080'
+
+/** GitHub Pages demo (`pnpm build:demo`, VITE_DEMO=1): MSW mocks, served under this base. */
+const DEMO_BASE = '/aperture/'
+const demo = process.env.VITE_DEMO === '1'
 
 /**
  * Dev-only: serve a local Protomaps extract at /tiles/basemap.pmtiles when
@@ -71,17 +76,49 @@ function dropMockWorker(): Plugin {
   }
 }
 
+/**
+ * Demo build only: ship the MSW worker, a 404.html SPA fallback (GitHub Pages serves it for
+ * deep links such as /aperture/drives/112), .nojekyll, a manifest scoped to the base, and the
+ * demo-only favicon (the Ion mark, kept under dist/demo/ so the normal build never ships it).
+ */
+function demoPages(): Plugin {
+  const dist = (f: string) => fileURLToPath(new URL(`./dist/${f}`, import.meta.url))
+  return {
+    name: 'aperture-demo-pages',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return html.replace(/<link rel="icon"[^>]*>/, `<link rel="icon" type="image/svg+xml" href="${DEMO_BASE}demo/favicon.svg" />`)
+    },
+    closeBundle() {
+      mkdirSync(dist('demo'), { recursive: true })
+      copyFileSync(fileURLToPath(new URL('./src/demo/favicon.svg', import.meta.url)), dist('demo/favicon.svg'))
+      const require = createRequire(import.meta.url)
+      copyFileSync(require.resolve('msw/mockServiceWorker.js'), dist('mockServiceWorker.js'))
+      copyFileSync(dist('index.html'), dist('404.html'))
+      writeFileSync(dist('.nojekyll'), '')
+      const manifest = JSON.parse(readFileSync(dist('manifest.webmanifest'), 'utf8'))
+      manifest.start_url = DEMO_BASE
+      manifest.scope = DEMO_BASE
+      manifest.icons = [{ src: `${DEMO_BASE}demo/favicon.svg`, sizes: 'any', type: 'image/svg+xml' }]
+      writeFileSync(dist('manifest.webmanifest'), `${JSON.stringify(manifest, null, 2)}\n`)
+    },
+  }
+}
+
 export default defineConfig(({ command }) => ({
-  base: '/',
+  base: demo ? DEMO_BASE : '/',
   define: {
     // Only the dev server exposes the local basemap to the MSW map-config mock.
     'import.meta.env.VITE_DEV_PMTILES': JSON.stringify(command === 'serve' && devPmtilesFile ? '/tiles/basemap.pmtiles' : ''),
+    // The demo implies mock mode; elsewhere VITE_MOCK comes from the environment as before.
+    'import.meta.env.VITE_DEMO': JSON.stringify(demo ? '1' : ''),
+    ...(demo ? { 'import.meta.env.VITE_MOCK': JSON.stringify('1') } : {}),
   },
   plugins: [
     tanstackRouter({ target: 'react', autoCodeSplitting: true, routesDirectory: 'src/routes' }),
     react(),
     tailwindcss(),
-    dropMockWorker(),
+    demo ? demoPages() : dropMockWorker(),
     devPmtiles(devPmtilesFile),
   ],
   resolve: {

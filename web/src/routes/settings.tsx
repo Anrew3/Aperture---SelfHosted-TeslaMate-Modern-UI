@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useState, lazy, Suspense } from 'react'
 import { Activity, Database, Hexagon, LogOut, Palette, Radio, Ruler, User } from 'lucide-react'
 import { api } from '@/api/client'
 import { useHealth, useMe, useSettings, useUpdateSettings } from '@/api/queries'
@@ -40,6 +40,9 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
+// Pages demo only (compiled out of the normal build).
+const DemoNote = import.meta.env.VITE_DEMO === '1' ? lazy(() => import('@/demo/DemoChrome').then((m) => ({ default: m.DemoSettingsNote }))) : null
+
 function SettingsPage() {
   const s = useSettings()
   const me = useMe()
@@ -54,6 +57,11 @@ function SettingsPage() {
   return (
     <Reveal className="mx-auto max-w-3xl space-y-10">
       <PageHeader title="Settings" subtitle="Preferences for this Aperture instance" />
+      {DemoNote ? (
+        <Suspense fallback={null}>
+          <DemoNote />
+        </Suspense>
+      ) : null}
       {s.isError ? (
         <Card>
           <ErrorState error={s.error} onRetry={() => s.refetch()} />

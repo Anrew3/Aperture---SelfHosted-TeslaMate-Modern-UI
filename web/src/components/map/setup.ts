@@ -1,6 +1,7 @@
 import * as maplibregl from 'maplibre-gl'
 import { Protocol } from 'pmtiles'
 // Ship MapLibre's worker as a same-origin module file (CSP worker-src 'self').
+import { withBase } from '@/lib/base'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 
 let done = false
@@ -9,7 +10,7 @@ let availableLoad: Promise<Set<string>> | null = null
 
 function glyphRanges(): Promise<Set<string>> {
   if (available) return Promise.resolve(available)
-  availableLoad ??= fetch('/fonts/noto/ranges.json')
+  availableLoad ??= fetch(withBase('/fonts/noto/ranges.json'))
     .then((r) => (r.ok ? (r.json() as Promise<string[]>) : []))
     .catch(() => [] as string[])
     .then((list) => (available = new Set(list)))
@@ -32,7 +33,7 @@ export function setupMapLibre() {
     const range = m?.[1]
     const set = await glyphRanges()
     if (!range || !set.has(range)) return { data: new ArrayBuffer(0) }
-    const res = await fetch(`/fonts/noto/${range}.pbf`)
+    const res = await fetch(withBase(`/fonts/noto/${range}.pbf`))
     if (!res.ok) return { data: new ArrayBuffer(0) }
     return { data: await res.arrayBuffer() }
   })
