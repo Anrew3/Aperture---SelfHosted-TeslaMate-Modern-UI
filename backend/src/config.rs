@@ -135,6 +135,9 @@ pub struct Config {
     /// AI provider keys from the process env (`APERTURE_{ANTHROPIC,OPENAI,GEMINI,LOCAL_AI}_API_KEY`),
     /// keyed by variable name. They win over `secrets.env`; never logged.
     pub ai_keys: std::collections::HashMap<&'static str, crate::secrets_file::Secret>,
+    /// Tesla Fleet tokens from the process env (`APERTURE_{MYTESLAMATE,TESLEMETRY}_TOKEN`,
+    /// `APERTURE_TESLA_REFRESH_TOKEN`), keyed by variable name. They win over `secrets.env`; never logged.
+    pub fleet_tokens: std::collections::HashMap<&'static str, crate::secrets_file::Secret>,
 }
 
 impl fmt::Debug for Config {
@@ -161,6 +164,7 @@ impl fmt::Debug for Config {
             .field("notify_url", &self.notify_url.as_ref().map(|_| "<redacted>"))
             .field("notify_token", &self.notify_token.as_ref().map(|_| "<redacted>"))
             .field("ai_keys", &self.ai_keys.keys().collect::<Vec<_>>())
+            .field("fleet_tokens", &self.fleet_tokens.keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -338,6 +342,13 @@ impl Config {
                 ai_keys.insert(var, crate::secrets_file::Secret::new(k));
             }
         }
+        let mut fleet_tokens = std::collections::HashMap::new();
+        for var in crate::secrets_file::FLEET_KEYS {
+            if let Some(k) = get(var) {
+                crate::secrets_file::validate_fleet_token(&k).map_err(|e| anyhow::anyhow!("{var} is invalid: {e}"))?;
+                fleet_tokens.insert(var, crate::secrets_file::Secret::new(k));
+            }
+        }
 
         match auth {
             AuthMode::None if !bind.ip().is_loopback() => {
@@ -388,6 +399,7 @@ impl Config {
             notify_url,
             notify_token,
             ai_keys,
+            fleet_tokens,
         })
     }
 
@@ -677,6 +689,14 @@ mod tests {
         assert_eq!(c.state_dir, PathBuf::from("/tmp/s"));
         assert!(!format!("{c:?}").contains("dcfc_test_xxxxxxxxxxxx"));
         assert!(cfg(&[("APERTURE_DCFC_API_KEY", "not-a-key")]).is_err());
+    }
+
+    #[test]
+    fn fleet_tokens_from_env_are_redacted() {
+        let c = cfg(&[("APERTURE_TESLEMETRY_TOKEN", "test-teslemetry-token-0000")]).unwrap();
+        assert!(c.fleet_tokens.contains_key("APERTURE_TESLEMETRY_TOKEN"));
+        assert!(!format!("{c:?}").contains("test-teslemetry-token-0000"));
+        assert!(cfg(&[("APERTURE_MYTESLAMATE_TOKEN", "has space")]).is_err());
     }
 
     /// Records every env var name the config asks for.

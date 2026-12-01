@@ -366,11 +366,13 @@ fn same_money(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.005
 }
 
-/// Sessions among `items` whose current cost was set by hand (and not changed since).
+/// Sessions among `items` whose current cost was set by hand or billed by Tesla (and not
+/// changed since): recalculation leaves them alone unless told to overwrite.
 pub async fn manual_ids(pool: &PgPool, items: &[(i64, Option<f64>)]) -> Result<HashSet<i64>, sqlx::Error> {
     let ids: Vec<i64> = items.iter().map(|x| x.0).collect();
-    let rows: Vec<(i64, Option<f64>)> =
-        sqlx::query_as("SELECT charge_id, cost::float8 FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source = 'manual'")
+    let rows: Vec<(i64, Option<f64>)> = sqlx::query_as(
+        "SELECT charge_id, cost::float8 FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source IN ('manual', 'tesla')",
+    )
             .bind(&ids)
             .fetch_all(pool)
             .await?;

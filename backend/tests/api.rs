@@ -86,7 +86,7 @@ const DRIVE: &[&str] = &[
 const CHARGE: &[&str] = &[
     "id", "car_id", "start_date", "end_date", "duration_min", "place", "kind", "fast_charger_brand", "energy_added_kwh",
     "energy_used_kwh", "charger_efficiency", "start_battery_level", "end_battery_level", "start_range_km",
-    "end_range_km", "power_max_kw", "outside_temp_avg", "cost", "cost_per_kwh", "cost_source", "price_suggestion",
+    "end_range_km", "power_max_kw", "outside_temp_avg", "cost", "cost_per_kwh", "cost_source", "price_suggestion", "tesla_bill",
 ];
 
 #[tokio::test]

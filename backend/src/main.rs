@@ -68,6 +68,8 @@ async fn main() -> anyhow::Result<()> {
     aperture::vehicle::settings::VehicleSettings::load_synced(&state.kv).await;
     // EIA fuel prices / ECB exchange rates: reachable only while enabled in settings.
     aperture::fuel::sync_egress(&aperture::insights::InsightSettings::load(&state.kv).await);
+    // Tesla Fleet connection: only the provider selected in Settings (none by default).
+    aperture::fleet::settings::FleetSettings::load_synced(&state.kv).await;
     aperture::egress::log_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
@@ -79,6 +81,9 @@ async fn main() -> anyhow::Result<()> {
     let notify_task = tokio::spawn(aperture::notify::run_background(state.clone()));
     // Time-of-use schedules: prices new sessions in geofences with an enabled schedule (DB only, no network).
     let tariff_task = tokio::spawn(aperture::tariff::store::run_background(state.clone()));
+    // Tesla Fleet: charging history + FSD history, and the FSD stream while a car is driving.
+    let fleet_task = tokio::spawn(aperture::fleet::run_background(state.clone()));
+    let fsd_task = tokio::spawn(aperture::fleet::run_fsd_stream(state.clone()));
     // Smart-charging automation: only exists with car control compiled in and enabled.
     #[cfg(feature = "car-control")]
     let smart_task = aperture::smart_charge::scheduler::spawn(state.clone());
@@ -94,6 +99,8 @@ async fn main() -> anyhow::Result<()> {
     fuel_task.abort();
     notify_task.abort();
     tariff_task.abort();
+    fleet_task.abort();
+    fsd_task.abort();
     #[cfg(feature = "car-control")]
     if let Some(t) = smart_task {
         t.abort();

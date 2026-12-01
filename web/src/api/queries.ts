@@ -3,7 +3,7 @@ import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, FuelInput, GeofenceInput, SmartChargePatch, HeatMetric, InsightSettings,
-  NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
+  NotificationSettingsInput, TeslaFleetSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings, ParkingSettings, RangeRequestQuery,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -27,6 +27,11 @@ export const qk = {
   priceSuggestion: (id: number) => ['charge', id, 'price-suggestion'] as const,
   dcfc: ['dcfc'] as const,
   dcfcStatus: ['dcfc', 'status'] as const,
+  tesla: ['tesla'] as const,
+  teslaStatus: ['tesla', 'status'] as const,
+  teslaSessions: (q: object) => ['tesla', 'sessions', q] as const,
+  driveFsd: (id: number) => ['drive', id, 'fsd'] as const,
+  fsd: (id: number, q: object) => ['car', id, 'insights', 'fsd', q] as const,
   heatmap: (id: number, q: object) => ['car', id, 'heatmap', q] as const,
   commandLog: ['command-log'] as const,
   insightSettings: ['insight-settings'] as const,
@@ -237,6 +242,62 @@ export function useSyncDcfc() {
   const qc = useQueryClient()
   return useMutation({ mutationFn: api.syncDcfc, onSuccess: (data) => qc.setQueryData(qk.dcfcStatus, data) })
 }
+
+// ---------------------------------------------------------------- Tesla Fleet connection
+export const useTeslaFleet = () => useQuery({ queryKey: qk.tesla, queryFn: api.teslaFleet })
+export const useTeslaFleetStatus = (enabled = true) =>
+  useQuery({
+    queryKey: qk.teslaStatus,
+    queryFn: api.teslaFleetStatus,
+    enabled,
+    // poll faster while a sync runs
+    refetchInterval: (q) => (q.state.data?.running ? 2_000 : 60_000),
+  })
+export const useTeslaSessions = (limit = 10, enabled = true) =>
+  useQuery({ queryKey: qk.teslaSessions({ limit }), queryFn: () => api.teslaSessions({ limit }), enabled })
+
+/** Costs, FSD numbers and the sessions list may all change after a settings change, a sync or a re-match. */
+function invalidateTeslaData(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: qk.teslaStatus })
+  qc.invalidateQueries({ queryKey: ['tesla', 'sessions'] })
+  // charges (list, stats, detail) carry cost / cost_source / tesla_bill
+  qc.invalidateQueries({ predicate: (q) => (q.queryKey[0] === 'car' && (q.queryKey[2] === 'charges' || q.queryKey[2] === 'charge-stats' || q.queryKey[2] === 'insights')) || q.queryKey[0] === 'charge' })
+  qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'drive' && q.queryKey[2] === 'fsd' })
+}
+
+export function useUpdateTeslaFleet() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: TeslaFleetSettingsInput) => api.updateTeslaFleet(body),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.tesla, data)
+      invalidateTeslaData(qc)
+      // the selected provider's hosts show up in Health.egress
+      qc.invalidateQueries({ queryKey: qk.health })
+    },
+  })
+}
+export const useTestTeslaFleet = () => {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: api.testTeslaFleet, onSettled: () => qc.invalidateQueries({ queryKey: qk.teslaStatus }) })
+}
+export function useSyncTeslaFleet() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { backfill?: boolean } = {}) => api.syncTeslaFleet(body),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.teslaStatus, data)
+      invalidateTeslaData(qc)
+    },
+  })
+}
+export function useRematchTeslaFleet() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: api.rematchTeslaFleet, onSuccess: () => invalidateTeslaData(qc) })
+}
+export const useDriveFsd = (id: number) => useQuery({ queryKey: qk.driveFsd(id), queryFn: () => api.driveFsd(id), staleTime: 60_000, retry: false })
+export const useFsdSummary = (id: number | undefined, q: RangeQuery = {}) =>
+  useQuery({ queryKey: qk.fsd(id ?? 0, q), queryFn: () => api.fsdSummary(id!, q), enabled: id != null, placeholderData: keepPreviousData })
 
 // ---------------------------------------------------------------- Insights pack
 // Trips, recap and savings depend on InsightSettings, so saving them invalidates every car/trip query.

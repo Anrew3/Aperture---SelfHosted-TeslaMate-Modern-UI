@@ -141,7 +141,7 @@ struct CostSavingsIn {
 }
 
 /// `YYYY` | `YYYY-MM` | `last_30_days` | `all` (or null) → a UTC window.
-fn period_window(p: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Result<(String, insights::Window), ToolError> {
+pub(super) fn period_window(p: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Result<(String, insights::Window), ToolError> {
     let p = p.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("all");
     match p {
         "all" => Ok(("all".into(), (None, None))),

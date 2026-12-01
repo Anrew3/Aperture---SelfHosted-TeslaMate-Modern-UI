@@ -81,6 +81,8 @@ export function costSourceLabel(s: CostSource | null): string | null {
       return 'From DCFC Tracker'
     case 'schedule':
       return 'From the time-of-use schedule'
+    case 'tesla':
+      return 'Billed by Tesla'
     default:
       return null
   }

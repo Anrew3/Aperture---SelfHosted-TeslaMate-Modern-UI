@@ -15,6 +15,7 @@ import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCha
 import { insightHandlers, insightSettings } from './insights'
 import { vehicleHandlers } from './vehicle'
 import { rangeHandlers } from './range'
+import { fleetHandlers, mockEgress } from './fleet'
 import {
   car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
   haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -447,7 +448,7 @@ export const handlers = [
   http.get(`${API}/health`, async () => {
     await latency()
     const cc = mockCarControl()
-    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock', car_control: cc.car_control, car_control_reason: cc.car_control_reason })
+    return HttpResponse.json({ status: 'ok', db: true, mqtt: true, teslamate_schema_version: '20260101000000', version: '0.1.0-mock', egress: mockEgress(), car_control: cc.car_control, car_control_reason: cc.car_control_reason })
   }),
   http.get(`${API}/auth/me`, () => HttpResponse.json(mockMe())),
   http.post(`${API}/auth/login`, async ({ request }) => {
@@ -933,5 +934,6 @@ export const handlers = [
   ...insightHandlers,
   ...vehicleHandlers,
   ...rangeHandlers,
+  ...fleetHandlers,
   ...aiHandlers,
 ]

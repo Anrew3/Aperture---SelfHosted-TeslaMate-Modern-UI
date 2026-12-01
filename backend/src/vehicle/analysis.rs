@@ -306,6 +306,7 @@ mod tests {
             cost_per_kwh: None,
             cost_source: None,
             price_suggestion: None,
+            tesla_bill: None,
         }
     }
 

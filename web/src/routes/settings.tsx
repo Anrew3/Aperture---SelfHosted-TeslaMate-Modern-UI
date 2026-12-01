@@ -18,6 +18,7 @@ import { ErrorState } from '@/components/ui/states'
 import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 import { DcfcSection } from '@/components/settings/DcfcSection'
+import { TeslaFleetSection } from '@/components/settings/TeslaFleetSection'
 import { CarControlSection } from '@/components/settings/CarControlSection'
 import { InsightsSection } from '@/components/settings/InsightsSection'
 import { ParkingSection } from '@/components/settings/ParkingSection'
@@ -197,6 +198,7 @@ function SettingsPage() {
       <ParkingSection />
       <NotificationsSection />
       <DcfcSection />
+      <TeslaFleetSection />
 
       <CarControlSection />
     </Reveal>

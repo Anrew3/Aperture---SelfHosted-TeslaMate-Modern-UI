@@ -30,9 +30,12 @@ interface Health {
 //   compiled in and on), "ai_local" (Ion enabled with the local provider); tailnet: APERTURE_EGRESS_ALLOW_TAILNET.
 // ai_provider: the AI provider selected in settings; ai_host: its host ("local" for the internal provider).
 // fingerprint: sha256 build fingerprint of the egress policy; compare with the release notes.
+// internet_access: false while internet access is off (Ultra Secure Mode); ultra_secure_locked: forced by APERTURE_ULTRA_SECURE.
+// The selected Tesla Fleet provider's hosts (TeslaFleetSettings) appear in `external` while internet access is on.
 interface EgressStatus {
   external: string[]; internal_allowed: boolean; internal: string[]; tailnet: boolean;
   ai_provider: "anthropic" | "openai" | "gemini" | "local" | null; ai_host: string | null; fingerprint: string;
+  internet_access: boolean; ultra_secure_locked: boolean;
 }
 
 type AuthMode = "tailscale" | "password" | "none" | "cloudflare_access" | "pangolin" | "proxy_header";
@@ -189,12 +192,14 @@ interface ChargeSummary {
   cost: number | null; cost_per_kwh: number | null;
   cost_source: CostSource | null /* null when cost is null */;
   price_suggestion: PriceSuggestionBrief | null /* DCFC Tracker suggestion, any status */;
+  tesla_bill: TeslaBillBrief | null /* the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */;
 }
 // "teslamate": stored by TeslaMate (incl. free Supercharging) or imported; "geofence": the session's geofence has a tariff;
 // "manual": edited via PATCH /charges/:id; "dcfc": applied from a DCFC Tracker suggestion (accepted or auto);
-// "schedule": priced by Aperture from the geofence's time-of-use schedule (RateSchedule).
-// manual/dcfc/schedule only while the stored cost still equals the value written.
-type CostSource = "teslamate" | "geofence" | "manual" | "dcfc" | "schedule";
+// "schedule": priced by Aperture from the geofence's time-of-use schedule (RateSchedule);
+// "tesla": the amount Tesla billed for this Supercharger session (charging history via the Tesla Fleet connection).
+// manual/dcfc/schedule/tesla only while the stored cost still equals the value written.
+type CostSource = "teslamate" | "geofence" | "manual" | "dcfc" | "schedule" | "tesla";
 // Charge sample: [unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]
 type ChargePoint = [number, number | null, number | null, number | null, number | null, number | null];
 interface ChargeDetail extends ChargeSummary {
@@ -234,7 +239,7 @@ interface GeofenceImpact { // preview of what saving would change
 }
 interface RecalcResult {
   dry_run: boolean; mode: "flat" | "schedule" /* schedule when the geofence's tariff is enabled */;
-  charges_updated: number; skipped_manual: number /* manual costs left alone (overwrite_manual=false) */;
+  charges_updated: number; skipped_manual: number /* manual and Tesla-billed costs left alone (overwrite_manual=false) */;
   total_cost_before: number | null; total_cost_after: number | null;
   sample: { charge_id: number; start_date: ISO; before: number | null; after: number | null; segments: CostSegment[] | null /* schedule mode */ }[] /* ≤ 20 */;
 }
@@ -665,6 +670,96 @@ interface ParkingSettings {                // aperture.settings key `parking`
 }
 // PUT body: Partial<ParkingSettings>.
 
+// ---- Tesla Fleet connection (optional, off by default; backend/src/fleet). Aperture's own connection for two extras:
+// billed Supercharger sessions (charging history) and FSD miles (Teslemetry only). TeslaMate's connection to Tesla is
+// separate and unaffected (the Owner API stays the recommended choice for TeslaMate: about 1 s streaming resolution).
+type FleetProviderId = "none" | "myteslamate" | "teslemetry" | "tesla_na" | "tesla_eu" | "tesla_cn";
+interface FleetProviderInfo {
+  id: FleetProviderId; label: string /* "MyTeslaMate" | "Teslemetry" | "Tesla Fleet API (North America / Asia-Pacific)" … | "Off" */;
+  kind: "none" | "proxy" | "direct";
+  host: string | null /* API host, e.g. "api.teslemetry.com"; null for none */;
+  auth_host: string | null /* token refresh host (Tesla direct only) */;
+  charging_history: boolean /* true for every provider but none */;
+  fsd_miles: boolean /* true for teslemetry only */;
+  token_kind: "api_token" | "refresh_token" | null /* proxies: static API token; Tesla direct: OAuth refresh token */;
+  pricing_url: string | null; token_url: string | null /* where the user creates the token */;
+}
+interface FleetSecretView { configured: boolean; source: "env" | "settings" | null; last4: string | null /* never the token */ }
+interface TeslaFleetSettings {
+  provider: FleetProviderId /* default "none" */;
+  client_id: string | null /* Tesla direct: the client id of your developer.tesla.com app (not a secret) */;
+  import_charging: boolean /* default true: write billed amounts to matched sessions (else match only) */;
+  overwrite_manual: boolean /* default false: a manual cost (cost_source "manual") is never replaced */;
+  fsd_enabled: boolean /* default true; only acted on with provider "teslemetry" */;
+  daily_call_cap: number /* 10..5000, default 200: REST calls per UTC day to the provider (SSE connections not counted) */;
+  backfill_from: string | null /* YYYY-MM-DD; null = 2 years before today */;
+  providers: FleetProviderInfo[] /* all six, in display order */;
+  token: FleetSecretView /* the selected provider's token; configured: false for "none" */;
+  writable: boolean /* state dir writable: tokens can be saved from Settings */; state_dir: string;
+  internet_access: boolean; ultra_secure_locked: boolean /* = Health.egress; the UI says the connection is blocked */;
+}
+// PUT body (all optional): { provider, client_id /* "" clears */, import_charging, overwrite_manual, fsd_enabled,
+//   daily_call_cap, backfill_from /* "" clears */, token /* write-only, for the provider in this body or the current one */,
+//   clear_token: true }
+interface TeslaFleetTestResult { ok: true; provider: FleetProviderId; vehicles: number; matched_cars: number /* vehicles whose VIN is a TeslaMate car */ }
+interface TeslaSyncResult { fetched: number; new: number; matched: number; applied: number; unmatched: number; skipped_manual: number; needs_fx: number }
+interface TeslaFleetStatus {
+  provider: FleetProviderId; configured: boolean /* provider selected + token (+ client_id for Tesla direct) */;
+  blocked: string | null /* why nothing can be sent right now, e.g. "internet access is off (Ultra Secure Mode)" */;
+  running: boolean; last_sync: ISO | null; last_result: TeslaSyncResult | null; last_error: string | null;
+  backfill_done: boolean; synced_through: ISO | null /* charging history fetched up to here */;
+  calls_today: number; daily_call_cap: number; retry_after: ISO | null /* provider rate limit (429) */;
+  sessions: { total: number; applied: number; matched: number; unmatched: number; needs_fx: number; skipped_manual: number };
+  fsd: {
+    available: boolean /* provider teslemetry and fsd_enabled */; stream: "off" | "idle" | "connected" | "error";
+    last_sample_at: ISO | null; samples: number; history_synced_at: ISO | null; last_error: string | null;
+  };
+}
+// applied: cost written; matched: matched, not written (import_charging off, or the cost already equals it);
+// unmatched / ambiguous: no single TeslaMate session fits; skipped_manual: the session has a manual cost (overwrite_manual off);
+// needs_fx: the bill's currency differs from AppSettings.currency and no ECB rate is available (Settings → Insights);
+// no_car: the VIN is not a TeslaMate car.
+type TeslaSessionStatus = "applied" | "matched" | "unmatched" | "ambiguous" | "skipped_manual" | "needs_fx" | "no_car";
+// 1 `from` in `to`, ECB reference rates of the session day (newest ≤ that day, ≤ 7 days back), via USD.
+interface TeslaFx { from: string; to: string; rate: number; date: string /* YYYY-MM-DD */; source: "ecb" }
+interface TeslaFee { type: string | null /* "CHARGING" | "PARKING" (idle) | … */; currency: string | null; uom: string | null /* "kWh" | "min" | … */; usage: number | null; rate: number | null; total: number | null }
+interface TeslaChargingSession {
+  id: string /* Tesla sessionId */; car_id: number | null; start: ISO; end: ISO | null;
+  site_name: string | null; location: string | null /* "state postal, country" from the bill */;
+  total: number | null /* Σ fees, in `currency` */; currency: string | null; energy_kwh: number | null /* CHARGING fee usage in kWh */;
+  minutes: number | null /* per-minute billing */; fees: TeslaFee[];
+  charge_id: number | null /* matched charging_processes.id */; score: number | null /* 0..1 */; status: TeslaSessionStatus;
+  applied_cost: number | null /* written to the session, app currency */; fx: TeslaFx | null; has_invoice: boolean; fetched_at: ISO;
+}
+interface TeslaBillBrief {
+  session_id: string; site_name: string | null; total: number | null; currency: string | null; energy_kwh: number | null;
+  fx: TeslaFx | null; applied_cost: number | null; status: TeslaSessionStatus;
+}
+interface TeslaRematchResult { sessions: number; matched: number; applied: number; unmatched: number }
+
+// ---- FSD miles (Teslemetry only). Samples of the Fleet Telemetry counters SelfDrivingMilesSinceReset (HW4, firmware
+// 2025.44.25.5+, 1-mile steps) and MilesSinceReset, stored in aperture.fsd_samples. An APPROXIMATION: the counter says how
+// many FSD miles were added and roughly when, not when FSD was engaged (there is no engagement-state field).
+interface FsdSegment { start_ms: number; end_ms: number; km: number /* counter steps × 1.609 */ }
+interface DriveFsd {
+  drive_id: number;
+  available: boolean /* a sample exists at or before the drive's start; else every other field is null/0/[] */;
+  fsd_km: number | null; driven_km: number | null /* MilesSinceReset delta when it covers the drive, else the drive distance */;
+  pct: number | null /* fsd_km / driven_km × 100, ≤ 100 */; denominator: "telemetry" | "distance" | null;
+  increments: number /* counter steps attributed to the drive */;
+  segments: FsdSegment[] /* path time ranges driven before each step, ≈ 1 mile each: shade as "≈ FSD (1-mile resolution)" */;
+}
+interface FsdMonth { month: ISO; fsd_km: number; driven_km: number; pct: number | null }
+interface FsdDrive { drive_id: number; start_date: ISO; distance_km: number | null; fsd_km: number; pct: number | null }
+interface FsdSummary {
+  car_id: number; from: ISO | null; to: ISO | null;
+  available: boolean /* any samples for this car */; first_sample: ISO | null; last_sample: ISO | null;
+  fsd_km: number; driven_km: number; pct: number | null /* drives starting at or after first_sample only */;
+  months: FsdMonth[] /* oldest first, UTC months with covered drives */;
+  covered_drives: number /* all covered drives in the window */;
+  drives: FsdDrive[] /* covered drives, newest first, ≤ 100 */;
+}
+
 // ---- Notifications (opt-in egress, PLAN.md §5c)
 type NotifyEvent = "charge_complete" | "plugged_not_charging" | "unplugged_below" | "sentry_triggered" | "update_available"
   | "smart_charge_failed" /* smart-charging automation gave up (car control builds only; the UI hides it otherwise) */;
@@ -871,6 +966,15 @@ interface CommandLogEntry {
 | GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
 | PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `set_via_env` |
 | POST | `/api/v1/integrations/notifications/test` | `NotificationTestResult` | sends one test message; 400 `notify_not_configured`, 502 `notify_failed` |
+| GET | `/api/v1/integrations/tesla` | `TeslaFleetSettings` | never contains a token |
+| PUT | `/api/v1/integrations/tesla` | `TeslaFleetSettings` | body see `TeslaFleetSettings`; tokens → `$APERTURE_STATE_DIR/secrets.env`; 400 bad value / token for `none`; 409 `state_not_writable` / `key_set_via_env` |
+| POST | `/api/v1/integrations/tesla/test` | `TeslaFleetTestResult` | `GET /api/1/vehicles` at the provider (1 call); 400 `tesla_not_configured` / `tesla_invalid_token` / `egress_blocked`, 429 `tesla_rate_limited`, 502 `tesla_unavailable` |
+| GET | `/api/v1/integrations/tesla/status` | `TeslaFleetStatus` | |
+| POST | `/api/v1/integrations/tesla/sync` | 202 `TeslaFleetStatus` | body `{backfill?: boolean}` (true restarts the backfill from `backfill_from`); charging history + FSD history now, in the background; 400 `tesla_not_configured` |
+| POST | `/api/v1/integrations/tesla/rematch` | `TeslaRematchResult` | re-matches stored sessions (no network); applies costs per the settings |
+| GET | `/api/v1/integrations/tesla/sessions` | `{ items: TeslaChargingSession[] }` | `?status=`, `?limit=` (default 50, max 500); newest first |
+| GET | `/api/v1/drives/:id/fsd` | `DriveFsd` | |
+| GET | `/api/v1/cars/:id/insights/fsd` | `FsdSummary` | `from,to` (drives starting in the window) |
 | GET | `/api/v1/cars/:id/heatmap` | `Heatmap` | `from,to,drive_ids=1,2,3,resolution (6..11),metric` |
 | GET | `/tiles/:name.pmtiles` | bytes | Range requests; name must match `[a-z0-9_-]+` |
 | GET | `/*` | SPA | `index.html` fallback for client routes |
@@ -898,7 +1002,7 @@ interface CommandLogEntry {
     schedule, `cost IS NULL`, ending after `enabled_at`. Older sessions are priced only through `recalculate-costs`.
   - DCFC Tracker skips sessions in geofences with an enabled schedule.
 - Error codes: `unauthorized` (401, also for users outside the allowlist), `csrf` (403), `bad_request` (400, e.g. login when not in password mode), `too_many_requests` (429 login throttle), `not_found` (404), `egress_blocked` (400: a saved notification/webhook/TeslaMateApi URL is not an allowed private Docker-network address, see docs/NETWORK.md).
-- Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, opt-in `api.eia.gov` / `www.ecb.europa.eu` (fuel prices / exchange rates), the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
+- Outbound HTTP (backend only) goes through `backend/src/egress.rs`. External: `dcfctracker.com`, opt-in `api.eia.gov` / `www.ecb.europa.eu` (fuel prices / exchange rates), the selected AI provider (`api.anthropic.com` | `api.openai.com` | `generativelanguage.googleapis.com`; no custom base URL), `<team>.cloudflareaccess.com`, the selected Tesla Fleet provider (see "Tesla Fleet connection"), HTTPS:443 only, each only when its feature is configured. The `local` AI provider is internal. Internal (ntfy/webhook, TeslaMateApi): RFC 1918 / `fd00::/8` only (plus `100.64.0.0/10` with `APERTURE_EGRESS_ALLOW_TAILNET=1`). URLs that users save for internal services are checked with `egress::validate_internal_url` before they are stored.
 - In password mode `Me.user` is `"admin"`.
 - The SPA's static assets are served without auth; `/api/*` (except `health` and `auth/login`) and `/tiles/*` require it.
 - TeslaMate ≥ 2.x publishes navigation as a JSON `active_route` topic; the backend parses it into the flat `active_route_*` fields.
@@ -907,6 +1011,59 @@ interface CommandLogEntry {
 - Cache headers: `/api/*` → `no-store` (SSE: `no-cache`); `index.html` / SPA fallback → `no-store`;
   hashed `/assets/*` → `public, max-age=31536000, immutable`; `/tiles/*` → `private, max-age=3600, no-transform`
   (Range-served, never compressed, never stored by shared caches).
+- Tesla Fleet connection (`backend/src/fleet/`; optional, off by default):
+  - Providers (`TeslaFleetSettings.provider`): `myteslamate` (`api.myteslamate.com`, static API token), `teslemetry`
+    (`api.teslemetry.com`, static API token; REST + SSE on the same host), `tesla_na` / `tesla_eu` / `tesla_cn` (Tesla
+    Fleet API directly with the user's own developer app: `fleet-api.prd.{na,eu}.vn.cloud.tesla.com` /
+    `fleet-api.prd.cn.vn.cloud.tesla.cn`; token refresh at `fleet-auth.prd.vn.cloud.tesla.com`, China `auth.tesla.cn`).
+    Charging history works with every provider; FSD miles only with Teslemetry. MyTeslaMate's streaming is never used
+    (it would take over TeslaMate's own stream).
+  - Egress: `egress::select_fleet_provider` is set at startup and on every settings change (`none` → nothing reachable);
+    API calls (and the Teslemetry SSE) use `egress::external(Purpose::TeslaFleet(p))`, Tesla-direct token refresh uses
+    `egress::external(Purpose::TeslaFleetAuth(p))`. HTTPS:443 only, certificates always verified. Ultra Secure Mode (internet
+    access off) blocks all of it; the settings and status say so.
+  - Secrets (env wins over `secrets.env`, never in the DB, never returned (last4 only), never logged):
+    `APERTURE_MYTESLAMATE_TOKEN`, `APERTURE_TESLEMETRY_TOKEN`, `APERTURE_TESLA_REFRESH_TOKEN` (Tesla direct). Tesla refresh
+    tokens are single-use: every refresh writes the new one to `secrets.env` atomically (temp file + rename, 0600) before the
+    new access token is used, under one mutex (no concurrent refreshes). The access token lives in memory only. When the seed
+    comes from the env var, the rotated token is stored in `secrets.env` together with `APERTURE_TESLA_REFRESH_SEED` (a
+    sha256 prefix of the env value); it is used only while the env value is unchanged, so a new env value always wins.
+    Refresh: `POST /oauth2/v3/token` form `grant_type=refresh_token&client_id&refresh_token`.
+  - Charging history: `GET /api/1/dx/charging/history?vin&startTime&endTime&pageNo&pageSize=50&sortBy=chargeStartDateTime&sortOrder=ASC`
+    per TeslaMate car VIN, `response.data[]` until `hasMoreData` is false. Field names are provisional (Tesla publishes no
+    schema): items are parsed leniently (`sessionId`, `chargeStartDateTime`, `chargeStopDateTime`, `siteLocationName`,
+    `country`, `state`, `postalCode`, `billingType`, `fees[]` {`feeType`, `currencyCode`, `pricingType`, `uom`, `rateBase`,
+    `usageBase`, `totalDue`}, `invoices[]` {`contentId`}); an unknown shape is logged with its key names only (never
+    values) and skipped. The raw item (minus `vin`) is stored for re-matching. Backfill from `backfill_from` (default 2
+    years), ≤ 20 pages per run; then a daily sync from `synced_through − 7 days`. Each REST call counts towards
+    `daily_call_cap`; a 429 sets `retry_after` (from `Retry-After`, default 1 h) and stops the run.
+  - Storage: `aperture.tesla_charging_sessions(id text PK, car_id, start_at, end_at, site_name, location, total, currency,
+    energy_kwh, minutes, fees jsonb, raw jsonb, has_invoice, charge_id, score, status, applied_cost, fx jsonb,
+    prev_cost, prev_source, fetched_at, updated_at)`.
+  - Matching (pure, `fleet/matcher.rs`): candidates are the car's finished TeslaMate sessions overlapping the bill's
+    `[start − 10 min, end + 10 min]`. Score = 0.5 × time (overlap ÷ the shorter session, minus start offset) + 0.25 ×
+    place (token overlap of the bill's site/location with the session's address and geofence name; 0.5 when either side
+    is empty) + 0.25 × energy (bill kWh vs `max(energy_used, energy_added)`; 0.5 when unknown); AC sessions × 0.5.
+    Best ≥ 0.55 and ≥ 0.1 ahead of the runner-up → matched; else `ambiguous` (or `unmatched` below 0.55). A charge is
+    matched to at most one bill (the first one matched keeps it).
+  - Applying: the bill total in `AppSettings.currency` (same currency, or converted with ECB rates when
+    `InsightSettings.ecb_enabled`; else `needs_fx`) is written to `charging_processes.cost` with
+    `aperture.cost_sources(source = 'tesla')`, the previous cost/source kept in `prev_cost`/`prev_source`. Precedence:
+    the Tesla bill replaces TeslaMate, geofence, schedule and DCFC costs, never a manual one unless `overwrite_manual`.
+    DCFC Tracker skips sessions with a Tesla bill; geofence recalculation leaves `tesla` costs alone (like manual ones)
+    unless `overwrite_manual: true`.
+  - FSD (Teslemetry, `fsd_enabled`): once per car (retried daily) Aperture adds `SelfDrivingMilesSinceReset`
+    (`interval_seconds: 1`, `minimum_delta: 1`) and `MilesSinceReset` (`interval_seconds: 60`, `minimum_delta: 1`) to its own
+    streaming fields (`PATCH /api/config/{vin}`; merged with other subscribers) and turns on Teslemetry's recording of both
+    (`PATCH /api/config/{vin}/record`, `interval_seconds: 60`). Live: `GET /sse/{vin}?topics=data&cursor=` while TeslaMate
+    reports the car `driving` (and 10 min after); connections end with the 30 s egress timeout and resume from the last
+    `cursor`. Gaps: `GET /api/1/vehicles/{vin}/telemetry/history?fields=SelfDrivingMilesSinceReset;MilesSinceReset&cursor=`
+    every 30 min and after each drive. Values are stored with their vehicle `createdAt` in
+    `aperture.fsd_samples(car_id, ts, miles, total_miles, source)`, PK `(car_id, ts)`.
+  - Attribution (pure, `fleet/fsd.rs`): each counter step (`Δ = v − v_prev`; a decrease is a reset, `Δ = v`) is attributed to
+    the drive whose `[start − 1 min, end + 3 min]` contains its `createdAt`. FSD % uses the `MilesSinceReset` delta of the
+    same window as the denominator when it is ≥ the FSD delta, else the drive distance. Map segments: from each step
+    walk back along the drive path by `Δ × 1.609 km` (not before the previous step or the drive start).
 - DCFC Tracker (PLAN.md §5b):
   - Key: env `APERTURE_DCFC_API_KEY` (source `env`, read-only in the UI) beats `$APERTURE_STATE_DIR/secrets.env`
     (default `/data/state`; source `settings`). The file is a strict `KEY=VALUE` overlay, written atomically with mode 0600,
@@ -961,7 +1118,9 @@ interface CommandLogEntry {
   - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
     `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
     `get_geofence_schedules`,
-    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`, and the insights `get_battery_health`,
+    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`,
+    `list_tesla_charges` (Tesla-billed sessions and their match), `get_fsd_summary` (FSD miles per period and drive,
+    always labelled as an approximation), and the insights `get_battery_health`,
     `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `get_cost_savings` (period `YYYY` | `YYYY-MM` |
     `last_30_days` | `all`), `list_trips`, `get_recap`, and the vehicle tools
     `get_vehicle_profile` and `get_charging_advice` (decoded model info only, never the VIN), and `can_i_make_it`. Proposal-only (they write

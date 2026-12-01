@@ -3,8 +3,8 @@ import { useMemo, useRef, useState } from 'react'
 import { TripsLayer } from '@deck.gl/geo-layers'
 import { ScatterplotLayer } from '@deck.gl/layers'
 import { ArrowLeft, ArrowRight, BatteryMedium, Clock, Gauge, Leaf, Play, Route as RouteIcon, Thermometer, Zap } from 'lucide-react'
-import { useDrive } from '@/api/queries'
-import type { DriveDetail, PathPoint } from '@/api/types'
+import { useDrive, useDriveFsd } from '@/api/queries'
+import type { DriveDetail, DriveFsd, PathPoint } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { gsap, useGSAP, useReducedMotion } from '@/hooks/useMotion'
 import { Reveal } from '@/components/fx/reveal'
@@ -17,6 +17,7 @@ import { powerColor } from '@/components/map/routeColors'
 import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
 import { dateTime, duration, fmt, num, placeName } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, speed, speedLabel, type Units } from '@/lib/units'
+import { FSD_LEGEND, FSD_NOTE, fsdDistance, fsdRuns, pctLabel } from '@/lib/fleet'
 
 export const Route = createFileRoute('/drives/$id')({ component: DrivePage })
 
@@ -57,9 +58,12 @@ function DrivePage() {
 function DriveBody({ d, units }: { d: DriveDetail; units: Units }) {
   const t = useChartTheme()
   const option = useMemo(() => chartsOption(d.path, units, t), [d.path, units, t])
+  const fsdQ = useDriveFsd(d.id)
+  const fsd = fsdQ.data?.available ? fsdQ.data : null
   return (
     <>
-      <RouteMap d={d} />
+      <RouteMap d={d} fsd={fsd} />
+      {fsd ? <FsdStrip f={fsd} units={units} /> : null}
       <section className="grid grid-cols-2 gap-5 lg:grid-cols-6">
         <StatTile label="Distance" icon={<RouteIcon />} value={d.distance_km != null ? distance(d.distance_km, units.length) : null} format={(v) => num(v, 1)} unit={distanceLabel(units.length)} />
         <StatTile label="Duration" icon={<Clock />} value={d.duration_min} format={(v) => duration(v)} />
@@ -85,8 +89,34 @@ function DriveBody({ d, units }: { d: DriveDetail; units: Units }) {
   )
 }
 
-/** Route drawn along its path (TripsLayer) with a moving dot, coloured by power. */
-function RouteMap({ d }: { d: DriveDetail }) {
+/** FSD miles of this drive (Teslemetry, an approximation from the 1-mile counter). */
+function FsdStrip({ f, units }: { f: DriveFsd; units: Units }) {
+  return (
+    <Card data-reveal data-drive-fsd>
+      <CardBody className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:gap-8">
+        <div className="flex items-center gap-3">
+          <span className="h-2.5 w-6 shrink-0 rounded-full" style={{ background: FSD_COLOR_CSS }} />
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-[0.02em] text-muted">≈ FSD</div>
+            <div className="text-[21px] font-semibold leading-tight tabular tracking-[-0.015em]">
+              {fsdDistance(f.fsd_km, units.length)} <span className="text-[15px] font-normal text-muted">· {pctLabel(f.pct)} of {fsdDistance(f.driven_km, units.length)}</span>
+            </div>
+          </div>
+        </div>
+        <p className="min-w-0 flex-1 text-xs text-subtle">
+          {FSD_NOTE} {f.denominator === 'telemetry' ? 'The share uses the car’s own odometer counter.' : 'The share uses the drive distance.'}
+        </p>
+      </CardBody>
+    </Card>
+  )
+}
+
+/** Shading colour for FSD stretches: Apple purple, distinct from the blue power scale and green regen. */
+const FSD_RGBA: [number, number, number, number] = [175, 82, 222, 150]
+const FSD_COLOR_CSS = 'rgb(175 82 222)'
+
+/** Route drawn along its path (TripsLayer) with a moving dot, coloured by power; FSD stretches shaded underneath. */
+function RouteMap({ d, fsd }: { d: DriveDetail; fsd: DriveFsd | null }) {
   const { resolvedTheme } = useApp()
   const dark = resolvedTheme === 'dark'
   const reduced = useReducedMotion()
@@ -113,6 +143,7 @@ function RouteMap({ d }: { d: DriveDetail }) {
     () => [{ path: pts.map((p) => [p[1], p[0]] as [number, number]), timestamps: pts.map((p) => p[2] - t0), colors: pts.map((p) => powerColor(p[4], dark)) }],
     [pts, t0, dark],
   )
+  const fsdTrips = useMemo(() => (fsd ? fsdRuns(pts, fsd.segments) : []), [pts, fsd])
   const head = useMemo(() => {
     if (!pts.length) return null
     let i = pts.findIndex((p) => p[2] - t0 >= time)
@@ -135,6 +166,21 @@ function RouteMap({ d }: { d: DriveDetail }) {
         currentTime: time,
         fadeTrail: false,
       }),
+      fsdTrips.length
+        ? new TripsLayer<(typeof fsdTrips)[number]>({
+            id: 'route-fsd',
+            data: fsdTrips,
+            getPath: (x) => x.path,
+            getTimestamps: (x) => x.timestamps,
+            getColor: FSD_RGBA,
+            widthMinPixels: 14,
+            capRounded: true,
+            jointRounded: true,
+            trailLength: 1e12,
+            currentTime: time,
+            fadeTrail: false,
+          })
+        : null,
       new TripsLayer<(typeof trip)[number]>({
         id: 'route',
         data: trip,
@@ -177,7 +223,7 @@ function RouteMap({ d }: { d: DriveDetail }) {
           })
         : null,
     ],
-    [trip, time, head, pts, tEnd, dark],
+    [trip, fsdTrips, time, head, pts, tEnd, dark],
   )
 
   const bounds = useMemo(() => boundsOf(pts.map((p) => [p[1], p[0]])), [pts])
@@ -185,7 +231,7 @@ function RouteMap({ d }: { d: DriveDetail }) {
     <Card className="relative h-[46vh] min-h-72 overflow-hidden md:h-[480px]" data-reveal>
       <div ref={holder} className="absolute inset-0">
         <MapView className="absolute inset-0" layers={layers} fitTo={bounds} pitch={reduced ? 0 : 30} fitPadding={56}>
-          <div className="absolute bottom-4 left-4 z-10 flex items-center gap-3 rounded-full bg-popover px-3 py-1.5 text-xs text-muted shadow-pop">
+          <div className="absolute bottom-4 left-4 z-10 flex max-w-[calc(100%-4.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-popover px-3 py-1.5 text-xs text-muted shadow-pop">
             <span className="flex items-center gap-1.5">
               <span className="flex h-1.5 w-6 overflow-hidden rounded-full">
                 <span className="flex-1 bg-[#93c0ff]" />
@@ -197,6 +243,11 @@ function RouteMap({ d }: { d: DriveDetail }) {
             <span className="flex items-center gap-1.5">
               <span className="h-1.5 w-4 rounded-full bg-ok" /> Regen
             </span>
+            {fsdTrips.length ? (
+              <span className="flex items-center gap-1.5" title={FSD_NOTE}>
+                <span className="h-2.5 w-4 rounded-full" style={{ background: FSD_COLOR_CSS, opacity: 0.7 }} /> {FSD_LEGEND}
+              </span>
+            ) : null}
           </div>
           {!reduced ? (
             <button type="button" onClick={() => setRun((r) => r + 1)} className="absolute bottom-12 right-4 z-10 grid size-8 place-items-center rounded-full bg-popover text-fg/80 shadow-pop hover:text-fg" aria-label="Replay route">

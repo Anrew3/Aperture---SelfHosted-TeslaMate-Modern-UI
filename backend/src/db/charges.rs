@@ -36,6 +36,8 @@ pub struct ChargeSummary {
     pub cost_source: Option<&'static str>,
     /// DCFC Tracker price suggestion, if one exists for this session.
     pub price_suggestion: Option<crate::dcfc::store::SuggestionBrief>,
+    /// The Tesla-billed session matched to this charge (Tesla Fleet connection), if any.
+    pub tesla_bill: Option<Box<crate::fleet::store::BillBrief>>,
 }
 
 /// `[unix_ms, battery_level, charger_power_kw, charger_voltage, charger_actual_current, outside_temp]`
@@ -180,6 +182,7 @@ fn read(row: &PgRow) -> Result<(ChargeSummary, NaiveDateTime, ChargeCostInfo), s
             },
             cost_source,
             price_suggestion: None,
+            tesla_bill: None,
         },
         start,
         ChargeCostInfo { fast_charger_type: ftype, free_supercharging: free },

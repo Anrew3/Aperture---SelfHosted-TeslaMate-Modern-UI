@@ -45,6 +45,7 @@ macro_rules! tool {
 
 #[cfg(feature = "car-control")]
 mod commands;
+mod fleet;
 mod insights;
 mod propose;
 mod range;
@@ -220,6 +221,9 @@ impl Registry {
         for t in smart::all() {
             r.register(t);
         }
+        for t in fleet::all() {
+            r.register(t);
+        }
         #[cfg(feature = "car-control")]
         if let Some(t) = commands::ProposeCarCommand::new(&opts.car_commands) {
             r.register(Arc::new(t));
@@ -357,6 +361,7 @@ mod tests {
             "get_geofence_schedules", "propose_geofence_schedule",
             "get_vehicle_profile", "get_charging_advice",
             "get_smart_charge_plan", "propose_smart_charge_plan", "can_i_make_it",
+            "list_tesla_charges", "get_fsd_summary",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }
