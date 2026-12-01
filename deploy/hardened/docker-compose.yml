@@ -32,7 +32,7 @@ services:
 
   # ---- The only container with an internet route -------------------------------------
   aperture-egress:
-    image: ghcr.io/your-user/aperture-egress:latest   # or: build: ./aperture/src/egress-proxy
+    image: ghcr.io/apertureev/aperture-egress:latest   # or: build: ./aperture/src/egress-proxy
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -57,7 +57,7 @@ services:
 
   # ---- Aperture: internal network only -------------------------------------------------
   aperture:
-    image: ghcr.io/your-user/aperture:latest          # or: build: ./aperture/src
+    image: ghcr.io/apertureev/aperture:latest          # or: build: ./aperture/src
     restart: unless-stopped
     depends_on:
       database: { condition: service_started }

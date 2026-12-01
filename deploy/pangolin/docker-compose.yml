@@ -29,7 +29,7 @@ services:
         ipv4_address: 172.31.250.2               # the only peer Aperture trusts
 
   aperture:
-    image: ghcr.io/your-user/aperture:latest     # or: build: ../..
+    image: ghcr.io/apertureev/aperture:latest     # or: build: ../..
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
