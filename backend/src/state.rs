@@ -6,6 +6,7 @@ use sqlx::PgPool;
 
 use crate::{
     auth::LoginLimiter,
+    cf_access::CfVerifier,
     config::Config,
     error::AppError,
     mqtt::LiveHub,
@@ -19,11 +20,15 @@ pub struct AppState {
     pub live: Arc<LiveHub>,
     pub kv: Arc<KvStore>,
     pub login_limiter: Arc<LoginLimiter>,
+    /// Cloudflare Access verifier (with its key cache), only in that mode.
+    pub cf: Option<Arc<CfVerifier>>,
 }
 
 impl AppState {
     pub fn new(cfg: Config, db: Option<PgPool>, live: Arc<LiveHub>, kv: KvStore) -> Self {
+        let cf = cfg.cf.clone().map(|c| Arc::new(CfVerifier::new(c)));
         Self {
+            cf,
             cfg: Arc::new(cfg),
             db,
             live,

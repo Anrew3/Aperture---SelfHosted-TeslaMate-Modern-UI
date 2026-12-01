@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use aperture::{AppState, build_router, config::Config, mqtt, settings::KvStore};
@@ -47,10 +47,17 @@ async fn main() -> anyhow::Result<()> {
 
     let bind = cfg.bind;
     let state = AppState::new(cfg, pool.clone(), live, kv);
+    if let Some(cf) = state.cf.clone() {
+        // Warm the Cloudflare Access key cache (the only outbound call, only in this mode).
+        tokio::spawn(async move { cf.jwks.refresh().await });
+    }
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("binding {bind}"))?;
     tracing::info!("listening on http://{bind}");
-    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
+    // Connect info gives the auth layer the socket peer (trusted-proxy checks).
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown())
+        .await?;
 
     if let Some(t) = mqtt_task {
         t.abort();
