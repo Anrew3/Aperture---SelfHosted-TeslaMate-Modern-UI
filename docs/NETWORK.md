@@ -12,6 +12,10 @@ kinds of destination, and the limit is enforced in code by `backend/src/egress.r
 | Purpose | Kind | May reach | Active when |
 |---|---|---|---|
 | DCFC Tracker | external | `https://dcfctracker.com` (port 443) | a DCFC API key is configured |
+| NHTSA vPIC (VIN decode) | external | `https://vpic.nhtsa.dot.gov` | enabled in Settings (sends the VIN) |
+| NHTSA recalls | external | `https://api.nhtsa.gov` | enabled in Settings (sends make/model/year only) |
+| EIA fuel prices | external | `https://api.eia.gov` | enabled in Settings with an EIA key |
+| ECB exchange rates | external | `https://www.ecb.europa.eu` | enabled in Settings |
 | AI provider: Anthropic | external | `https://api.anthropic.com` (port 443) | selected in settings |
 | AI provider: OpenAI | external | `https://api.openai.com` (port 443) | selected in settings |
 | AI provider: Google Gemini | external | `https://generativelanguage.googleapis.com` (port 443) | selected in settings |
