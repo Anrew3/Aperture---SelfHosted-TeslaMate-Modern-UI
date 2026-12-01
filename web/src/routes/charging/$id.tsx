@@ -15,7 +15,8 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { SuggestionTile } from '@/components/charging/PriceSuggestion'
 import { CostBreakdownCard } from '@/components/charging/CostBreakdown'
 import { costSourceLabel } from '@/lib/dcfc'
-import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { EChart, axis, xaxis, baseOption, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { tooltipBase } from '@/components/charts/theme'
 import { currencySymbol, dateTime, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
 import { type Units } from '@/lib/units'
 
@@ -145,28 +146,32 @@ function CostEditor({ c, units }: { c: ChargeDetail; units: Units }) {
 
 function curveOption(samples: ChargePoint[], t: ChartTheme): EChartOption {
   const base = baseOption(t)
-  const series = (name: string, idx: number, yAxisIndex: number, color: string) => ({
-    name,
-    type: 'line',
-    yAxisIndex,
-    showSymbol: false,
-    smooth: 0.2,
-    data: samples.map((s) => [s[0], s[idx]]),
-    lineStyle: { color, width: 2, cap: 'round', join: 'round' },
-    itemStyle: { color },
-  })
+  const series = (name: string, idx: number, yAxisIndex: number, color: string, area = false) =>
+    lineSeries(t, { name, color, yAxisIndex, area, sample: true, data: samples.map((s) => [s[0], s[idx]]) })
   return {
     ...base,
-    grid: { left: 8, right: 8, top: 24, bottom: 28, containLabel: true },
+    grid: { left: 4, right: 4, top: 28, bottom: 36, containLabel: true },
     legend: { ...(base.legend as object), selected: { 'Voltage (V)': false, 'Current (A)': false } },
+    tooltip: {
+      ...tooltipBase(t),
+      formatter: (ps: { seriesName: string; color: string; value: [number, number | null] }[]) =>
+        tooltipCard(
+          t,
+          new Date(ps[0]?.value[0] ?? 0).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
+          ps.filter((p) => p.value[1] != null).map((p) => {
+            const m = /^(.*) \((.*)\)$/.exec(p.seriesName)
+            return { label: m?.[1] ?? p.seriesName, value: num(p.value[1]), unit: m?.[2], color: p.color }
+          }),
+        ),
+    },
     dataZoom: [{ type: 'inside' }],
-    xAxis: { type: 'time', ...xaxis(t, { splitLine: { show: false } }) },
+    xAxis: { type: 'time', ...xaxis(t) },
     yAxis: [
-      { type: 'value', name: 'kW', nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
-      { type: 'value', name: '%', min: 0, max: 100, nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t, { splitLine: { show: false } }) },
+      { type: 'value', name: 'kW', ...axis(t) },
+      { type: 'value', name: '%', min: 0, max: 100, interval: 50, ...axis(t, { splitLine: { show: false } }) },
       { type: 'value', name: 'V', show: false, scale: true },
       { type: 'value', name: 'A', show: false, scale: true },
     ],
-    series: [series('Power (kW)', 2, 0, t.accent), series('SoC (%)', 1, 1, t.muted), series('Voltage (V)', 3, 2, t.series[2]), series('Current (A)', 4, 3, t.regen)],
+    series: [series('Power (kW)', 2, 0, t.accent, true), series('SoC (%)', 1, 1, t.muted), series('Voltage (V)', 3, 2, t.series[2]), series('Current (A)', 4, 3, t.regen)],
   }
 }

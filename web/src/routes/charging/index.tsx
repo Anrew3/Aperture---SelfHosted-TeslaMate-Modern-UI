@@ -15,10 +15,12 @@ import { StatTile } from '@/components/dashboard/StatTile'
 import { PageHeader } from '@/components/common/PageHeader'
 import { RecommendedChip } from '@/components/charging/PriceSuggestion'
 import { recommendedChip } from '@/lib/dcfc'
-import { BucketTabs, PresetTabs, bucketLabel, defaultBucket } from '@/components/common/RangeControls'
+import { BucketTabs, PresetTabs, defaultBucket } from '@/components/common/RangeControls'
 import { InfiniteSentinel } from '@/components/common/InfiniteSentinel'
-import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
-import { ChartCard } from '@/components/charts/ChartCard'
+import { EChart, axis, xaxis, baseOption, barSeries, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { ChartCard, ChartHeadline } from '@/components/charts/ChartCard'
+import { summarize } from '@/components/charts/options'
+import { bucketAxisLabels, bucketTitle, compactNumber, deltaVsAvg, niceScale, perBucket, tooltipBase } from '@/components/charts/theme'
 import { currencySymbol, duration, fmt, money, moneyPerKwh, num, placeName } from '@/lib/format'
 import { presetRange, type RangePreset } from '@/lib/utils'
 import type { Units } from '@/lib/units'
@@ -66,8 +68,18 @@ function Charging() {
           </section>
           <section className="grid gap-5 lg:grid-cols-3">
             <div className="lg:col-span-2">
-              <ChartCard title="Cost & energy" subtitle="AC vs DC energy (bars) and cost (line)" loading={stats.isLoading} empty={!stats.data?.buckets.length}>
-                {stats.data ? <EChart option={costOption(stats.data, bucket, units, t)} height={280} /> : null}
+              <ChartCard title="Cost & energy" subtitle={`AC and DC energy (bars), cost (line) ${perBucket(bucket)}`} loading={stats.isLoading} empty={!stats.data?.buckets.length} emptyTitle="No charging in this range" height={340}>
+                {stats.data ? (
+                  <>
+                    <ChartHeadline
+                      items={[
+                        { value: money(tot?.cost, units.currency, { digits: 0 }), caption: 'Total cost' },
+                        { value: money(summarize(stats.data.buckets.map((x) => x.cost)).avg, units.currency, { digits: 0 }), caption: `Average ${perBucket(bucket)}` },
+                      ]}
+                    />
+                    <EChart option={costOption(stats.data, bucket, units, t)} height={260} focusOnAxis />
+                  </>
+                ) : null}
               </ChartCard>
             </div>
             <ChartCard title="AC / DC split" loading={stats.isLoading} empty={!tot || tot.ac_kwh + tot.dc_kwh === 0}>
@@ -77,7 +89,7 @@ function Charging() {
           <section className="grid gap-5 lg:grid-cols-2">
             <LocationsTable stats={stats.data} loading={stats.isLoading} units={units} />
             <ChartCard title="State of charge" subtitle="Where sessions start and end" loading={stats.isLoading} empty={!stats.data?.soc_start_histogram.length}>
-              {stats.data ? <EChart option={socOption(stats.data, t)} height={260} /> : null}
+              {stats.data ? <EChart option={socOption(stats.data, t)} height={260} focusOnAxis /> : null}
             </ChartCard>
           </section>
         </>
@@ -122,28 +134,46 @@ function AcDcSplit({ ac, dc, free }: { ac: number; dc: number; free: number }) {
 
 function costOption(s: ChargeStats, b: Bucket, u: Units, t: ChartTheme): EChartOption {
   const sym = currencySymbol(u.currency)
+  const ac = s.buckets.map((x) => +x.ac_kwh.toFixed(1))
+  const dc = s.buckets.map((x) => +x.dc_kwh.toFixed(1))
+  const cost = s.buckets.map((x) => (x.cost != null ? +x.cost.toFixed(2) : null))
+  const kwh = niceScale(Math.max(0, ...s.buckets.map((x) => x.ac_kwh + x.dc_kwh)), 2)
+  const money2 = niceScale(Math.max(0, ...cost.map((c) => c ?? 0)), 2)
+  const r = [6, 6, 0, 0]
+  // Round only the top of each stack: AC is on top when a bucket has no DC.
+  const acData = ac.map((v, i) => ({ value: v, itemStyle: dc[i] > 0 ? undefined : { borderRadius: r } }))
+  const dcData = dc.map((v) => ({ value: v, itemStyle: { borderRadius: r } }))
+  const avgCost = summarize(cost).avg
   return {
     ...baseOption(t),
-    xAxis: { type: 'category', data: s.buckets.map((x) => bucketLabel(x.start, b)), ...xaxis(t, { splitLine: { show: false } }) },
+    grid: { left: 4, right: 4, top: 28, bottom: 36, containLabel: true },
+    tooltip: {
+      ...tooltipBase(t),
+      axisPointer: { type: 'shadow', shadowStyle: tooltipBase(t).axisPointer.shadowStyle },
+      formatter: (ps: { dataIndex: number }[]) => {
+        const i = ps[0]?.dataIndex ?? 0
+        const x = s.buckets[i]
+        return tooltipCard(
+          t,
+          bucketTitle(x.start, b),
+          [
+            { label: 'Cost', value: x.cost != null ? money(x.cost, u.currency) : '—', color: t.fg },
+            { label: 'AC', value: num(x.ac_kwh, 1), unit: 'kWh', color: t.accent },
+            { label: 'DC', value: num(x.dc_kwh, 1), unit: 'kWh', color: t.series[2] },
+          ],
+          deltaVsAvg(x.cost, avgCost)?.replace('avg', 'avg cost'),
+        )
+      },
+    },
+    xAxis: { type: 'category', data: bucketAxisLabels(s.buckets.map((x) => x.start), b), ...xaxis(t) },
     yAxis: [
-      { type: 'value', name: 'kWh', nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
-      { type: 'value', name: sym, nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t, { splitLine: { show: false } }) },
+      { type: 'value', name: 'kWh', min: kwh.min, max: kwh.max, interval: kwh.interval, ...axis(t, { axisLabel: { color: t.subtle, fontSize: 12, margin: 10, formatter: (v: number) => compactNumber(v) } }) },
+      { type: 'value', name: sym, min: money2.min, max: money2.max, interval: money2.interval, ...axis(t, { splitLine: { show: false }, axisLabel: { color: t.subtle, fontSize: 12, margin: 10, formatter: (v: number) => compactNumber(v) } }) },
     ],
     series: [
-      { name: 'AC', type: 'bar', stack: 'e', data: s.buckets.map((x) => +x.ac_kwh.toFixed(1)), itemStyle: { color: t.accent }, barMaxWidth: 18, animationDelay: (i: number) => i * 10 },
-      { name: 'DC', type: 'bar', stack: 'e', data: s.buckets.map((x) => +x.dc_kwh.toFixed(1)), itemStyle: { color: t.series[2], borderRadius: [4, 4, 0, 0] }, barMaxWidth: 18, animationDelay: (i: number) => i * 10 + 40 },
-      {
-        name: 'Cost',
-        type: 'line',
-        yAxisIndex: 1,
-        smooth: 0.2,
-        symbol: 'circle',
-        symbolSize: 4,
-        data: s.buckets.map((x) => (x.cost != null ? +x.cost.toFixed(2) : null)),
-        lineStyle: { color: t.fg, width: 2, cap: 'round', join: 'round' },
-        itemStyle: { color: t.fg },
-        tooltip: { valueFormatter: (v: number) => money(v, u.currency) },
-      },
+      barSeries(t, { name: 'AC', color: t.accent, data: acData, stack: 'e' }),
+      barSeries(t, { name: 'DC', color: t.series[2], data: dcData, stack: 'e' }),
+      lineSeries(t, { name: 'Cost', color: t.fg, data: cost, yAxisIndex: 1, dots: cost.filter((c) => c != null).length <= 2 }),
     ],
   }
 }
@@ -151,13 +181,28 @@ function costOption(s: ChargeStats, b: Bucket, u: Units, t: ChartTheme): EChartO
 function socOption(s: ChargeStats, t: ChartTheme): EChartOption {
   const socs = Array.from({ length: 11 }, (_, i) => i * 10)
   const val = (h: { soc: number; count: number }[], soc: number) => h.find((x) => x.soc === soc)?.count ?? 0
+  const start = socs.map((x) => val(s.soc_start_histogram, x))
+  const end = socs.map((x) => val(s.soc_end_histogram, x))
+  const sc = niceScale(Math.max(1, ...start, ...end), 2)
   return {
     ...baseOption(t),
-    xAxis: { type: 'category', data: socs.map((x) => `${x}%`), ...xaxis(t, { splitLine: { show: false } }) },
-    yAxis: { type: 'value', minInterval: 1, ...axis(t) },
+    grid: { left: 4, right: 4, top: 20, bottom: 36, containLabel: true },
+    tooltip: {
+      ...tooltipBase(t),
+      axisPointer: { type: 'shadow', shadowStyle: tooltipBase(t).axisPointer.shadowStyle },
+      formatter: (ps: { dataIndex: number }[]) => {
+        const i = ps[0]?.dataIndex ?? 0
+        return tooltipCard(t, `${socs[i]}% battery`, [
+          { label: 'Started here', value: num(start[i]), color: t.series[2] },
+          { label: 'Ended here', value: num(end[i]), color: t.accent },
+        ])
+      },
+    },
+    xAxis: { type: 'category', data: socs.map((x) => `${x}%`), ...xaxis(t) },
+    yAxis: { type: 'value', minInterval: 1, min: sc.min, max: Math.max(sc.max, 2), interval: Math.max(1, sc.interval), ...axis(t) },
     series: [
-      { name: 'Start', type: 'bar', data: socs.map((x) => val(s.soc_start_histogram, x)), itemStyle: { color: t.series[2], borderRadius: [4, 4, 0, 0] }, barGap: '10%', barMaxWidth: 14 },
-      { name: 'End', type: 'bar', data: socs.map((x) => val(s.soc_end_histogram, x)), itemStyle: { color: t.accent, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 14 },
+      barSeries(t, { name: 'Start', color: t.series[2], data: start, extra: { barWidth: '30%', barGap: '20%' } }),
+      barSeries(t, { name: 'End', color: t.accent, data: end, extra: { barWidth: '30%' } }),
     ],
   }
 }

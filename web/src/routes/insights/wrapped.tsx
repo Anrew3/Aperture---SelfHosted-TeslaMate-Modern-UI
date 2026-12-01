@@ -9,7 +9,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { ScrollReveal } from '@/components/insights/ScrollReveal'
-import { EChart, axis, baseOption, useChartTheme, xaxis, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { EChart, axis, avgMarkLine, barSeries, baseOption, tooltipCard, useChartTheme, xaxis, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { summarize } from '@/components/charts/options'
+import { bucketAxisLabels, bucketTitle, deltaVsAvg, tooltipBase } from '@/components/charts/theme'
 import { co2Label, tripTitle } from '@/lib/insights'
 import { consumptionLabel, fuelUnit, petrolVolume } from '@/lib/fuel'
 import { duration, money, num, placeName, shortDate } from '@/lib/format'
@@ -155,7 +157,7 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
 
       <section data-scroll-reveal className="rounded-xl bg-elev px-6 py-8 sm:px-10">
         <div className="mb-2 text-[13px] font-semibold uppercase tracking-[0.04em] text-muted">Month by month</div>
-        <EChart option={option} height={260} />
+        <EChart option={option} height={260} focusOnAxis />
       </section>
     </ScrollReveal>
   )
@@ -183,22 +185,23 @@ function Highlight({ eyebrow, title, value, sub, to }: { eyebrow: string; title:
 }
 
 function monthsOption(r: Recap, u: Units, t: ChartTheme): EChartOption {
+  const vals = r.buckets.map((b) => Math.round(distance(b.distance_km, u.length)))
+  const dl = distanceLabel(u.length)
+  const avg = summarize(vals).avg
   return {
     ...baseOption(t),
     legend: { show: false },
-    grid: { left: 8, right: 8, top: 16, bottom: 8, containLabel: true },
-    tooltip: { ...(baseOption(t).tooltip as object), valueFormatter: (v: number) => `${num(v)} ${distanceLabel(u.length)}` },
-    xAxis: { type: 'category', data: r.buckets.map((b) => new Date(b.start).toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' })), ...xaxis(t) },
-    yAxis: { type: 'value', ...axis(t, { axisLabel: { show: false } }) },
-    series: [
-      {
-        name: 'Distance',
-        type: 'bar',
-        data: r.buckets.map((b) => Math.round(distance(b.distance_km, u.length))),
-        itemStyle: { color: t.accent, borderRadius: [6, 6, 0, 0] },
-        barMaxWidth: 28,
-        animationDelay: (i: number) => i * 40,
+    grid: { left: 4, right: 4, top: 20, bottom: 4, containLabel: true },
+    tooltip: {
+      ...tooltipBase(t),
+      axisPointer: { type: 'shadow', shadowStyle: tooltipBase(t).axisPointer.shadowStyle },
+      formatter: (ps: { dataIndex: number }[]) => {
+        const i = ps[0]?.dataIndex ?? 0
+        return tooltipCard(t, bucketTitle(r.buckets[i].start, 'month'), [{ value: num(vals[i]), unit: dl }], deltaVsAvg(vals[i], avg))
       },
-    ],
+    },
+    xAxis: { type: 'category', data: bucketAxisLabels(r.buckets.map((b) => b.start), 'month'), ...xaxis(t) },
+    yAxis: { type: 'value', ...axis(t, { axisLabel: { show: false }, splitNumber: 2 }) },
+    series: [barSeries(t, { name: 'Distance', color: t.accent, data: vals, extra: { markLine: avgMarkLine(t, avg) } })],
   }
 }

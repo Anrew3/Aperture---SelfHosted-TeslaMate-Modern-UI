@@ -10,10 +10,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { PageHeader } from '@/components/common/PageHeader'
-import { BucketTabs, PresetTabs, bucketLabel, defaultBucket } from '@/components/common/RangeControls'
+import { BucketTabs, PresetTabs, defaultBucket } from '@/components/common/RangeControls'
 import { InfiniteSentinel } from '@/components/common/InfiniteSentinel'
 import { ChartCard } from '@/components/charts/ChartCard'
-import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { DriveActivityCard } from '@/components/charts/DriveActivityCard'
+import { EChart, axis, xaxis, baseOption, barSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { niceScale, tooltipBase, withAlpha } from '@/components/charts/theme'
 import { duration, fmt, num, placeName } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, speed, speedLabel, temperature, tempLabel, type Units } from '@/lib/units'
 import { presetRange, type RangePreset } from '@/lib/utils'
@@ -59,17 +61,12 @@ function Drives() {
             <StatTile label="Time driving" icon={<Clock />} loading={stats.isLoading} value={stats.data?.totals.duration_min} format={(v) => duration(v)} sub={stats.data?.totals.avg_speed_kmh != null ? `avg ${fmt.speed(stats.data.totals.avg_speed_kmh, units)}` : undefined} glow="var(--accent-2)" />
           </section>
           <section className="grid gap-5 lg:grid-cols-2">
-            <ChartCard title="Distance & energy" loading={stats.isLoading} empty={!stats.data?.buckets.length}>
-              {stats.data ? <EChart option={distanceEnergyOption(stats.data, bucket, units, t)} height={260} /> : null}
-            </ChartCard>
-            <ChartCard title="Efficiency over time" loading={stats.isLoading} empty={!stats.data?.buckets.length}>
-              {stats.data ? <EChart option={effTimeOption(stats.data, bucket, units, t)} height={260} /> : null}
-            </ChartCard>
+            <DriveActivityCard stats={stats.data} bucket={bucket} units={units} loading={stats.isLoading} />
             <ChartCard title="Efficiency vs temperature" subtitle="Bubble size = distance" loading={stats.isLoading} empty={!stats.data?.efficiency_by_temp.length}>
               {stats.data ? <EChart option={effTempOption(stats.data, units, t)} height={240} /> : null}
             </ChartCard>
-            <ChartCard title="Efficiency vs speed" subtitle="By average drive speed" loading={stats.isLoading} empty={!stats.data?.efficiency_by_speed.length}>
-              {stats.data ? <EChart option={effSpeedOption(stats.data, units, t)} height={240} /> : null}
+            <ChartCard title="Efficiency vs speed" subtitle={`By average drive speed (${speedLabel(units.length)})`} loading={stats.isLoading} empty={!stats.data?.efficiency_by_speed.length}>
+              {stats.data ? <EChart option={effSpeedOption(stats.data, units, t)} height={240} focusOnAxis /> : null}
             </ChartCard>
           </section>
         </>
@@ -79,81 +76,56 @@ function Drives() {
   )
 }
 
-function distanceEnergyOption(s: DriveStats, b: Bucket, u: Units, t: ChartTheme): EChartOption {
-  const base = baseOption(t)
-  return {
-    ...base,
-    xAxis: { type: 'category', data: s.buckets.map((x) => bucketLabel(x.start, b)), ...xaxis(t, { splitLine: { show: false } }) },
-    yAxis: [
-      { type: 'value', name: distanceLabel(u.length), nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
-      { type: 'value', name: 'kWh', nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t, { splitLine: { show: false } }) },
-    ],
-    series: [
-      { name: 'Distance', type: 'bar', data: s.buckets.map((x) => +distance(x.distance_km, u.length).toFixed(1)), itemStyle: { color: t.accent, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 18, animationDelay: (i: number) => i * 8 },
-      { name: 'Energy', type: 'line', yAxisIndex: 1, smooth: 0.2, symbol: 'none', data: s.buckets.map((x) => +x.energy_kwh.toFixed(1)), lineStyle: { color: t.dc, width: 2, cap: 'round', join: 'round' }, itemStyle: { color: t.dc } },
-    ],
-  }
-}
-
-function effTimeOption(s: DriveStats, b: Bucket, u: Units, t: ChartTheme): EChartOption {
-  const vals = s.buckets.map((x) => (x.efficiency_wh_km != null ? Math.round(efficiency(x.efficiency_wh_km, u.length)) : null))
-  return {
-    ...baseOption(t),
-    legend: { show: false },
-    xAxis: { type: 'category', data: s.buckets.map((x) => bucketLabel(x.start, b)), boundaryGap: false, ...xaxis(t, { splitLine: { show: false } }) },
-    yAxis: { type: 'value', scale: true, name: effLabel(u.length), nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
-    series: [
-      {
-        name: 'Efficiency',
-        type: 'line',
-        smooth: 0.2,
-        connectNulls: true,
-        symbol: 'circle',
-        symbolSize: 4,
-        data: vals,
-        lineStyle: { color: t.accent, width: 2, cap: 'round', join: 'round' },
-        itemStyle: { color: t.accent },
-        markLine: s.totals.efficiency_wh_km != null ? { silent: true, symbol: 'none', lineStyle: { color: t.subtle, type: 'dashed', width: 1 }, label: { color: t.subtle, formatter: 'avg', fontSize: 11, position: 'insideEndTop' }, data: [{ yAxis: Math.round(efficiency(s.totals.efficiency_wh_km, u.length)) }] } : undefined,
-      },
-    ],
-  }
-}
-
 function effTempOption(s: DriveStats, u: Units, t: ChartTheme): EChartOption {
   const maxD = Math.max(1, ...s.efficiency_by_temp.map((x) => x.distance_km))
+  const el = effLabel(u.length)
+  const tl = tempLabel(u.temp)
+  const dl = distanceLabel(u.length)
   return {
     ...baseOption(t),
     legend: { show: false },
-    tooltip: { ...(baseOption(t).tooltip as object), trigger: 'item', formatter: (p: { value: number[] }) => `${num(p.value[0])}${tempLabel(u.temp)}: <b>${num(p.value[1])} ${effLabel(u.length)}</b><br/>${num(p.value[2])} ${distanceLabel(u.length)}` },
-    xAxis: { type: 'value', scale: true, name: tempLabel(u.temp), nameTextStyle: { color: t.subtle, fontSize: 10 }, ...xaxis(t, { splitLine: { show: false } }) },
-    yAxis: { type: 'value', scale: true, name: effLabel(u.length), nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
+    grid: { left: 4, right: 12, top: 28, bottom: 4, containLabel: true },
+    tooltip: {
+      ...tooltipBase(t),
+      trigger: 'item',
+      formatter: (p: { value: number[] }) => tooltipCard(t, `Around ${num(p.value[0])}${tl}`, [{ value: num(p.value[1]), unit: el }], `${num(p.value[2])} ${dl} driven`),
+    },
+    xAxis: { type: 'value', scale: true, ...xaxis(t, { axisLabel: { color: t.subtle, fontSize: 12, margin: 10, formatter: (v: number) => `${v}°` } }) },
+    yAxis: { type: 'value', scale: true, name: el, ...axis(t) },
     series: [
       {
         type: 'scatter',
         data: s.efficiency_by_temp.map((x) => [+temperature(x.temp_c + 2.5, u.temp).toFixed(1), Math.round(efficiency(x.efficiency_wh_km, u.length)), Math.round(distance(x.distance_km, u.length))]),
         symbolSize: (v: number[]) => 8 + 26 * Math.sqrt(distance(v[2], 'km') / distance(maxD, u.length)),
-        itemStyle: { color: t.accent, opacity: 0.55, borderColor: t.accent, borderWidth: 1 },
+        itemStyle: { color: withAlpha(t.accent, 0.22), borderColor: t.accent, borderWidth: 1.5 },
+        emphasis: { scale: 1.1, itemStyle: { color: withAlpha(t.accent, 0.4) } },
       },
     ],
   }
 }
 
 function effSpeedOption(s: DriveStats, u: Units, t: ChartTheme): EChartOption {
+  const el = effLabel(u.length)
+  const sl = speedLabel(u.length)
+  const vals = s.efficiency_by_speed.map((x) => Math.round(efficiency(x.efficiency_wh_km, u.length)))
+  const labels = s.efficiency_by_speed.map((x) => `${num(speed(x.speed_kmh, u.length))}`)
+  const sc = niceScale(Math.max(0, ...vals), 2)
   return {
     ...baseOption(t),
     legend: { show: false },
-    xAxis: { type: 'category', data: s.efficiency_by_speed.map((x) => `${num(speed(x.speed_kmh, u.length))}`), name: speedLabel(u.length), nameTextStyle: { color: t.subtle, fontSize: 10 }, ...xaxis(t, { splitLine: { show: false } }) },
-    yAxis: { type: 'value', name: effLabel(u.length), nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
-    series: [
-      {
-        name: 'Efficiency',
-        type: 'bar',
-        data: s.efficiency_by_speed.map((x) => Math.round(efficiency(x.efficiency_wh_km, u.length))),
-        itemStyle: { color: t.accent, borderRadius: [4, 4, 0, 0] },
-        barMaxWidth: 26,
-        animationDelay: (i: number) => i * 15,
+    grid: { left: 4, right: 12, top: 28, bottom: 4, containLabel: true },
+    tooltip: {
+      ...tooltipBase(t),
+      axisPointer: { type: 'shadow', shadowStyle: tooltipBase(t).axisPointer.shadowStyle },
+      formatter: (ps: { dataIndex: number }[]) => {
+        const i = ps[0]?.dataIndex ?? 0
+        const x = s.efficiency_by_speed[i]
+        return tooltipCard(t, `Around ${labels[i]} ${sl}`, [{ value: num(vals[i]), unit: el }], x ? `${num(distance(x.distance_km, u.length))} ${distanceLabel(u.length)} driven` : null)
       },
-    ],
+    },
+    xAxis: { type: 'category', data: labels, ...xaxis(t) },
+    yAxis: { type: 'value', name: el, min: sc.min, max: sc.max, interval: sc.interval, ...axis(t) },
+    series: [barSeries(t, { name: 'Efficiency', color: t.accent, data: vals })],
   }
 }
 
