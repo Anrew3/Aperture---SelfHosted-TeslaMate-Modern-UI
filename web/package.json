@@ -15,7 +15,9 @@
     "copy-glyphs": "node scripts/copy-glyphs.mjs",
     "check-offline": "node scripts/check-offline.mjs",
     "serve:demo": "node scripts/serve-demo.mjs",
-    "smoke:demo": "node scripts/smoke-demo.mjs"
+    "smoke:demo": "node scripts/smoke-demo.mjs",
+    "gen:api": "node scripts/gen-api.mjs",
+    "check:api": "node scripts/gen-api.mjs --check"
   },
   "dependencies": {
     "@deck.gl/core": "9.4.2",
@@ -66,6 +68,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.14.0",
     "msw": "3.0.8",
+    "openapi-typescript": "7.13.0",
     "smp-noto-glyphs": "2.0.0",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",

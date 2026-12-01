@@ -201,6 +201,9 @@ mod enabled {
             ("TESLAMATEAPI_URL", url),
             ("TESLAMATEAPI_TOKEN", TOKEN),
             ("APERTURE_CAR_COMMAND_TIMEOUT_SECS", "1"),
+            // These tests fire many commands from one (in-process) client; the strict
+            // per-client limit itself is covered by tests/contract.rs.
+            ("APERTURE_RATE_LIMIT_STRICT_BURST", "1000"),
         ];
         env.extend_from_slice(extra);
         let mut c = config(&env);
