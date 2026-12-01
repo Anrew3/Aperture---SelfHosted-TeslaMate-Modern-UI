@@ -1,4 +1,6 @@
-import { delay, http, HttpResponse, sse } from 'msw'
+import { bypass, delay, http, HttpResponse, sse } from 'msw'
+import { withBase } from '@/lib/base'
+import { API_BASE } from '@/api/client'
 import { aiHandlers } from './ai'
 import { latLngToCell } from 'h3-js'
 import type {
@@ -13,9 +15,18 @@ import {
   haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
 } from './data'
 
-const API = '/api/v1'
+const API = API_BASE
 
 // ---------------------------------------------------------------- helpers
+let basemapProbe: Promise<string | null> | null = null
+/** Demo: the static basemap's URL under the base path, or null when the file isn't deployed. */
+function demoBasemap(): Promise<string | null> {
+  const url = withBase('/tiles/basemap.pmtiles')
+  basemapProbe ??= fetch(bypass(url, { method: 'HEAD' }))
+    .then((r) => (r.ok ? url : null))
+    .catch(() => null)
+  return basemapProbe
+}
 const latency = () => delay(150 + Math.random() * 250)
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
 
@@ -464,13 +475,12 @@ export const handlers = [
     await latency()
     return HttpResponse.json({ ...settings, ...mockCarControl() })
   }),
-  http.get(`${API}/map/config`, () =>
-    HttpResponse.json({
-      // Dev-only basemap served by the Vite middleware when APERTURE_DEV_PMTILES is set.
-      pmtiles_url: import.meta.env.VITE_DEV_PMTILES || null,
-      attribution: import.meta.env.VITE_DEV_PMTILES ? '© OpenStreetMap · Protomaps' : null,
-    }),
-  ),
+  http.get(`${API}/map/config`, async () => {
+    // Pages demo: a static Bay Area extract next to the app (added by the demo workflow).
+    // Dev: the basemap served by the Vite middleware when APERTURE_DEV_PMTILES is set.
+    const url = import.meta.env.VITE_DEMO === '1' ? await demoBasemap() : import.meta.env.VITE_DEV_PMTILES || null
+    return HttpResponse.json({ pmtiles_url: url, attribution: url ? '© OpenStreetMap · Protomaps' : null })
+  }),
 
   http.get(`${API}/cars`, async () => {
     await latency()
@@ -553,6 +563,7 @@ export const handlers = [
 
   sse<{ state: LiveEvent }>(`${API}/stream`, ({ client, request }) => {
     const send = () => {
+      if (request.signal.aborted) return stop()
       try {
         client.send({ event: 'state', data: { type: 'state', car_id: car.id, state: liveStateAt() } })
       } catch {

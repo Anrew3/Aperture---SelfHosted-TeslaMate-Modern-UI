@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { ApiError } from '@/api/client'
+import { routerBasepath } from '@/lib/base'
 import { routeTree } from './routeTree.gen'
 import './styles.css'
 
@@ -18,6 +19,7 @@ const queryClient = new QueryClient({
 
 const router = createRouter({
   routeTree,
+  basepath: routerBasepath(),
   context: { queryClient },
   defaultPreload: 'intent',
   scrollRestoration: true,
@@ -32,6 +34,7 @@ declare module '@tanstack/react-router' {
 
 async function start() {
   if (import.meta.env.VITE_MOCK === '1') {
+    if (import.meta.env.VITE_DEMO === '1') (await import('./demo/state')).resetDemoSession()
     const { startMocks } = await import('./mocks/browser')
     await startMocks()
   }

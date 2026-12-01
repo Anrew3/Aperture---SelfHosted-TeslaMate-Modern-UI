@@ -1,5 +1,6 @@
 // MSW mocks for the Insights pack and notifications (dev/demo only; never contacts any external URL).
 import { delay, http, HttpResponse } from 'msw'
+import { API_BASE } from '@/api/client'
 import type {
   BatteryHealth, ChargeSummary, DriveSummary, EnergyBreakdown, IdlePeriod, InsightSettings, NotificationSettings,
   NotificationSettingsInput, NotifyEvent, PathPoint, Place, Recap, Savings, TripDetail, TripLeg, TripSummary, VampireDrain,
@@ -10,7 +11,7 @@ import {
 import { isInternalNotifyUrl } from '@/lib/notify'
 import { car, charges, drivePath, drives, haversineKm, mulberry32 } from './data'
 
-const API_PATH = '/api/v1'
+const API_PATH = API_BASE
 const latency = () => delay(120 + Math.random() * 200)
 const r1 = (v: number) => Math.round(v * 10) / 10
 const r2 = (v: number) => Math.round(v * 100) / 100
@@ -73,7 +74,7 @@ export function validNotifyUrl(u: string): string | null {
 }
 
 // ---------------------------------------------------------------- battery
-function batteryHealth(): BatteryHealth {
+export function batteryHealth(): BatteryHealth {
   const eff = car.efficiency ?? 0.153
   const r = mulberry32(4242)
   const t0 = charges.length ? Date.parse(charges[0].summary.start_date) : Date.now()

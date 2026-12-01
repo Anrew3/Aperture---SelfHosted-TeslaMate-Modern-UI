@@ -1,0 +1,76 @@
+# Live demo on GitHub Pages: https://apertureev.github.io/aperture/
+# The whole app runs in the browser on the MSW mocks (sample data only, no backend).
+name: demo
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'brand/**', '.github/workflows/demo.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  # go-pmtiles CLI, pinned and checksum-verified (sha256 of the release asset).
+  PMTILES_VERSION: '1.31.2'
+  PMTILES_SHA256: 3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f
+  # A dated Protomaps planet build that is kept in the archive (see build-metadata.protomaps.dev/builds.json).
+  PROTOMAPS_BUILD: '20260811'
+  BASEMAP_BBOX: '-122.55,37.30,-121.85,37.85'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck && pnpm lint && pnpm test
+      - name: Build the demo (base /aperture/, MSW worker, 404.html fallback)
+        run: pnpm build:demo
+      - name: Install the pmtiles CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          f="go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSLo "$f" "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/$f"
+          echo "${PMTILES_SHA256}  $f" | sha256sum -c -
+          tar -xzf "$f" pmtiles
+          ./pmtiles version
+      - name: Extract the San Francisco Bay Area basemap
+        run: |
+          mkdir -p dist/tiles
+          "${{ runner.temp }}/pmtiles" extract "https://build.protomaps.com/${PROTOMAPS_BUILD}.pmtiles" dist/tiles/basemap.pmtiles \
+            --bbox="${BASEMAP_BBOX}" --maxzoom=14
+          ls -lh dist/tiles/basemap.pmtiles
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
