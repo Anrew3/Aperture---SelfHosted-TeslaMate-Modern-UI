@@ -11,3 +11,6 @@
 /egress-proxy/                   @Anrew3
 /deploy/compose/                 @Anrew3
 /deploy/hardened/                @Anrew3
+/backend/src/cf_access.rs        @Anrew3
+/backend/deny.toml               @Anrew3
+/backend/fuzz/                   @Anrew3
