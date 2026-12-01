@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } 
 import { Hexagon, LogOut, NavArrowLeft, Search, ShieldCheck, Xmark } from 'iconoir-react'
 import { api } from '@/api/client'
 import { FEATURE_LABEL, featureList } from '@/components/layout/SchemaBanner'
-import { useHealth, useMe, useSecurity, useSettings, useUpdateSettings } from '@/api/queries'
+import { useHealth, useMe, useMirrorProvider, useMirrorStatus, useSecurity, useSettings, useUpdateSettings } from '@/api/queries'
 import type { AppSettings } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { gsap, useReducedMotion } from '@/hooks/useMotion'
@@ -16,7 +16,7 @@ import { ErrorState } from '@/components/ui/states'
 import { ViewOnlyFieldset, ViewOnlyNote, useViewOnly } from '@/components/common/ViewOnly'
 import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
-import { ROOT_GROUPS, hasAdvanced, searchSettings, section, sectionPath, trail, type SectionDef, type SectionId } from '@/lib/settingsNav'
+import { hasAdvanced, hiddenSections, rootGroups, searchSettings, section, sectionPath, trail, type SectionDef, type SectionId } from '@/lib/settingsNav'
 import { blocked as blockedState, BLOCKED_PILL } from '@/lib/ultraSecure'
 import { cn } from '@/lib/utils'
 import { DcfcSection } from './DcfcSection'
@@ -28,6 +28,8 @@ import { PrivacySection } from './PrivacySection'
 import { VehicleSection } from './VehicleSection'
 import { TeslaFleetSection } from './TeslaFleetSection'
 import { DataSourceSection } from './DataSourceSection'
+import { MyTeslaMateSection } from './MyTeslaMateSection'
+import { sourceName } from '@/lib/mirror'
 import { AdvancedRow, BlockedPill, NavRow, SaveState, SettingsGroup, SettingsRow } from './ios'
 
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CHF', 'NOK', 'SEK', 'DKK', 'PLN', 'CAD', 'AUD', 'NZD', 'JPY', 'CNY', 'KRW', 'INR', 'BRL', 'MXN', 'ZAR']
@@ -110,7 +112,8 @@ function useHighlight(hl: string | undefined) {
 
 export function SettingsRoot() {
   const [q, setQ] = useState('')
-  const results = useMemo(() => searchSettings(q), [q])
+  const provider = useMirrorProvider()
+  const results = useMemo(() => searchSettings(q, 12, hiddenSections(provider)), [q, provider])
   return (
     <Reveal className="mx-auto max-w-2xl space-y-7" data-settings-root>
       <PageTitle />
@@ -177,6 +180,7 @@ export function SearchResults({ query, results }: { query: string; results: Retu
 function RootList() {
   const me = useMe()
   const sec = useSecurity()
+  const groups = rootGroups(useMirrorProvider())
   const b = blockedState(sec.data)
   const detail = (s: SectionDef): ReactNode => {
     if (s.id === 'privacy' && b.ultra) return 'Ultra Secure Mode is on'
@@ -184,7 +188,7 @@ function RootList() {
   }
   return (
     <div className="space-y-7">
-      {ROOT_GROUPS.map((ids, i) =>
+      {groups.map((ids, i) =>
         ids[0] === 'account' ? (
           <SettingsGroup key="account">
             <Link to="/settings/$section" params={{ section: 'account' }} className="flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-elev-hover" data-setting="account.user">
@@ -293,6 +297,8 @@ function Page({ id, advanced }: { id: SectionId; advanced: boolean }) {
       return <RemotePage />
     case 'source':
       return <DataSourceSection />
+    case 'myteslamate':
+      return <MyTeslaMateSection />
     case 'tesla':
       return <TeslaFleetSection part={part} />
     case 'about':
@@ -491,6 +497,7 @@ function RemotePage() {
 function AboutPage() {
   const h = useHealth()
   const d = h.data
+  const mirror = useMirrorStatus(d?.source === 'teslamateapi').data
   const ok = (v: boolean) => <span className={cn('text-[15px]', v ? 'text-ok' : 'text-danger')}>{v ? 'Connected' : 'Down'}</span>
   return (
     <>
@@ -510,7 +517,7 @@ function AboutPage() {
             <SettingsRow label="Database">{d ? ok(d.db) : null}</SettingsRow>
             {d?.source === 'teslamateapi' ? (
               <SettingsRow label="MQTT">
-                <span className="text-[15px] text-muted">Not used (TeslaMateApi mirror)</span>
+                <span className="text-[15px] text-muted">Not used ({sourceName(mirror)})</span>
               </SettingsRow>
             ) : (
               <SettingsRow label="MQTT">{d ? ok(d.mqtt) : null}</SettingsRow>

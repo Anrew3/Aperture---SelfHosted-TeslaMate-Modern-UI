@@ -15,7 +15,7 @@ const mirror = (over: Partial<MirrorStatus> = {}): MirrorStatus => ({
   source: 'teslamateapi', host: 'demo.api.myteslamate.com', auth: 'basic', token_last4: 'x7Qe', reachable: true, blocked_reason: null, syncing: false,
   last_sync_at: null, last_success_at: null, last_error: null, live_polled_at: null,
   counts: { cars: 1, drives: 3000, drives_with_path: 1234, charges: 820, charges_with_curve: 310, updates: 14 },
-  backfill_complete: false,
+  backfill_complete: false, config_source: 'settings', provider: 'myteslamate', user: 'demo',
   ...over,
 })
 
@@ -31,11 +31,17 @@ async function render(h: Health, m?: MirrorStatus) {
 }
 
 describe('Importing banner', () => {
-  it('shows progress while the first import runs, linking to Settings → Data source', async () => {
+  it('shows progress while the first import runs, linking to Settings → MyTeslaMate', async () => {
     const html = await render(health('teslamateapi'), mirror())
     expect(html).toContain('data-mirror-banner')
-    expect(html).toContain('Importing your history from TeslaMateApi…')
+    expect(html).toContain('Importing your history from MyTeslaMate…')
     expect(html).toContain('1,234 of 3,000 drives')
+    expect(html).toContain('href="/settings/myteslamate"')
+  })
+
+  it('names a self-hosted TeslaMateApi and links to Data source', async () => {
+    const html = await render(health('teslamateapi'), mirror({ host: 'teslamateapi', provider: 'teslamateapi', config_source: 'env' }))
+    expect(html).toContain('Importing your history from TeslaMateApi…')
     expect(html).toContain('href="/settings/source"')
   })
 
