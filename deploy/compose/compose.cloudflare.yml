@@ -1,0 +1,42 @@
+# Access overlay: Cloudflare Tunnel + Access. Use with compose.yml:
+#   docker compose -f compose.yml -f compose.cloudflare.yml up -d
+#
+#   browser ──HTTPS──▶ Cloudflare edge (Access SSO) ══tunnel══▶ cloudflared ──HTTP──▶ aperture:8080
+#
+# Tunnel public hostname: aperture.example.com → Service http://aperture:8080. Access application with
+# an Allow policy for you only. Aperture verifies the Access JWT (RS256, aud, iss, exp) on every
+# request, so no address needs to be trusted. It fetches the signing keys from
+# https://<team>.cloudflareaccess.com through aperture-egress: put your exact team domain in
+# allowlist.toml. TLS ends at Cloudflare's edge, so Cloudflare can see the traffic.
+# Full guide: docs/ACCESS.md#cloudflare-tunnel--access
+
+services:
+  cloudflared:
+    # Pin a version (or digest) you have tested, e.g. cloudflare/cloudflared:<yyyy>.<m>.<n>
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    healthcheck:
+      # Distroless image: the binary asks its own metrics server whether the tunnel is connected.
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      aperture_cf: {}                              # its own route to Cloudflare
+      aperture_internal: {}                        # reaches aperture:8080
+
+  aperture:
+    environment:
+      APERTURE_AUTH: cloudflare_access
+      APERTURE_CF_TEAM_DOMAIN: ${APERTURE_CF_TEAM_DOMAIN:?set APERTURE_CF_TEAM_DOMAIN in .env}
+      APERTURE_CF_AUD: ${APERTURE_CF_AUD:?set APERTURE_CF_AUD in .env}
+
+networks:
+  aperture_cf:
+    name: aperture_cf

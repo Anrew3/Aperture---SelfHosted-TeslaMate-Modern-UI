@@ -1370,7 +1370,7 @@ vehicle_controls}`), applied at startup and on every change:
 
 | `auth_mode` | Who authenticates | How Aperture verifies | `logout_url` |
 |---|---|---|---|
-| `tailscale` | tailnet identity | `Tailscale-User-Login` from `tailscale serve`: loopback bind, or only from a socket peer in `APERTURE_TRUSTED_PROXIES` (sidecar on its own IP, `deploy/hardened/`) | `null` |
+| `tailscale` | tailnet identity | `Tailscale-User-Login` from `tailscale serve`: loopback bind, or only from a socket peer in `APERTURE_TRUSTED_PROXIES` (sidecar on its own IP, `deploy/compose/`) | `null` |
 | `password` | Aperture | argon2 password → signed cookie | `null` (use `POST /auth/logout`) |
 | `none` | nobody (dev) | loopback bind only | `null` |
 | `cloudflare_access` | Cloudflare Access SSO | RS256 JWT from `Cf-Access-Jwt-Assertion` (or the `CF_Authorization` cookie), verified on **every** request against the team JWKS: `aud` ∋ `APERTURE_CF_AUD`, `iss` = `https://$APERTURE_CF_TEAM_DOMAIN`, `exp`/`nbf` ±30 s, `type` = `app`, `email` required. `Cf-Access-Authenticated-User-Email` is ignored. | `/cdn-cgi/access/logout` |

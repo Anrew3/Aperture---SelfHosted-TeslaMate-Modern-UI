@@ -1,0 +1,21 @@
+# TeslaMate side of the default deployment. Copy this file into your TeslaMate folder as
+# docker-compose.override.yml (Compose merges that name automatically), or merge these lines into
+# an override you already have. Then, in the TeslaMate folder:  docker compose up -d
+#
+# It adds TeslaMate's `database` and `mosquitto` to `aperture_internal`, the internal network that
+# Aperture's compose.yml creates (so start Aperture first). They stay on TeslaMate's `default`
+# network too, where the teslamate container (which needs Tesla's API) reaches them.
+# Aperture itself never joins TeslaMate's network, so it gets no internet route from it.
+#
+# Different service names in your TeslaMate file? Rename the keys below and set
+# TESLAMATE_DB_HOST / TESLAMATE_MQTT_HOST in Aperture's .env.
+
+services:
+  database:
+    networks: [default, aperture_internal]
+  mosquitto:
+    networks: [default, aperture_internal]
+
+networks:
+  aperture_internal:
+    external: true             # created with internal: true by Aperture's compose.yml

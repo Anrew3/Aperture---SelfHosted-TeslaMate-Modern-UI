@@ -66,7 +66,7 @@ user is using." This is enforced in `backend/src/egress.rs` (docs/NETWORK.md):
 - Integrity: `security/egress.lock` pins the sha256 of `egress.rs` and the allowlist (pre-commit + CI job
   `egress-integrity`, CODEOWNERS review). The binary embeds a build fingerprint, logs it, refuses to start on a
   mismatch, and reports it in `/api/v1/health`.
-- Network enforcement (optional, `deploy/hardened/`): Aperture runs on an `internal: true` Docker network with no
+- Network enforcement (the default deployment, `deploy/compose/`; threat model in `docs/THREAT_MODEL.md`): Aperture runs on an `internal: true` Docker network with no
   internet route. Its only way out is `aperture-egress` (`egress-proxy/`, Rust, distroless): CONNECT to
   `host:443` for hosts in a read-only allowlist, SNI must equal the host, and DNS answers that point at
   private/loopback/link-local/metadata addresses are refused. The access connector (tailscale, newt, cloudflared)
@@ -145,8 +145,8 @@ Pages: `/` Dashboard · `/drives` (list, stats) · `/drives/$id` · `/charging` 
 
 ### Packaging (`Dockerfile`, `deploy/`)
 Multi-stage build: `node` builds `web/dist`, `rust` builds the binary embedding it, and the final
-image is `gcr.io/distroless/cc` (non-root, read-only rootfs, about 20 MB). `deploy/docker-compose.example.yml` shows
-the TeslaMate stack + `aperture` + `aperture-ts` sidecar.
+image is `gcr.io/distroless/cc` (non-root, read-only rootfs, about 20 MB). `deploy/compose/` is the default deployment
+(hardened, one overlay per access method); `deploy/basic/` is a single container + Tailscale sidecar.
 
 ## 4. API contract
 See [`docs/API.md`](docs/API.md). It is the single source of truth shared by backend and frontend.

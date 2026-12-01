@@ -90,19 +90,26 @@ That switch is not compiled into release builds, so the release image can never 
 
 An invalid value stops Aperture at startup.
 
-## Optional: lock it down at the Docker level too
+## Lock it down at the Docker level (the default deployment)
 
-The code-level guard runs inside Aperture, so it only holds while the Aperture binary is the one you built. To
-enforce the policy even against a modified or compromised container, use the hardened topology in
-[`deploy/hardened/`](../deploy/hardened/README.md):
+The code-level guard runs inside Aperture, so it only holds while the Aperture binary is the one you built. The
+default deployment, [`deploy/compose/`](../deploy/compose/README.md), enforces the policy at the network level as
+well, so it holds even against a modified or compromised container:
 
 - Aperture, TeslaMate's database and MQTT broker (and optionally ntfy and teslamateapi) share `aperture_internal`, an
-  `internal: true` Docker network with **no route to the internet**.
+  `internal: true` Docker network with **no route to the internet**. Aperture is on no other network.
 - The only way out is [`aperture-egress`](../egress-proxy/), a small Rust CONNECT proxy on both `aperture_internal` and
   `aperture_egress`. It opens TLS tunnels only to `host:443` for hosts in its read-only allowlist file, checks that
   the TLS SNI equals that host, and refuses DNS answers that point at private, loopback, link-local or metadata
-  addresses. Aperture uses it through `APERTURE_EGRESS_PROXY=http://aperture-egress:3128`.
-- The access connector (tailscale, newt or cloudflared) has its own network plus `aperture_internal`.
+  addresses. It never terminates TLS, so it never sees API keys or payloads. Aperture uses it through
+  `APERTURE_EGRESS_PROXY=http://aperture-egress:3128`.
+- The access connector (tailscale, newt or cloudflared, one compose overlay each) has its own network plus
+  `aperture_internal`.
+- Trim the proxy allowlist to the features you use: [deploy/compose/README.md → Trim the allowlist](../deploy/compose/README.md#trim-the-allowlist).
+  Check the result with [Verify your lockdown](../deploy/compose/README.md#verify-your-lockdown).
+
+[`deploy/basic/`](../deploy/basic/README.md) skips the proxy and relies on the code-level guard alone (less
+isolated). Why each layer exists, and what it doesn't cover: [THREAT_MODEL.md](THREAT_MODEL.md).
 
 The proxy's source and example allowlist are covered by `security/egress.lock` (`proxy-file` lines), and its
 example allowlist must stay a subset of the allowlist in `egress.rs`; `scripts/check-egress-lock.sh` checks both.

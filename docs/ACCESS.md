@@ -1,6 +1,10 @@
 # Reaching Aperture: Tailscale, Pangolin or Cloudflare
 
-Aperture never publishes a host port. Pick **one** way in. In every option you sign in once (to your tailnet,
+Aperture never publishes a host port. Pick **one** way in. In the default deployment
+([`deploy/compose/`](../deploy/compose/README.md)) each way in is one compose overlay on top of `compose.yml`:
+`docker compose -f compose.yml -f compose.<tailscale|pangolin|cloudflare>.yml up -d`. The connector reaches only
+Aperture's web UI on the internal network; Aperture itself stays offline behind the egress proxy
+([THREAT_MODEL.md](THREAT_MODEL.md)). In every option you sign in once (to your tailnet,
 to Pangolin or to Cloudflare Access) and land straight on the dashboard, with no second Aperture login.
 
 | | Tailscale | Pangolin | Cloudflare Tunnel + Access |
@@ -10,7 +14,7 @@ to Pangolin or to Cloudflare Access) and land straight on the dashboard, with no
 | Who runs the edge | you (tailnet, `tailscale serve`) | you (a VPS running Pangolin + Gerbil + Traefik) | Cloudflare |
 | TLS terminates at | your Tailscale sidecar | your Pangolin server | Cloudflare's edge (Cloudflare can see the traffic) |
 | `APERTURE_AUTH` | `tailscale` | `pangolin` | `cloudflare_access` |
-| How Aperture knows who you are | `Tailscale-User-Login` from `tailscale serve` (loopback only) | `Remote-Email` / `Remote-User`, trusted only from newt's IP **and** with a shared-secret header | signed RS256 JWT, verified on every request |
+| How Aperture knows who you are | `Tailscale-User-Login` from `tailscale serve`, trusted only from the sidecar's IP | `Remote-Email` / `Remote-User`, trusted only from newt's IP **and** with a shared-secret header | signed RS256 JWT, verified on every request |
 | Sign out | n/a (device-level) | Pangolin dashboard (optional `APERTURE_LOGOUT_URL`) | `/cdn-cgi/access/logout` |
 | Outbound calls for sign-in | none | none | Cloudflare's JWKS (`https://<team>/cdn-cgi/access/certs`) only |
 
@@ -23,14 +27,18 @@ For everything Aperture itself may contact (DCFC Tracker, the AI provider, ntfy,
 
 ## Tailscale
 
-The default and most private option. See `deploy/docker-compose.example.yml` and the README.
+The default and most private option. Overlay: [`deploy/compose/compose.tailscale.yml`](../deploy/compose/compose.tailscale.yml).
 
-1. Create a Tailscale auth key and set `TS_AUTHKEY` in `.env`.
-2. Copy `deploy/tailscale/serve.json` to `./aperture/tailscale/serve.json`.
-3. Add the `aperture-ts` and `aperture` services to your TeslaMate compose file and `docker compose up -d`.
-4. Open `https://aperture.<your-tailnet>.ts.net`.
+1. Create a Tailscale auth key and set `TS_AUTHKEY` in `deploy/compose/.env`.
+2. `docker compose -f compose.yml -f compose.tailscale.yml up -d` (full steps: [`deploy/compose/README.md`](../deploy/compose/README.md#install)).
+3. Open `https://aperture.<your-tailnet>.ts.net`.
 
-Aperture binds `127.0.0.1` inside the sidecar's network namespace, so only `tailscale serve` can reach it.
+The sidecar (`hostname: aperture`) has the fixed address `172.31.251.10` on `aperture_internal` and runs
+`tailscale serve` → `http://aperture:8080` ([`serve.json`](../deploy/compose/serve.json)). Aperture runs with
+`APERTURE_TRUSTED_PROXIES=172.31.251.10/32`: it accepts `Tailscale-User-Login` only when the TCP peer is the
+sidecar, and answers 401 to the same header from any other container. In the less isolated
+[`deploy/basic/`](../deploy/basic/README.md) layout, Aperture instead binds `127.0.0.1` inside the sidecar's network
+namespace, so only `tailscale serve` can reach it.
 
 ---
 
@@ -41,13 +49,13 @@ connector runs next to Aperture, dials out to your Pangolin server over WireGuar
 `http://aperture:8080`. After Pangolin SSO, Pangolin's Badger middleware adds `Remote-User`, `Remote-Email`,
 `Remote-Name` and `Remote-Role` headers, and strips any copies the client sent.
 
-Example: [`deploy/pangolin/docker-compose.yml`](../deploy/pangolin/docker-compose.yml).
+Overlay: [`deploy/compose/compose.pangolin.yml`](../deploy/compose/compose.pangolin.yml).
 
 1. **Site.** In the Pangolin dashboard go to *Sites → Add site → Newt*, and copy the endpoint, ID and secret into
-   `deploy/pangolin/.env` (start from `.env.example`).
+   `deploy/compose/.env` (start from `.env.example`).
 2. **Shared secret.** Run `openssl rand -hex 32` and put the result in `.env` as `APERTURE_PROXY_SECRET`.
-3. **Start.** Run `docker compose up -d` in `deploy/pangolin/`. Set `teslamate.name` to TeslaMate's network
-   (`docker network ls`). Newt gets the fixed address `172.31.250.2` on a private network shared only with Aperture.
+3. **Start.** In `deploy/compose/`, run `docker compose -f compose.yml -f compose.pangolin.yml up -d`. Newt gets
+   the fixed address `172.31.251.11` on `aperture_internal`, and Aperture trusts identity headers only from it.
 4. **Resource.** Go to *Resources → Add resource*:
    - HTTPS resource on e.g. `aperture.example.com`, using the newt site.
    - Target: method `http`, host `aperture`, port `8080`.
@@ -61,7 +69,7 @@ Aperture settings (`APERTURE_AUTH=pangolin`):
 
 | Variable | Meaning |
 |---|---|
-| `APERTURE_TRUSTED_PROXIES` | CIDRs allowed to send identity headers; matched against the **TCP peer** (newt). Example: `172.31.250.2/32` |
+| `APERTURE_TRUSTED_PROXIES` | CIDRs allowed to send identity headers; matched against the **TCP peer** (newt). Example: `172.31.251.11/32` |
 | `APERTURE_PROXY_SECRET` | ≥ 32 chars; must equal the custom header Pangolin adds. Compared in constant time |
 | `APERTURE_PROXY_SECRET_HEADER` | default `X-Aperture-Proxy-Secret` |
 | `APERTURE_PROXY_USER_HEADER` | override the identity header(s); default `Remote-Email,Remote-User` (the first non-empty one wins) |
@@ -83,10 +91,12 @@ Other SSO proxies (oauth2-proxy, Authelia, authentik and so on) can use `APERTUR
 hostname and adds a signed JWT (`Cf-Access-Jwt-Assertion` header and `CF_Authorization` cookie) to every request.
 Aperture verifies that JWT itself on every API request.
 
-Example: [`deploy/cloudflare/docker-compose.yml`](../deploy/cloudflare/docker-compose.yml).
+Overlay: [`deploy/compose/compose.cloudflare.yml`](../deploy/compose/compose.cloudflare.yml). Aperture fetches the
+signing keys through `aperture-egress`, so put your exact team domain (`your-team.cloudflareaccess.com`) in the proxy
+allowlist.
 
 1. **Tunnel.** In Zero Trust, go to *Networks → Tunnels → Create a tunnel → Cloudflared* and copy the token into
-   `deploy/cloudflare/.env` as `TUNNEL_TOKEN`.
+   `deploy/compose/.env` as `TUNNEL_TOKEN`.
 2. **Public hostname.** Add a public hostname to the tunnel: `aperture.example.com` → service `http://aperture:8080`.
 3. **Access application.** Go to *Access → Applications → Add an application → Self-hosted* and set the domain to
    `aperture.example.com`. Add an **Allow** policy that includes only you (e.g. *Emails* → `you@example.com`).
@@ -94,7 +104,7 @@ Example: [`deploy/cloudflare/docker-compose.yml`](../deploy/cloudflare/docker-co
    (AUD) Tag** into `APERTURE_CF_AUD`. Set `APERTURE_CF_TEAM_DOMAIN=your-team.cloudflareaccess.com`.
 5. Optionally, for defence in depth, turn on *Protect with Access* in the tunnel hostname's settings with the same AUD
    tag, so `cloudflared` also rejects requests without a valid token.
-6. Run `docker compose up -d` in `deploy/cloudflare/`, open `https://aperture.example.com` and sign in at Access.
+6. In `deploy/compose/`, run `docker compose -f compose.yml -f compose.cloudflare.yml up -d`, open `https://aperture.example.com` and sign in at Access.
 
 What Aperture checks for every request (`APERTURE_AUTH=cloudflare_access`):
 - The token comes from the `Cf-Access-Jwt-Assertion` header, falling back to the `CF_Authorization` cookie.
@@ -137,13 +147,13 @@ in your Cloudflare team, not just Aperture.
   secret. It uses the socket peer address; `X-Forwarded-For` is never used for this decision. It is only read for
   log lines, and only when the peer is already trusted.
 - **Use both protections.** The trusted-proxy check stops other containers from spoofing headers. The secret covers
-  Docker IP reuse and misconfigured networks. Keep Aperture and newt on their own small network, as in the example.
+  Docker IP reuse and misconfigured networks. In the default deployment newt and Aperture share only `aperture_internal`.
 - **Cloudflare mode verifies cryptographically,** so anything else that can reach port 8080 (e.g. other containers on
   the TeslaMate network) still needs a valid Access token for your AUD. Never trust a tunnel alone: Cloudflare's own
   docs say a tunnel doesn't validate tokens by itself.
 - **Defence in depth:** keep `APERTURE_ALLOWED_USERS` set to your own email(s), so a too-broad proxy policy still can't
   reach your car's data.
-- The `none` mode stays loopback-only and `tailscale` stays loopback-only unless `APERTURE_TRUSTED_PROXIES` names the tailscale sidecar (the header is then accepted only from that peer; see `deploy/hardened/`) or `APERTURE_ALLOW_NON_LOOPBACK` is set.
+- The `none` mode stays loopback-only and `tailscale` stays loopback-only unless `APERTURE_TRUSTED_PROXIES` names the tailscale sidecar (the header is then accepted only from that peer; see `deploy/compose/`) or `APERTURE_ALLOW_NON_LOOPBACK` is set.
   The SSO modes bind `0.0.0.0` inside the container on purpose and rely on the checks above instead.
 - Mutating requests still require `X-Aperture: 1` (CSRF), and the CSP stays `'self'`. SSO adds no third-party origins
   to the browser.

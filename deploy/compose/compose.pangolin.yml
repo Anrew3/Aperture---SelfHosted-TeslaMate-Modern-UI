@@ -1,0 +1,38 @@
+# Access overlay: Pangolin (newt). Use with compose.yml:
+#   docker compose -f compose.yml -f compose.pangolin.yml up -d
+#
+#   browser ──HTTPS──▶ Pangolin (SSO) ══WireGuard══▶ newt ──HTTP──▶ aperture:8080 on aperture_internal
+#
+# Pangolin resource: target http://aperture:8080, "Use Platform SSO" on, identity headers forwarded,
+# Proxy → Custom Headers `X-Aperture-Proxy-Secret: <APERTURE_PROXY_SECRET>`. No share links, PIN or
+# password auth (they carry no identity). Full guide: docs/ACCESS.md#pangolin
+#
+# Aperture trusts identity headers only when the TCP peer is newt's fixed address AND the shared
+# secret header matches (constant-time compare).
+
+services:
+  newt:
+    # Pin a version (or digest) you have tested, e.g. fosrl/newt:<x>.<y>.<z>
+    image: ${NEWT_IMAGE:-fosrl/newt:latest}
+    restart: unless-stopped
+    cap_drop: [NET_RAW]                            # userspace WireGuard; can't forge packets on aperture_internal
+    security_opt: [no-new-privileges:true]
+    environment:
+      PANGOLIN_ENDPOINT: ${PANGOLIN_ENDPOINT:?set PANGOLIN_ENDPOINT in .env}
+      NEWT_ID: ${NEWT_ID:?set NEWT_ID in .env}
+      NEWT_SECRET: ${NEWT_SECRET:?set NEWT_SECRET in .env}
+    networks:
+      aperture_newt: {}                            # its own route to your Pangolin server
+      aperture_internal:
+        ipv4_address: 172.31.251.11                # the only peer Aperture trusts
+
+  aperture:
+    environment:
+      APERTURE_AUTH: pangolin
+      APERTURE_TRUSTED_PROXIES: 172.31.251.11/32   # socket peer must be newt
+      APERTURE_PROXY_SECRET: ${APERTURE_PROXY_SECRET:?set APERTURE_PROXY_SECRET in .env}
+      APERTURE_LOGOUT_URL: ${APERTURE_LOGOUT_URL:-}
+
+networks:
+  aperture_newt:
+    name: aperture_newt
