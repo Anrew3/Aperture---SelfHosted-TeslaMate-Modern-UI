@@ -185,7 +185,7 @@ export const SECTIONS: SectionDef[] = [
       { id: 'internet', label: 'Internet Access', keywords: ['egress', 'offline', 'network'] },
       { id: 'controls', label: 'Vehicle Controls', keywords: ['commands', 'car control', 'teslamateapi'] },
       { id: 'encryption', label: 'Encryption', keywords: ['encryption', 'master key', 'age', 'secrets', 'at rest', 'keygen'] },
-      { id: 'location', label: 'Location sharing for Ion', keywords: ['coordinates', 'ai', 'privacy'] },
+      { id: 'location', label: 'Location sharing for Ion', keywords: ['coordinates', 'ai', 'privacy'], advanced: true },
       { id: 'vin', label: 'VIN masking', keywords: ['vin', 'privacy'], advanced: true },
       { id: 'fingerprint', label: 'Egress fingerprint', keywords: ['build', 'integrity', 'sha256'], advanced: true },
       { id: 'egress', label: 'Network destinations', keywords: ['egress', 'hosts', 'allowlist'], advanced: true },

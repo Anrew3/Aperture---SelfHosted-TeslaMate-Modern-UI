@@ -10689,7 +10689,7 @@
               "string",
               "null"
             ],
-            "description": "Write-only key for `provider` (or the current provider). Saved to `secrets.env`.",
+            "description": "Write-only key for `provider` (or the current provider). Saved to `secrets.age`.",
             "writeOnly": true,
             "maxLength": 512,
             "minLength": 1
@@ -12199,7 +12199,7 @@
               "string",
               "null"
             ],
-            "description": "Write-only. Saved to `secrets.env`, never returned.",
+            "description": "Write-only. Saved to `secrets.age`, never returned.",
             "writeOnly": true,
             "maxLength": 256,
             "minLength": 1
@@ -13043,6 +13043,48 @@
           }
         }
       },
+      "EncryptionStatus": {
+        "type": "object",
+        "description": "`encryption` in `GET /api/v1/security` (`EncryptionStatus` in docs/API.md).",
+        "required": [
+          "at_rest",
+          "master_key",
+          "scheme",
+          "plaintext_pending",
+          "ion_history",
+          "tesla_raw_json"
+        ],
+        "properties": {
+          "at_rest": {
+            "type": "boolean",
+            "description": "The master key is loaded: `secrets.age`, Ion history and raw Tesla JSON are encrypted."
+          },
+          "master_key": {
+            "type": "string",
+            "description": "The age identity at `APERTURE_MASTER_KEY_FILE`.",
+            "example": "present",
+            "pattern": "^(present|missing)$"
+          },
+          "scheme": {
+            "type": "string",
+            "description": "Secrets file format (age X25519).",
+            "example": "age",
+            "pattern": "^age$"
+          },
+          "plaintext_pending": {
+            "type": "boolean",
+            "description": "A legacy plaintext `secrets.env` is waiting for a master key."
+          },
+          "ion_history": {
+            "type": "boolean",
+            "description": "Ion conversations are stored (encrypted)."
+          },
+          "tesla_raw_json": {
+            "type": "boolean",
+            "description": "Raw Tesla charging-history JSON is stored (encrypted)."
+          }
+        }
+      },
       "EnergyBand": {
         "type": "object",
         "required": [
@@ -13481,7 +13523,7 @@
               "string",
               "null"
             ],
-            "description": "Write-only. Saved to `secrets.env`, never returned.",
+            "description": "Write-only. Saved to `secrets.age`, never returned.",
             "writeOnly": true,
             "maxLength": 256,
             "minLength": 1
@@ -14579,6 +14621,7 @@
         "type": "string",
         "enum": [
           "env",
+          "file",
           "settings"
         ]
       },
@@ -15494,7 +15537,7 @@
               "string",
               "null"
             ],
-            "description": "Write-only. Saved to `secrets.env`, never returned.",
+            "description": "Write-only. Saved to `secrets.age`, never returned.",
             "writeOnly": true,
             "maxLength": 2048,
             "minLength": 1
@@ -15510,7 +15553,7 @@
               "string",
               "null"
             ],
-            "description": "Write-only. Saved to `secrets.env`, never returned.",
+            "description": "Write-only. Saved to `secrets.age`, never returned.",
             "writeOnly": true,
             "maxLength": 512,
             "minLength": 1
@@ -17708,6 +17751,7 @@
           "locked",
           "effective",
           "car_control",
+          "encryption",
           "view_only",
           "view_only_locked"
         ],
@@ -17735,6 +17779,10 @@
               "string",
               "null"
             ]
+          },
+          "encryption": {
+            "$ref": "#/components/schemas/EncryptionStatus",
+            "description": "`EncryptionStatus` (docs/API.md \"Secrets & encryption\")."
           },
           "view_only": {
             "type": "boolean",

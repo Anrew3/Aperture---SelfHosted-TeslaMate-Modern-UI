@@ -131,7 +131,6 @@ export function PrivacySection({ advanced = false }: { advanced?: boolean }) {
       <ViewOnlyFieldset className="space-y-7">
         <UltraSecureGroup />
         <EncryptionGroup />
-        <PrivacyGroup />
       </ViewOnlyFieldset>
     </>
   )
@@ -261,6 +260,9 @@ function PrivacyAdvanced() {
   const e = health.data?.egress
   return (
     <>
+      <ViewOnlyFieldset>
+        <PrivacyGroup />
+      </ViewOnlyFieldset>
       <SettingsGroup
         title="Network"
         footer={

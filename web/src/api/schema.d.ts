@@ -1448,7 +1448,7 @@ export interface components {
             monthly_cap_usd?: number | null;
             share_precise_locations?: boolean | null;
             mcp_enabled?: boolean | null;
-            /** @description Write-only key for `provider` (or the current provider). Saved to `secrets.env`. */
+            /** @description Write-only key for `provider` (or the current provider). Saved to `secrets.age`. */
             api_key?: string | null;
             clear_key?: boolean | null;
         };
@@ -1862,7 +1862,7 @@ export interface components {
             enabled?: boolean | null;
             mode?: components["schemas"]["Mode"] | null;
             use_member_rate?: boolean | null;
-            /** @description Write-only. Saved to `secrets.env`, never returned. */
+            /** @description Write-only. Saved to `secrets.age`, never returned. */
             api_key?: string | null;
             clear_key?: boolean | null;
         };
@@ -2097,6 +2097,27 @@ export interface components {
             history_from?: string | null;
             latest?: components["schemas"]["WeekPrice"] | null;
         };
+        /** @description `encryption` in `GET /api/v1/security` (`EncryptionStatus` in docs/API.md). */
+        EncryptionStatus: {
+            /** @description The master key is loaded: `secrets.age`, Ion history and raw Tesla JSON are encrypted. */
+            at_rest: boolean;
+            /**
+             * @description The age identity at `APERTURE_MASTER_KEY_FILE`.
+             * @example present
+             */
+            master_key: string;
+            /**
+             * @description Secrets file format (age X25519).
+             * @example age
+             */
+            scheme: string;
+            /** @description A legacy plaintext `secrets.env` is waiting for a master key. */
+            plaintext_pending: boolean;
+            /** @description Ion conversations are stored (encrypted). */
+            ion_history: boolean;
+            /** @description Raw Tesla charging-history JSON is stored (encrypted). */
+            tesla_raw_json: boolean;
+        };
         EnergyBand: {
             /** Format: double */
             p10: number;
@@ -2213,7 +2234,7 @@ export interface components {
         /** @enum {string} */
         FuelGrade: "regular" | "premium";
         FuelInput: {
-            /** @description Write-only. Saved to `secrets.env`, never returned. */
+            /** @description Write-only. Saved to `secrets.age`, never returned. */
             eia_api_key?: string | null;
             clear_eia_key?: boolean | null;
         };
@@ -2524,7 +2545,7 @@ export interface components {
             }[];
         };
         /** @enum {string} */
-        KeySource: "env" | "settings";
+        KeySource: "env" | "file" | "settings";
         Last30d: {
             /** Format: double */
             distance_km: number;
@@ -2757,10 +2778,10 @@ export interface components {
             events?: components["schemas"]["EventTogglesPatch"] | null;
             /** Format: double */
             unplugged_below_pct?: number | null;
-            /** @description Write-only. Saved to `secrets.env`, never returned. */
+            /** @description Write-only. Saved to `secrets.age`, never returned. */
             url?: string | null;
             clear_url?: boolean | null;
-            /** @description Write-only. Saved to `secrets.env`, never returned. */
+            /** @description Write-only. Saved to `secrets.age`, never returned. */
             token?: string | null;
             clear_token?: boolean | null;
         };
@@ -3380,6 +3401,8 @@ export interface components {
             effective: components["schemas"]["SecurityEffective"];
             car_control: string;
             car_control_reason?: string | null;
+            /** @description `EncryptionStatus` (docs/API.md "Secrets & encryption"). */
+            encryption: components["schemas"]["EncryptionStatus"];
             /** @description View-only mode in effect (the stored switch, or forced by APERTURE_VIEW_ONLY). */
             view_only: boolean;
             /** @description APERTURE_VIEW_ONLY=on: View-only mode can't be turned off (PUT /security does not exist). */

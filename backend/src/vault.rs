@@ -250,13 +250,21 @@ pub fn is_envelope_json(v: &Value) -> bool {
 }
 
 /// `encryption` in `GET /api/v1/security` (`EncryptionStatus` in docs/API.md).
-#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq, utoipa::ToSchema)]
 pub struct EncryptionStatus {
+    /// The master key is loaded: `secrets.age`, Ion history and raw Tesla JSON are encrypted.
     pub at_rest: bool,
+    /// The age identity at `APERTURE_MASTER_KEY_FILE`.
+    #[schema(pattern = "^(present|missing)$", example = "present")]
     pub master_key: &'static str,
+    /// Secrets file format (age X25519).
+    #[schema(pattern = "^age$", example = "age")]
     pub scheme: &'static str,
+    /// A legacy plaintext `secrets.env` is waiting for a master key.
     pub plaintext_pending: bool,
+    /// Ion conversations are stored (encrypted).
     pub ion_history: bool,
+    /// Raw Tesla charging-history JSON is stored (encrypted).
     pub tesla_raw_json: bool,
 }
 
