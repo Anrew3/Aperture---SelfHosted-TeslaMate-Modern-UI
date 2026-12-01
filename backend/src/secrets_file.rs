@@ -106,31 +106,9 @@ pub fn validate_notify_url(v: &str) -> Result<(), SecretsError> {
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':')) {
         return Err(SecretsError::Invalid("the URL has no valid host"));
     }
-    if !is_internal_host(host) {
-        return Err(SecretsError::Invalid(EGRESS_BLOCKED_MSG));
-    }
+    // Where it may point (private Docker network only) is the egress guard's job:
+    // `egress::validate_internal_url` at save time, `egress::internal` at connect time.
     Ok(())
-}
-
-/// Message for a notification URL outside the private network (API code `egress_blocked`).
-pub const EGRESS_BLOCKED_MSG: &str =
-    "notifications may only go to a service on your private Docker network (e.g. http://ntfy/aperture), not the public internet";
-
-/// Save-time egress rule for notification targets (the connect-time guard
-/// re-checks resolved addresses): a single-label Docker service name, a private
-/// DNS suffix, or an RFC 1918 / ULA IP literal. Loopback and public names are refused.
-pub fn is_internal_host(host: &str) -> bool {
-    let h = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => v4.is_private(),
-            std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
-        };
-    }
-    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") {
-        return false;
-    }
-    !h.contains('.') || [".internal", ".local", ".lan", ".home.arpa"].iter().any(|s| h.ends_with(s))
 }
 
 /// Host (and port) of a notification URL, for display only: never the path,
@@ -434,19 +412,6 @@ mod tests {
         ] {
             assert!(validate_notify_url(bad).is_err(), "{bad}");
         }
-        // Egress rule: public internet, loopback and link-local are refused.
-        for public in [
-            "https://ntfy.sh/topic",
-            "https://hooks.example.com/x",
-            "http://8.8.8.8/x",
-            "http://127.0.0.1:8080/x",
-            "http://localhost/x",
-            "http://169.254.169.254/latest",
-            "http://[2001:db8::1]/x",
-            "http://[::1]/x",
-        ] {
-            assert_eq!(validate_notify_url(public), Err(SecretsError::Invalid(EGRESS_BLOCKED_MSG)), "{public}");
-        }
         assert_eq!(url_host("http://ntfy:8080/secret?x"), Some("ntfy:8080".into()));
         assert!(validate_notify_token("tk_abcdefgh12345").is_ok());
         assert!(validate_notify_token("short").is_err());
@@ -455,8 +420,6 @@ mod tests {
         let s = SecretsFile::open(dir.path());
         s.set(NOTIFY_URL, Some("http://ntfy/topic-abc")).unwrap();
         s.set(NOTIFY_TOKEN, Some("tk_abcdefgh12345")).unwrap();
-        // A public URL placed in the file by hand is ignored on load.
-        assert!(s.set(NOTIFY_URL, Some("https://ntfy.sh/topic-abc")).is_err());
         let s2 = SecretsFile::open(dir.path());
         assert_eq!(s2.get(NOTIFY_URL).unwrap().expose(), "http://ntfy/topic-abc");
         assert_eq!(s2.get(NOTIFY_TOKEN).unwrap().last4(), "2345");

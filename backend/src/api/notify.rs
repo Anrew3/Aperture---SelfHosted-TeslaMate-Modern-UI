@@ -8,9 +8,10 @@ use serde::Serialize;
 use super::ApiJson;
 use crate::{
     dcfc::KeySource,
+    egress::{self, Purpose},
     error::{ApiResult, AppError},
     notify::{self, DeliverError, EventToggles, Notification, NotifyEvent, NotifySettings, NotifySettingsPatch, Provider},
-    secrets_file::{EGRESS_BLOCKED_MSG, NOTIFY_TOKEN, NOTIFY_URL, SecretsError, url_host},
+    secrets_file::{NOTIFY_TOKEN, NOTIFY_URL, SecretsError, url_host},
     state::AppState,
     time::Ts,
 };
@@ -87,7 +88,6 @@ async fn write_secret(st: &AppState, key: &'static str, value: Option<String>, e
             "state_not_writable",
             format!("Mount a volume at {} to save this from Settings, or set {key}", st.cfg.state_dir.display()),
         )),
-        Err(SecretsError::Invalid(m)) if m == EGRESS_BLOCKED_MSG => Err(AppError::new(StatusCode::BAD_REQUEST, "egress_blocked", m)),
         Err(SecretsError::Invalid(m)) => Err(AppError::bad_request(m)),
     }
 }
@@ -98,6 +98,12 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<Notify
     let had_url = notify::resolve_url(&st.cfg, &st.secrets).is_some();
     if p.url.is_some() || p.clear_url == Some(true) {
         let v = p.url.as_deref().map(str::trim).map(str::to_string);
+        if let Some(u) = &v {
+            // Syntax (secrets.env-safe, no user-info) first, then the egress policy:
+            // it must resolve to a private Docker-network address (400 `egress_blocked`).
+            crate::secrets_file::validate_notify_url(u).map_err(|e| AppError::bad_request(e.to_string()))?;
+            egress::validate_internal_url(Purpose::Notifications, u).await?;
+        }
         write_secret(&st, NOTIFY_URL, v, st.cfg.notify_url.is_some()).await?;
         tracing::info!(action = if p.url.is_some() { "saved" } else { "cleared" }, "notification URL updated in secrets.env");
         // Saving the first URL turns notifications on unless told otherwise.

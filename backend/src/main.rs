@@ -59,6 +59,7 @@ async fn main() -> anyhow::Result<()> {
     let bind = cfg.bind;
     let state = AppState::new(cfg, pool.clone(), live, kv);
     aperture::egress::log_startup(&state);
+    aperture::notify::log_egress_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
         tokio::spawn(async move { cf.jwks.refresh().await });

@@ -237,37 +237,36 @@ async fn notification_settings_never_leak_the_target() {
     assert_eq!(v["events"]["charge_complete"], true);
 
     // Egress rule: public internet targets are refused.
-    let (s, e) = call(&app, Method::PUT, "/api/v1/integrations/notifications", Some(json!({"url": "https://ntfy.sh/my-topic"}))).await;
+    let (s, e) = call(&app, Method::PUT, "/api/v1/integrations/notifications", Some(json!({"url": "https://8.8.8.8/my-topic"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(e["error"]["code"], "egress_blocked");
-    let (s, _) = call(&app, Method::PUT, "/api/v1/integrations/notifications", Some(json!({"url": "http://127.0.0.1/t"}))).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(!e.to_string().contains("my-topic"));
+    let (s, e) = call(&app, Method::PUT, "/api/v1/integrations/notifications", Some(json!({"url": "http://169.254.169.254/t"}))).await;
+    assert_eq!((s, e["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("egress_blocked")));
+    let (s, e) = call(&app, Method::PUT, "/api/v1/integrations/notifications", Some(json!({"url": "http://user:pw@10.0.0.7/t"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
 
     let (s, v) = call(
         &app,
         Method::PUT,
         "/api/v1/integrations/notifications",
-        Some(json!({"url": "http://ntfy/hidden-topic-name", "token": "tk_xxxxxxxxxxxx", "events": {"sentry_triggered": false}})),
+        Some(json!({"url": "http://10.0.0.7:8080/hidden-topic-name", "token": "tk_xxxxxxxxxxxx", "events": {"sentry_triggered": false}})),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let text = v.to_string();
     assert!(!text.contains("hidden-topic-name") && !text.contains("tk_xxxxxxxxxxxx"), "{text}");
-    assert_eq!(v["target"]["host"], "ntfy");
+    assert_eq!(v["target"]["host"], "10.0.0.7:8080");
     assert_eq!(v["target"]["source"], "settings");
     assert_eq!(v["token"]["last4"], "xxxx");
     assert_eq!(v["enabled"], true, "saving the first URL enables notifications");
     assert_eq!(v["events"]["sentry_triggered"], false);
     let file = std::fs::read_to_string(dir.path().join("secrets.env")).unwrap();
-    assert!(file.contains("APERTURE_NOTIFY_URL=http://ntfy/hidden-topic-name"));
+    assert!(file.contains("APERTURE_NOTIFY_URL=http://10.0.0.7:8080/hidden-topic-name"));
 
-    // The test button tries to deliver; `ntfy` does not resolve here → 502 without the URL in the message.
-    let (s, e) = call(&app, Method::POST, "/api/v1/integrations/notifications/test", None).await;
-    assert_eq!(s, StatusCode::BAD_GATEWAY, "{e}");
-    assert_eq!(e["error"]["code"], "notify_failed");
-    assert!(!e.to_string().contains("hidden-topic-name"));
-    let v = get(&app, "/api/v1/integrations/notifications").await;
-    assert!(v["last_error"].is_string() && !v.to_string().contains("hidden-topic-name"));
+    // Notifications are listed as an internal egress purpose while a URL is configured.
+    let h = get(&app, "/api/v1/health").await;
+    assert!(h["egress"]["internal"].as_array().unwrap().iter().any(|p| p == "notifications"), "{h}");
 
     let (s, v) = call(&app, Method::PUT, "/api/v1/integrations/notifications", Some(json!({"clear_url": true, "clear_token": true}))).await;
     assert_eq!(s, StatusCode::OK);
@@ -306,6 +305,11 @@ async fn sender_formats_ntfy_and_webhook() {
     };
     // The sender itself is not the policy gate (save-time validation + egress guard are), so a loopback mock works here.
     let sender = Sender::new();
+    // A public target is refused by the egress client before any connection; the error never echoes the URL.
+    let public = sender.send(Provider::Ntfy, &Secret::new("https://8.8.8.8/secret-topic"), None, &n).await.unwrap_err();
+    assert!(matches!(public, aperture::notify::SendError::Blocked(_)), "{public:?}");
+    assert!(!public.to_string().contains("secret-topic"));
+    aperture::egress::testing::allow_loopback();
     let url = Secret::new(format!("http://{addr}/topic"));
     let token = Secret::new("tk_xxxxxxxxxxxx");
     assert_eq!(sender.send(Provider::Ntfy, &url, Some(&token), &n).await, Ok(200));

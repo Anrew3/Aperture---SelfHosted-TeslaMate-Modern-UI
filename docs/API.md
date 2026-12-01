@@ -460,10 +460,11 @@ interface CommandLogEntry {
     (source `settings`); optional token `APERTURE_NOTIFY_TOKEN` likewise (sent as `Authorization: Bearer …`). Neither is ever
     stored in the database, returned (only the URL host and the token's last 4), or logged. URLs are `http://` or
     `https://`, ≤ 512 chars, no user-info, whitespace, quotes, `$`, `\` or backticks.
-  - Save-time egress check (PUT → 400 `egress_blocked`; an env value fails startup; a file value is ignored): the host must
-    be a single-label Docker service name (`http://ntfy/aperture`), end in `.internal` / `.local` / `.lan` / `.home.arpa`,
-    or be an RFC 1918 / ULA (`fc00::/7`) IP literal. Public names, loopback and link-local addresses are refused. The
-    connect-time guard (`backend/src/egress.rs`, `internal(Purpose::Notifications)`) re-checks resolved addresses.
+  - Save-time egress check: `egress::validate_internal_url(Purpose::Notifications, url)` — the URL must resolve from
+    Aperture's container to a private Docker-network address (e.g. `http://ntfy/aperture`), else PUT → 400
+    `egress_blocked`. Every send uses `egress::internal(Purpose::Notifications)`, which re-checks resolved addresses at
+    connect time (so env / `secrets.env` values are covered too). While a URL is configured, `Health.egress.internal`
+    lists `notifications`.
   - Only the backend calls the configured URL (the browser never does), only when `enabled` and a URL is set (the test
     button needs a URL, not `enabled`); no redirects, no proxy (5 s connect / 10 s total timeout). `ntfy`: `POST <url>` with the message
     as the body and `Title`, `Tags`, `Priority` headers. `webhook`: `POST <url>` with JSON

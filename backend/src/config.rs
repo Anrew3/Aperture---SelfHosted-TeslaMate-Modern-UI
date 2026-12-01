@@ -688,8 +688,6 @@ mod tests {
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("secret-topic") && !dbg.contains("tk_testtoken123"));
         assert!(cfg(&[("APERTURE_NOTIFY_URL", "ftp://ntfy/t")]).is_err());
-        // Egress rule: public targets are refused at startup too.
-        assert!(cfg(&[("APERTURE_NOTIFY_URL", "https://ntfy.sh/t")]).is_err());
         assert!(cfg(&[("APERTURE_NOTIFY_TOKEN", "a b")]).is_err());
     }
 
