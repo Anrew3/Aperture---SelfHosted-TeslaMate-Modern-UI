@@ -255,7 +255,7 @@ interface VampireDrain {
   rates: { asleep_w: number | null; awake_w: number | null }; // fitted mean drain power asleep vs awake (sentry, climate)
   periods: IdlePeriod[];                  // newest first, ≤ 200
 }
-// "Where did my kWh go"
+// Energy breakdown: driving, charging losses and standby
 interface EnergyBreakdown {
   car_id: number; from: ISO | null; to: ISO | null;
   charged_kwh: number;        // from chargers: Σ energy_used (energy_added when unknown)

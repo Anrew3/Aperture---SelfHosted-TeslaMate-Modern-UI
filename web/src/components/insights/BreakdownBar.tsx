@@ -10,7 +10,7 @@ export const SEGMENT_COLORS: Record<BreakdownKey, string> = {
   other: 'color-mix(in oklab, var(--fg-subtle) 35%, transparent)',
 }
 
-/** "Where did my kWh go": one horizontal stacked bar plus a legend with kWh and share. */
+/** Energy breakdown: one horizontal stacked bar plus a legend with kWh and share. */
 export function BreakdownBar({ data }: { data: EnergyBreakdown }) {
   const segs = breakdownSegments(data)
   if (!segs.length) return <div className="text-sm text-muted">No energy recorded in this range.</div>

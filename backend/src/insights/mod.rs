@@ -1,5 +1,5 @@
-//! Insights pack (PLAN.md §5c): battery health, vampire drain, "where did my
-//! kWh go", trips, CO₂ and savings, and the monthly/yearly recap.
+//! Insights pack (PLAN.md §5c): battery health, vampire drain, energy
+//! breakdown, trips, CO₂ and savings, and the monthly/yearly recap.
 //!
 //! Everything here is read-only math over TeslaMate's tables, with no egress.
 //! The public `async fn`s below are the **service API**: plain functions taking a
@@ -119,7 +119,7 @@ pub async fn vampire_drain(pool: &PgPool, car_id: i64, w: Window) -> Result<vamp
     })
 }
 
-/// "Where did my kWh go": charging losses, driving, idle asleep/awake, other.
+/// Energy breakdown: charging losses, driving, idle asleep/awake, other.
 pub async fn energy_breakdown(pool: &PgPool, car_id: i64, w: Window) -> Result<vampire::EnergyBreakdown, sqlx::Error> {
     let x = idle_data(pool, car_id, w).await?;
     Ok(vampire::breakdown(car_id, w, &x.charges, x.driving_kwh, &x.periods, x.rates))

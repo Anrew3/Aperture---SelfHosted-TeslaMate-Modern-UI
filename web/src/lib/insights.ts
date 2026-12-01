@@ -144,7 +144,7 @@ export const BREAKDOWN_LABELS: Record<BreakdownKey, string> = {
   other: 'Other',
 }
 
-/** "Where did my kWh go": positive segments that add up to the wall energy (charged_kwh, when consistent). */
+/** Energy breakdown: positive segments that add up to the wall energy (charged_kwh, when consistent). */
 export function breakdownSegments(b: EnergyBreakdown): BreakdownSegment[] {
   const raw: [BreakdownKey, number][] = [
     ['driving', b.driving_kwh],

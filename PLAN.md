@@ -217,7 +217,7 @@ serialisable types), so the axum handlers and the AI agent / MCP read tools shar
 |---|---|
 | **Battery health** | Per finished charge with end SoC ≥ 50 %: rated range at 100 % = end range / SoC × 100 (last sample's `usable_battery_level` preferred), × `cars.efficiency` = capacity. Monthly medians; baseline = best of the first 3 months; health = recent 3 months / baseline |
 | **Vampire drain** | Idle periods = gaps ≥ 1 h between drives/charges; range/SoC lost per day; asleep share from `states`; a 2-variable non-negative least-squares fit gives mean drain power asleep vs awake (sentry, climate) |
-| **Where did my kWh go** | Charged (wall) → charging losses (used − added), driving, idle asleep/awake, other |
+| **Energy breakdown** | Charged (wall) → charging losses (used − added), driving, idle asleep/awake, other |
 | **Trips** | Consecutive drives with gaps < `trip_gap_hours` (default 4 h), qualifying with a DC charge or > `trip_min_km` (default 150 km); combined route (positions by `drive_id`, streamed and strided), distance, energy, cost, stops |
 | **Recap** | Month report (printable) and year "Wrapped": totals, top places, longest trip/drive, most efficient drive, CO₂ and savings |
 | **CO₂ & savings** | Static settings only: grid g CO₂/kWh, petrol L/100 km and price per litre; petrol 2.31 kg CO₂/L |

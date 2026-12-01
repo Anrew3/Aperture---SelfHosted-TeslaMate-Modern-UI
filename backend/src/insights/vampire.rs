@@ -1,4 +1,4 @@
-//! Vampire drain: range lost while parked, and "where did my kWh go".
+//! Vampire drain: range lost while parked, and the energy breakdown.
 //!
 //! Idle periods are the gaps of at least [`MIN_IDLE_HOURS`] between the end of one
 //! drive/charge and the start of the next. What the car lost in between (rated range
@@ -298,7 +298,7 @@ pub fn grid_kwh(added: Option<f64>, used: Option<f64>) -> f64 {
     used.filter(|u| *u > 0.0).or(added).unwrap_or(0.0).max(0.0)
 }
 
-/// "Where did my kWh go". Idle drain is split asleep/awake with the fitted rates
+/// Energy breakdown. Idle drain is split asleep/awake with the fitted rates
 /// (by time when no fit is available).
 pub fn breakdown(
     car_id: i64,

@@ -54,7 +54,7 @@ function EnergyPage() {
       </section>
 
       <section className="space-y-5">
-        <SectionTitle title="Where did my kWh go" subtitle={energy.data ? `${num(energy.data.charged_kwh)} kWh drawn from chargers, ${num(energy.data.added_kwh)} kWh into the battery` : undefined} />
+        <SectionTitle title="Energy breakdown" subtitle="Driving, charging losses and standby, for the selected period." />
         <Card data-reveal>
           <CardBody className="py-7">
             {energy.isError ? (
