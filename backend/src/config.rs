@@ -258,47 +258,103 @@ impl fmt::Debug for TmapiConfig {
     }
 }
 
+/// Which input a [`TmapiError`] is about (env variable or UI field).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TmapiField {
+    Url,
+    Auth,
+    User,
+    Token,
+}
+
+impl TmapiField {
+    /// The environment variable for this input.
+    pub fn env_var(self) -> &'static str {
+        match self {
+            TmapiField::Url => "APERTURE_TMAPI_URL",
+            TmapiField::Auth => "APERTURE_TMAPI_AUTH",
+            TmapiField::User => "APERTURE_TMAPI_USER",
+            TmapiField::Token => "APERTURE_TMAPI_TOKEN",
+        }
+    }
+}
+
+/// A TeslaMateApi config that failed validation. The message never echoes the token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TmapiError {
+    pub field: TmapiField,
+    pub message: String,
+}
+
+impl fmt::Display for TmapiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for TmapiError {}
+
+fn tmapi_err(field: TmapiField, message: impl Into<String>) -> TmapiError {
+    TmapiError { field, message: message.into() }
+}
+
+impl TmapiConfig {
+    /// Validates a TeslaMateApi config: the one set of rules for `APERTURE_TMAPI_*` (env) and
+    /// for a config saved in the UI (`PUT /api/v1/mirror/config`).
+    /// * `url`: `https://<instance>.api.myteslamate.com` (port 443) or `http(s)://` elsewhere
+    ///   (a self-hosted TeslaMateApi; its address is checked by the egress guard); base URL only
+    ///   (no credentials, path, query or fragment);
+    /// * `auth`: `basic` (default) or `bearer`;
+    /// * `user` (basic): default = the instance label of a MyTeslaMate host, else required; no `:`;
+    /// * `token`: at least 8 characters, no whitespace or control characters.
+    pub fn parse(url: &str, auth: Option<&str>, user: Option<String>, token: String) -> Result<Self, TmapiError> {
+        use TmapiField::{Auth, Token, Url, User};
+        let url = url::Url::parse(url.trim_end_matches('/')).map_err(|_| tmapi_err(Url, "the URL is not valid"))?;
+        if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+            return Err(tmapi_err(Url, "the URL must not contain credentials, a query or a fragment (enter the user and password separately)"));
+        }
+        if !matches!(url.path(), "" | "/") {
+            return Err(tmapi_err(Url, "the URL must be the base URL only (no path), e.g. https://your-instance.api.myteslamate.com"));
+        }
+        let host = url.host_str().ok_or_else(|| tmapi_err(Url, "the URL has no host"))?.to_ascii_lowercase();
+        let external = crate::egress::is_tmapi_external_host(&host);
+        if external {
+            crate::egress::validate_tmapi_host(&host).map_err(|e| tmapi_err(Url, e))?;
+            if url.scheme() != "https" || url.port().is_some_and(|p| p != 443) {
+                return Err(tmapi_err(Url, "MyTeslaMate must be https:// on port 443"));
+            }
+        } else if !matches!(url.scheme(), "http" | "https") {
+            return Err(tmapi_err(Url, "the URL must be http(s)://"));
+        }
+        let auth = match auth.unwrap_or("basic") {
+            "basic" => TmapiAuth::Basic,
+            "bearer" => TmapiAuth::Bearer,
+            _ => return Err(tmapi_err(Auth, "the sign-in method must be basic or bearer")),
+        };
+        let user = match (auth, user) {
+            (TmapiAuth::Basic, Some(u)) => Some(u),
+            (TmapiAuth::Basic, None) if external => host.split('.').next().map(String::from),
+            (TmapiAuth::Basic, None) => return Err(tmapi_err(User, "Basic Auth needs a user name for a self-hosted TeslaMateApi")),
+            (TmapiAuth::Bearer, _) => None,
+        };
+        if user.as_deref().is_some_and(|u| u.contains(':')) {
+            return Err(tmapi_err(User, "the user name must not contain ':'"));
+        }
+        if token.len() < 8 || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(tmapi_err(Token, "the password/token looks invalid (at least 8 characters, no spaces)"));
+        }
+        let base_url = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default())
+            + &url.port().map(|p| format!(":{p}")).unwrap_or_default();
+        Ok(TmapiConfig { base_url, host, external, auth, user, token: crate::secrets_file::Secret::new(token) })
+    }
+}
+
 /// Parses the `APERTURE_TMAPI_*` variables (only read when `APERTURE_SOURCE=teslamateapi`).
 fn parse_tmapi(get: &impl Fn(&str) -> Option<String>) -> anyhow::Result<TmapiConfig> {
-    let raw = get("APERTURE_TMAPI_URL").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_URL")?;
-    let url = url::Url::parse(raw.trim_end_matches('/')).context("APERTURE_TMAPI_URL is not a valid URL")?;
-    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
-        bail!("APERTURE_TMAPI_URL must not contain credentials, a query or a fragment (use APERTURE_TMAPI_USER/TOKEN)");
-    }
-    if !matches!(url.path(), "" | "/") {
-        bail!("APERTURE_TMAPI_URL must be the base URL only (no path), e.g. https://your-instance.api.myteslamate.com");
-    }
-    let host = url.host_str().context("APERTURE_TMAPI_URL has no host")?.to_ascii_lowercase();
-    let external = crate::egress::is_tmapi_external_host(&host);
-    if external {
-        crate::egress::validate_tmapi_host(&host).map_err(|e| anyhow::anyhow!("APERTURE_TMAPI_URL: {e}"))?;
-        if url.scheme() != "https" || url.port().is_some_and(|p| p != 443) {
-            bail!("APERTURE_TMAPI_URL: MyTeslaMate must be https:// on port 443");
-        }
-    } else if !matches!(url.scheme(), "http" | "https") {
-        bail!("APERTURE_TMAPI_URL must be http(s)://");
-    }
-    let auth = match get("APERTURE_TMAPI_AUTH").as_deref().unwrap_or("basic") {
-        "basic" => TmapiAuth::Basic,
-        "bearer" => TmapiAuth::Bearer,
-        other => bail!("APERTURE_TMAPI_AUTH must be basic or bearer (got {other:?})"),
-    };
-    let user = match (auth, get("APERTURE_TMAPI_USER")) {
-        (TmapiAuth::Basic, Some(u)) => Some(u),
-        (TmapiAuth::Basic, None) if external => host.split('.').next().map(String::from),
-        (TmapiAuth::Basic, None) => bail!("APERTURE_TMAPI_AUTH=basic requires APERTURE_TMAPI_USER for a self-hosted TeslaMateApi"),
-        (TmapiAuth::Bearer, _) => None,
-    };
-    if user.as_deref().is_some_and(|u| u.contains(':')) {
-        bail!("APERTURE_TMAPI_USER must not contain ':'");
-    }
+    let url = get("APERTURE_TMAPI_URL").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_URL")?;
     let token = get("APERTURE_TMAPI_TOKEN").context("APERTURE_SOURCE=teslamateapi requires APERTURE_TMAPI_TOKEN (or _FILE)")?;
-    if token.len() < 8 || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        bail!("APERTURE_TMAPI_TOKEN looks invalid (at least 8 characters, no spaces)");
-    }
-    let base_url = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default())
-        + &url.port().map(|p| format!(":{p}")).unwrap_or_default();
-    Ok(TmapiConfig { base_url, host, external, auth, user, token: crate::secrets_file::Secret::new(token) })
+    TmapiConfig::parse(&url, get("APERTURE_TMAPI_AUTH").as_deref(), get("APERTURE_TMAPI_USER"), token)
+        .map_err(|e| anyhow::anyhow!("{}: {}", e.field.env_var(), e.message))
 }
 
 /// Per-client rate limits (tower_governor, GCRA). `None` = that limit is off.
@@ -394,7 +450,7 @@ pub const SECRET_VARS: &[&str] = &[
     "APERTURE_DB_PASS",
     "MQTT_PASSWORD",
     "TESLAMATEAPI_TOKEN",
-    "APERTURE_TMAPI_TOKEN",
+    crate::secrets_file::TMAPI_TOKEN,
     crate::secrets_file::ANTHROPIC_API_KEY,
     crate::secrets_file::OPENAI_API_KEY,
     crate::secrets_file::GEMINI_API_KEY,
