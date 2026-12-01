@@ -331,6 +331,62 @@ interface NotificationSettings {
 // PUT body (all optional): { enabled, provider, events: Partial<Record<NotifyEvent, boolean>>, unplugged_below_pct,
 //   url /* write-only */, clear_url: true, token /* write-only */, clear_token: true }
 interface NotificationTestResult { ok: true; status: number /* upstream HTTP status */ }
+
+// ---- "Ask Aperture" AI assistant + MCP server (PLAN.md §5c). Money in USD.
+type AiModel = "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5";
+type AiEffort = "low" | "medium" | "high";
+interface AiModelInfo { id: AiModel; label: string; input_usd_per_mtok: number; output_usd_per_mtok: number }
+interface AiUsage {
+  month: string /* "2026-11" (UTC) */; spent_usd: number; cap_usd: number; remaining_usd: number;
+  requests: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+}
+interface AiSettings {
+  enabled: boolean; model: AiModel /* default claude-opus-5-5 */; effort: AiEffort /* default medium */;
+  monthly_cap_usd: number /* 0..1000, default 10; 0 blocks every call */;
+  share_precise_locations: boolean /* default false: coordinates rounded to ~1 km, addresses reduced to the city */;
+  mcp_enabled: boolean /* default false: /mcp answers 404 */;
+  key: { configured: boolean; source: "env" | "settings" | null; last4: string | null; writable: boolean; state_dir: string };
+  usage: AiUsage; models: AiModelInfo[];
+}
+// PUT body (all optional): { enabled, model, effort, monthly_cap_usd, share_precise_locations, mcp_enabled,
+//                            api_key /* write-only, sk-ant-… */, clear_key: true }
+
+interface AiConversation { id: string; title: string; car_id: number | null; model: string; spent_usd: number; created_at: ISO; updated_at: ISO }
+interface AiToolActivity { id: string; name: string; label: string; ok: boolean | null /* null while running */ }
+interface AiMessage {
+  id: string /* turn id + role */; role: "user" | "assistant"; text: string;
+  tools: AiToolActivity[]; proposals: AiProposal[]; created_at: ISO;
+  stop_reason: "end_turn" | "max_tokens" | "iteration_limit" | "spend_cap" | null;
+}
+interface AiConversationDetail { conversation: AiConversation; messages: AiMessage[] }
+
+type AiProposalKind = "charge_cost" | "geofence_create" | "geofence_update" | "geofence_delete" | "dcfc_accept" | "departure_plan";
+type AiProposalStatus = "pending" | "applied" | "dismissed" | "undone" | "expired";
+interface AiProposal {
+  id: string; kind: AiProposalKind; status: AiProposalStatus;
+  title: string /* "Set charge cost" */; summary: string /* one human sentence */; reason: string | null /* the model's why */;
+  before: Record<string, unknown> | null; after: Record<string, unknown> | null /* flat field → value maps for the diff */;
+  target: { type: "charge" | "geofence" | "car"; id: number | null };
+  undoable: boolean /* applied and the feature supports undo */;
+  source: "chat" | "mcp"; source_label: string /* "Ask Aperture" | MCP client name */;
+  conversation_id: string | null; error: string | null;
+  created_at: ISO; applied_at: ISO | null; expires_at: ISO /* created + 7 days */;
+}
+interface AiAuditEntry { id: number; at: ISO; actor: string | null; action: "propose" | "apply" | "undo" | "dismiss"; proposal_id: string | null; kind: string | null; summary: string | null }
+
+interface McpClient { id: string; name: string; token_prefix: string /* "apmcp_1a2b3c4d" */; created_at: ISO; last_used_at: ISO | null; revoked_at: ISO | null }
+interface McpClientCreated { client: McpClient; token: string /* shown once; only an argon2 hash is stored */ }
+
+// POST /ai/chat streams Server-Sent Events: `event: <type>` + `data: <AiChatEvent JSON>`.
+type AiChatEvent =
+  | { type: "conversation"; conversation_id: string; turn_id: string }
+  | { type: "text"; delta: string }
+  | { type: "tool"; id: string; name: string; label: string; status: "running" | "ok" | "error" }
+  | { type: "proposal"; proposal: AiProposal }
+  | { type: "notice"; code: "fallback" | "max_tokens" | "iteration_limit"; message: string }
+  | { type: "done"; stop_reason: AiMessage["stop_reason"]; cost_usd: number; month_spent_usd: number;
+      usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number } }
+  | { type: "error"; code: string /* refusal | spend_cap_reached | ai_invalid_key | ai_rate_limited | ai_unavailable | ai_bad_request | internal */; message: string };
 ```
 
 // ---- Car control (optional, off by default; see "Car control" below)
@@ -391,6 +447,21 @@ interface CommandLogEntry {
 | POST | `/api/v1/integrations/dcfc/test` | `DcfcTestResult` | `GET /usage` upstream (not counted); 400 `dcfc_not_configured` / `dcfc_invalid_key` / `dcfc_plan_required`, 429 `dcfc_rate_limited`, 502 `dcfc_unavailable` |
 | GET | `/api/v1/integrations/dcfc/status` | `DcfcStatus` | |
 | POST | `/api/v1/integrations/dcfc/sync` | 202 `DcfcStatus` | starts a run now (new sessions + retries) in the background |
+| GET | `/api/v1/ai/settings` | `AiSettings` | never contains the key |
+| PUT | `/api/v1/ai/settings` | `AiSettings` | key → `$APERTURE_STATE_DIR/secrets.env`; 400 bad key/model/effort/cap; 409 `state_not_writable` / `key_set_via_env` |
+| GET | `/api/v1/ai/conversations` | `AiConversation[]` | newest first, ≤ 50 |
+| GET | `/api/v1/ai/conversations/:id` | `AiConversationDetail` | |
+| DELETE | `/api/v1/ai/conversations/:id` | 204 | deletes its messages; proposals and the audit log stay |
+| POST | `/api/v1/ai/chat` | SSE `AiChatEvent` | body `{conversation_id?: string \| null, message: string (1..4000), car_id?: number \| null, timezone?: string \| null}`; pre-stream errors are JSON: 409 `ai_disabled`, 400 `ai_not_configured`, 409 `spend_cap_reached`, 404 conversation |
+| GET | `/api/v1/ai/proposals` | `AiProposal[]` | `?status=pending` (default all), `?conversation_id=`; newest first, ≤ 100 |
+| POST | `/api/v1/ai/proposals/:id/apply` | `AiProposal` | the **only** path that writes; 409 `proposal_not_pending` / `proposal_stale` / `proposal_expired` |
+| POST | `/api/v1/ai/proposals/:id/dismiss` | `AiProposal` | pending → dismissed |
+| POST | `/api/v1/ai/proposals/:id/undo` | `AiProposal` | applied → undone; 409 `not_undoable` / `proposal_stale` |
+| GET | `/api/v1/ai/audit` | `AiAuditEntry[]` | newest first, ≤ 200 |
+| GET | `/api/v1/ai/mcp/clients` | `McpClient[]` | |
+| POST | `/api/v1/ai/mcp/clients` | 201 `McpClientCreated` | body `{name: string (1..60)}`; the token is never shown again |
+| DELETE | `/api/v1/ai/mcp/clients/:id` | 204 | revokes (row kept for the audit trail) |
+| POST / GET / DELETE | `/mcp` | MCP Streamable HTTP | see "MCP server" below; 404 `mcp_disabled` unless enabled |
 | GET | `/api/v1/geofences` | `Geofence[]` | |
 | POST | `/api/v1/geofences` | `Geofence` | body `GeofenceInput`; assigns geofence to drives/charges whose position is inside and which have none |
 | PUT | `/api/v1/geofences/:id` | `Geofence` | body `GeofenceInput`; reassigns membership (clears rows no longer inside, sets rows now inside & unassigned) |
@@ -446,6 +517,48 @@ interface CommandLogEntry {
     currency USD; otherwise suggestions only.
   - Background job: every 15 min when enabled and configured (≤ 25 sessions/run, sequential, single in-flight request, stops when
     < 100 requests remain today), nightly retry (03:00 UTC) of sessions that found no price (≤ 5 attempts). 429 honours `Retry-After`.
+- Ask Aperture (PLAN.md §5c):
+  - Key: env `APERTURE_ANTHROPIC_API_KEY` (source `env`) beats `secrets.env` (source `settings`), exactly like the DCFC key.
+    Keys must match `sk-ant-[A-Za-z0-9_-]+`; never stored in the DB, returned, or logged.
+  - Egress: only `POST https://api.anthropic.com/v1/messages` (reqwest + rustls), only when `enabled` and a key is set.
+    Headers `x-api-key`, `anthropic-version: 2026-10-21`, `anthropic-beta: server-side-fallback-2026-07-01` (not for Haiku).
+  - Request: the selected model, `stream: true`, `max_tokens: 16000`, `thinking: {type: "adaptive"}`, `output_config: {effort}`,
+    `tool_choice: {type: "auto"}`, every tool `strict: true` (`additionalProperties: false`, every property `required`,
+    optional values nullable), tools sorted by name, `fallbacks: "default"` (not for Haiku, which has no server-side
+    fallback). Never `temperature`, `top_p`, `top_k`, `budget_tokens` or `thinking.type = "disabled"`. Prompt caching: a
+    `cache_control` breakpoint on the static system prompt (caches tools + system) and one on the last message block.
+    The current time, the user's timezone and the car's live state go in the **user turn**, never the system prompt.
+    Assistant content (thinking and `fallback` blocks included) is stored and sent back unchanged.
+  - Agent loop: ≤ 12 model calls per user message; all `tool_result`s of one assistant turn go back in one user message
+    (`is_error: true` for failed tools). The month-to-date spend is checked before every call. Spend = usage × the model
+    price table (input, output, cache write = 1.25 × input, cache read), summed over `usage.iterations` when a server-side
+    fallback ran. `refusal`: the turn is discarded and an `error` event `refusal` is sent. `max_tokens` with an unfinished
+    tool call is discarded the same way; otherwise the text is kept and a `notice` is sent.
+  - Privacy: unless `share_precise_locations`, tool results round coordinates to 0.01° (~1 km), reduce addresses to the
+    city, cap heat-map cells at H3 resolution 7, and never include VINs or drive paths.
+  - Tools (`backend/src/ai/tools/`, one registry shared by chat and MCP). Read: `get_live_state`, `list_cars`,
+    `search_drives`, `search_charges`, `get_drive_stats`, `get_charge_stats`, `get_heatmap_summary`, `list_geofences`,
+    `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`. Proposal-only (they write nothing):
+    `propose_charge_cost`, `propose_geofence` (create/update/delete), `accept_dcfc_suggestion`, `propose_departure_plan`.
+    A proposal is stored in `aperture.ai_proposals`; only `POST /ai/proposals/:id/apply` (user session + `X-Aperture`)
+    executes it, through the same service functions as the normal endpoints, in one transaction with an
+    `aperture.ai_audit` row, after checking the target still matches `before` (else 409 `proposal_stale`). Pending
+    proposals expire after 7 days. Undo: charge cost, geofence create/update/delete (undoing a delete re-creates the
+    geofence with a new id), DCFC accept, departure plan. Future car-command tools are proposals too and are not
+    registered at all while car control is disabled.
+  - Storage: `aperture.ai_conversations`, `ai_messages` (raw API content), `ai_proposals`, `ai_audit`, `ai_usage`, `mcp_clients`.
+
+## MCP server
+
+`/mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) over Streamable HTTP (official Rust SDK `rmcp`,
+stateless, JSON responses). It exposes the same tool registry as Ask Aperture: write tools only create proposals that the
+user applies in the UI. See `integrations/claude-skill/aperture/README.md` for client setup.
+- Off unless `AiSettings.mcp_enabled` (404 `mcp_disabled`). It does not need an Anthropic key.
+- Auth: `Authorization: Bearer apmcp_…` per client, created in Settings (only an argon2 hash is stored; the last-used
+  time is kept; revoked or unknown tokens get 401 with `WWW-Authenticate: Bearer`). The normal auth layer still applies
+  first (the `Tailscale-User-Login` of `tailscale serve`, Cloudflare Access, the SSO proxy). In `password` mode the
+  bearer token stands in for the session cookie on `/mcp` only. `/mcp` is exempt from the `X-Aperture` CSRF header
+  (a bearer token is never sent automatically by a browser) and rejects requests that carry a browser `Origin` header.
 
 - Insights (PLAN.md §5c):
   - Read-only, computed in Rust from `drives`, `charging_processes`, `charges` (last sample per session via the
