@@ -37,13 +37,11 @@ impl KvStore {
             return store;
         }
         let ddl = async {
-            sqlx::query("CREATE SCHEMA IF NOT EXISTS aperture").execute(&pool).await?;
-            sqlx::query(
-                "CREATE TABLE IF NOT EXISTS aperture.settings (key text PRIMARY KEY, value jsonb NOT NULL)",
+            crate::db::run_ddl(
+                &pool,
+                &["CREATE TABLE IF NOT EXISTS aperture.settings (key text PRIMARY KEY, value jsonb NOT NULL)"],
             )
-            .execute(&pool)
-            .await?;
-            Ok::<_, sqlx::Error>(())
+            .await
         };
         if let Err(e) = ddl.await {
             // The table may already exist and be usable even if CREATE SCHEMA is denied.

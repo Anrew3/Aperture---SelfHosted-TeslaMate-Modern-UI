@@ -364,6 +364,11 @@ impl Config {
         } else {
             (None, "<not configured>".into())
         };
+        // Pin the search path. Postgres defaults to `"$user", public`, so when the DB role is
+        // named `aperture` (as the deploy docs recommend) unqualified TeslaMate tables such as
+        // `settings` would resolve to Aperture's own `aperture.settings` instead of
+        // `public.settings`. Aperture's tables are always schema-qualified.
+        let db = db.map(|o| o.options([("search_path", "public")]));
 
         let mqtt = match get("MQTT_HOST") {
             Some(host) => Some(MqttConfig {

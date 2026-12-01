@@ -8,7 +8,6 @@ use sqlx::{PgPool, Row, postgres::PgRow};
 use crate::time::Ts;
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     "CREATE TABLE IF NOT EXISTS aperture.ai_conversations (
         id text PRIMARY KEY,
         title text NOT NULL,
@@ -82,9 +81,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 

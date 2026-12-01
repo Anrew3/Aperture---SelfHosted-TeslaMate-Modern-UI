@@ -16,7 +16,6 @@ use super::{
 use crate::{db::charges::ChargeSummary, time::Ts};
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     "CREATE TABLE IF NOT EXISTS aperture.tesla_charging_sessions (
         id text PRIMARY KEY,
         car_id bigint,
@@ -58,9 +57,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 

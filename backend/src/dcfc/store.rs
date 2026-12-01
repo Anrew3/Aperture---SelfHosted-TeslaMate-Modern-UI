@@ -14,7 +14,6 @@ pub const CACHE_TTL_HOURS: i64 = 24;
 pub const MAX_ATTEMPTS: i32 = 5;
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     "CREATE TABLE IF NOT EXISTS aperture.dcfc_stations (
         id text PRIMARY KEY,
         summary jsonb,
@@ -61,9 +60,7 @@ const DDL: &[&str] = &[
 ];
 
 pub async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    for q in DDL {
-        sqlx::query(*q).execute(pool).await?;
-    }
+    crate::db::run_ddl(pool, DDL).await?;
     Ok(())
 }
 

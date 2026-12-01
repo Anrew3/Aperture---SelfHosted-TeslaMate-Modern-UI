@@ -14,7 +14,6 @@ use tokio::sync::OnceCell;
 pub const MEMORY_ROWS: usize = 500;
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS aperture",
     "CREATE TABLE IF NOT EXISTS aperture.command_log (
         id bigserial PRIMARY KEY,
         at timestamptz NOT NULL DEFAULT now(),
@@ -70,9 +69,7 @@ impl CommandLogStore {
             .get_or_init(|| async {
                 let r = async {
                     if !self.no_migrate {
-                        for q in DDL {
-                            sqlx::query(*q).execute(pool).await?;
-                        }
+                        crate::db::run_ddl(pool, DDL).await?;
                     }
                     sqlx::query("SELECT 1 FROM aperture.command_log LIMIT 1").execute(pool).await.map(|_| ())
                 };
