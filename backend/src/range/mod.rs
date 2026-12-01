@@ -391,7 +391,7 @@ pub async fn predict(st: &AppState, car_id: i64, req: &Request) -> Result<RangeP
     };
 
     // Model. The offline vehicle profile (VIN decode + spec table) fills gaps.
-    let profile = crate::vehicle::profile(pool, car_id).await?;
+    let profile = crate::vehicle::profile(pool, st.app_db.as_ref(), car_id).await?;
     let spec = profile.as_ref().and_then(|p| p.spec.as_ref());
     let model_code = car.model.clone().or_else(|| profile.as_ref().and_then(|p| p.model_code.clone()));
     let mass = model::mass_kg(model_code.as_deref());

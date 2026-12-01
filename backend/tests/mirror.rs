@@ -250,7 +250,7 @@ async fn state(pool: Option<&PgPool>, env: &[(&str, &str)], base: Option<&str>) 
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(pool.cloned(), false).await;
+    let kv = KvStore::init(pool.cloned().map(aperture::appdb::AppDb::shared), false).await;
     let st = AppState::new(cfg, pool.cloned(), Arc::new(LiveHub::new()), kv);
     match base {
         Some(b) => st.with_mirror_test_base_url(b),

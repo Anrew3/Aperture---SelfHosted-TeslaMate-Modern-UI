@@ -11,6 +11,7 @@ macro_rules! sqlf {
 
 pub mod ai;
 pub mod api;
+pub mod appdb;
 pub mod auth;
 pub mod cf_access;
 pub mod config;

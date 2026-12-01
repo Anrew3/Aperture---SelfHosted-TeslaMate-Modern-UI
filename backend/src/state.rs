@@ -6,6 +6,7 @@ use sqlx::PgPool;
 
 use crate::{
     ai::Ai,
+    appdb::AppDb,
     auth::LoginLimiter,
     cf_access::CfVerifier,
     config::Config,
@@ -22,7 +23,11 @@ use crate::{
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
+    /// The TeslaMate data (TeslaMate's database, or the mirror in Aperture's database).
     pub db: Option<PgPool>,
+    /// Aperture's own tables (the `aperture` schema): a separate database, or the same pool
+    /// as `db` in the legacy and mirror layouts (`crate::appdb`).
+    pub app_db: Option<AppDb>,
     pub live: Arc<LiveHub>,
     pub kv: Arc<KvStore>,
     pub login_limiter: Arc<LoginLimiter>,
@@ -59,7 +64,14 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// One database for everything (legacy layout, mirror mode, most tests).
     pub fn new(cfg: Config, db: Option<PgPool>, live: Arc<LiveHub>, kv: KvStore) -> Self {
+        let app_db = db.clone().map(AppDb::shared);
+        Self::with_app_db(cfg, db, app_db, live, kv)
+    }
+
+    /// TeslaMate data in `db`, Aperture's own tables in `app_db`.
+    pub fn with_app_db(cfg: Config, db: Option<PgPool>, app_db: Option<AppDb>, live: Arc<LiveHub>, kv: KvStore) -> Self {
         let cf = cfg.cf.clone().map(|c| Arc::new(CfVerifier::new(c)));
         let mirror = Arc::new(crate::mirror::Mirror::new(cfg.source.tmapi().cloned()));
         let secrets = Arc::new(SecretsFile::open(&cfg.state_dir, cfg.master_key.clone()));
@@ -68,7 +80,7 @@ impl AppState {
             crate::config::CarControlConfig::Enabled(c) => {
                 // Egress settings are validated at startup (`egress::init_from_env`).
                 Some(Arc::new(
-                    crate::control::CarControl::new(c.clone(), db.clone(), cfg.no_migrate).expect("TeslaMateApi egress client"),
+                    crate::control::CarControl::new(c.clone(), app_db.clone(), cfg.no_migrate).expect("TeslaMateApi egress client"),
                 ))
             }
             crate::config::CarControlConfig::Disabled(_) => None,
@@ -88,6 +100,7 @@ impl AppState {
             cf,
             cfg: Arc::new(cfg),
             db,
+            app_db,
             live,
             kv: Arc::new(kv),
             login_limiter: Arc::new(LoginLimiter::default()),
@@ -157,7 +170,18 @@ impl AppState {
         None
     }
 
+    /// The TeslaMate data.
     pub fn pool(&self) -> Result<&PgPool, AppError> {
         self.db.as_ref().ok_or_else(AppError::db_unavailable)
+    }
+
+    /// Aperture's own tables.
+    pub fn app_pool(&self) -> Result<&AppDb, AppError> {
+        self.app_db.as_ref().ok_or_else(AppError::db_unavailable)
+    }
+
+    /// Both (for code that reads or writes TeslaMate's tables and Aperture's).
+    pub fn pools(&self) -> Result<(&PgPool, &AppDb), AppError> {
+        Ok((self.pool()?, self.app_pool()?))
     }
 }

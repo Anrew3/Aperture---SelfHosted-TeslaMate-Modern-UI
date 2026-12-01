@@ -107,7 +107,7 @@ async fn detects_mismatch_and_maps_errors() {
     // Settings carries the report.
     let m: HashMap<&str, &str> = [("APERTURE_AUTH", "none"), ("APERTURE_TILES_DIR", "/nonexistent-aperture-tiles")].into();
     let cfg = Config::from_lookup(|k| m.get(k).map(|v| v.to_string())).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
+    let kv = KvStore::init(Some(aperture::appdb::AppDb::shared(pool.clone())), false).await;
     let st = AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv);
     st.schema.set(r).await;
     let app = build_router(st);
