@@ -256,6 +256,10 @@ struct TestApp {
 }
 
 async fn app(pool: &PgPool, base: &str) -> TestApp {
+    app_with(pool, base, &[]).await
+}
+
+async fn app_with(pool: &PgPool, base: &str, env: &[(&str, &str)]) -> TestApp {
     logs();
     // The mocks are plain http on loopback; let egress clients reach them (debug builds only).
     aperture::egress::testing::allow_loopback();
@@ -269,6 +273,9 @@ async fn app(pool: &PgPool, base: &str) -> TestApp {
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.path().display().to_string());
+    for (k, v) in env {
+        m.insert(k.to_string(), v.to_string());
+    }
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     let kv = KvStore::init(Some(pool.clone()), false).await;
     let st = AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_ai_test_base_urls(base, base, base);
@@ -1087,5 +1094,74 @@ async fn mcp_token_auth_and_tool_list() {
     server.abort();
     let l = logs();
     assert!(!String::from_utf8_lossy(&l.lock().unwrap()).contains(&token), "MCP token leaked into the logs");
+    assert_key_not_logged();
+}
+
+/// With car control off (or not compiled in), the car-command tool does not exist:
+/// not in the registry, not in the model's tool list, not over MCP.
+#[tokio::test]
+async fn car_command_tool_absent_when_car_control_off() {
+    let pool = db_or_skip!();
+    let _g = LOCK.lock().await;
+    reset(&pool).await;
+    let (base, mock) = start_mock().await;
+    for env in [&[][..], &[("APERTURE_CAR_CONTROL", "off")][..]] {
+        let a = app_with(&pool, &base, env).await;
+        assert!(a.st.ai.registry.get("propose_car_command").is_none());
+        enable(&a, json!({"provider": "anthropic"})).await;
+        mock.push(text_turn("ok", "end_turn", usage(1, 0, 0)));
+        chat(&a.router, json!({"message": "lock my car"})).await;
+        let reqs = mock.requests();
+        let body = &reqs.last().unwrap().2;
+        let names: Vec<&str> = body["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(!names.contains(&"propose_car_command"), "{names:?}");
+        assert!(names.contains(&"get_battery_health"), "insights tools are registered");
+    }
+}
+
+#[cfg(feature = "car-control")]
+#[tokio::test]
+async fn car_command_proposal_applies_through_car_control() {
+    use axum::extract::OriginalUri;
+    const TOKEN: &str = "test-token-0123456789abcdef0123456789"; // gitleaks:allow (test literal, mock only)
+    let pool = db_or_skip!();
+    let _g = LOCK.lock().await;
+    reset(&pool).await;
+    let (base, mock) = start_mock().await;
+    // TeslaMateApi mock
+    let seen: Arc<StdMutex<Vec<(String, Value)>>> = Arc::default();
+    let s2 = seen.clone();
+    let tm = Router::new().route(
+        "/api/v1/cars/{id}/command/{cmd}",
+        post(move |OriginalUri(u): OriginalUri, body: String| {
+            let s2 = s2.clone();
+            async move {
+                s2.lock().unwrap().push((u.path().to_string(), serde_json::from_str(&body).unwrap_or(Value::Null)));
+                Json(json!({"response": {"result": true, "reason": ""}}))
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tm_url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, tm).await.unwrap() });
+    let a = app_with(&pool, &base, &[("APERTURE_CAR_CONTROL", "on"), ("TESLAMATEAPI_URL", &tm_url), ("TESLAMATEAPI_TOKEN", TOKEN)]).await;
+    assert!(a.st.ai.registry.get("propose_car_command").is_some(), "registered when compiled in and enabled");
+    enable(&a, json!({"provider": "anthropic"})).await;
+    mock.push(tool_turn(&[("toolu_c", "propose_car_command", json!({"car_id": 1, "command": "set_charge_limit", "percent": 80,
+        "charging_amps": null, "driver_temp_c": null, "passenger_temp_c": null, "reason": "road trip tomorrow"}))], usage(10, 0, 0)));
+    mock.push(text_turn("Proposed; tap Apply to send it.", "end_turn", usage(10, 0, 0)));
+    let (_, ev, _) = chat(&a.router, json!({"message": "charge to 80 for tomorrow"})).await;
+    let p = ev.iter().find(|(e, _)| e == "proposal").expect("proposal").1["proposal"].clone();
+    assert_eq!(p["kind"], "car_command");
+    assert!(seen.lock().unwrap().is_empty(), "proposing never sends a command");
+    let id = p["id"].as_str().unwrap();
+    let (s, v, _) = call(&a.router, Method::POST, &format!("/api/v1/ai/proposals/{id}/apply"), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["undoable"], false);
+    let sent = seen.lock().unwrap().clone();
+    assert_eq!(sent, vec![("/api/v1/cars/1/command/set_charge_limit".to_string(), json!({"percent": 80}))]);
+    let (_, log, _) = call(&a.router, Method::GET, "/api/v1/commands/log", None).await;
+    assert_eq!(log[0]["command"], "set_charge_limit");
+    assert_eq!(log[0]["via"], "agent", "{log}");
     assert_key_not_logged();
 }

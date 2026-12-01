@@ -56,11 +56,17 @@ impl std::fmt::Debug for Ai {
 
 impl Default for Ai {
     fn default() -> Self {
+        Self::new(tools::RegistryOptions::default())
+    }
+}
+
+impl Ai {
+    pub fn new(opts: tools::RegistryOptions) -> Self {
         Self {
             anthropic: Default::default(),
             openai: Default::default(),
             gemini: Default::default(),
-            registry: tools::Registry::build(tools::RegistryOptions::default()),
+            registry: tools::Registry::build(opts),
             schema: OnceCell::new(),
             token_cache: Mutex::new(HashMap::new()),
         }
@@ -72,8 +78,8 @@ impl Ai {
     /// providers at local mock servers. Production always uses the fixed hosts.
     #[cfg(debug_assertions)]
     #[doc(hidden)]
-    pub fn with_test_base_urls(anthropic: &str, openai: &str, gemini: &str) -> Self {
-        let mut a = Self::default();
+    pub fn with_test_base_urls(opts: tools::RegistryOptions, anthropic: &str, openai: &str, gemini: &str) -> Self {
+        let mut a = Self::new(opts);
         a.anthropic.base = anthropic.trim_end_matches('/').into();
         a.openai.base = openai.trim_end_matches('/').into();
         a.gemini.base = gemini.trim_end_matches('/').into();

@@ -31,6 +31,8 @@ pub enum Kind {
     GeofenceDelete,
     DcfcAccept,
     DeparturePlan,
+    /// A car command (car-control builds with car control enabled only).
+    CarCommand,
 }
 
 impl Kind {
@@ -42,6 +44,7 @@ impl Kind {
             Kind::GeofenceDelete => "geofence_delete",
             Kind::DcfcAccept => "dcfc_accept",
             Kind::DeparturePlan => "departure_plan",
+            Kind::CarCommand => "car_command",
         }
     }
     fn parse(s: &str) -> Option<Self> {
@@ -52,6 +55,7 @@ impl Kind {
             "geofence_delete" => Kind::GeofenceDelete,
             "dcfc_accept" => Kind::DcfcAccept,
             "departure_plan" => Kind::DeparturePlan,
+            "car_command" => Kind::CarCommand,
             _ => return None,
         })
     }
@@ -184,6 +188,16 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
     }
     let kind = Kind::parse(&p.kind).ok_or_else(bad_payload)?;
     let pl = &p.payload;
+    if kind == Kind::CarCommand {
+        // Sent through the car-commands service (allowlist, rate limit, command audit log),
+        // confirmed by the user's tap on Apply.
+        let detail = send_car_command(st, pl, actor).await?;
+        store::set_proposal_status(&mut tx, id, "applied", None, true).await?;
+        store::audit(&mut tx, actor, "apply", Some(id), Some(&p.kind), Some(&p.summary), Some(&detail)).await?;
+        tx.commit().await?;
+        tracing::info!(proposal = id, kind = %p.kind, "AI proposal applied");
+        return Ok(store::get_proposal(pool, id).await?.ok_or_else(not_found)?.view());
+    }
     let before = p.before.clone().unwrap_or(Value::Null);
     let mut cache_after_commit: Option<(String, Value)> = None;
     let undo: Value = match kind {
@@ -244,6 +258,7 @@ pub async fn apply(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propo
             }
             json!({"charge_id": charge_id})
         }
+        Kind::CarCommand => unreachable!("handled above"),
         Kind::DeparturePlan => {
             let car = pl["car_id"].as_i64().ok_or_else(bad_payload)?;
             let plan: DeparturePlan = serde_json::from_value(pl["plan"].clone()).map_err(|_| bad_payload())?;
@@ -281,6 +296,7 @@ pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propos
     let kind = Kind::parse(&p.kind).ok_or_else(bad_payload)?;
     let mut cache_after_commit: Option<(String, Value)> = None;
     match kind {
+        Kind::CarCommand => return Err(conflict("not_undoable", "car commands cannot be undone")),
         Kind::ChargeCost => {
             let charge_id = u["charge_id"].as_i64().ok_or_else(bad_payload)?;
             let restore = u["restore"].as_f64();
@@ -346,6 +362,36 @@ pub async fn undo(st: &AppState, id: &str, actor: Option<&str>) -> Result<Propos
     }
     tracing::info!(proposal = id, kind = %p.kind, "AI proposal undone");
     Ok(store::get_proposal(pool, id).await?.ok_or_else(not_found)?.view())
+}
+
+/// Executes a car-command proposal via `CarControl::execute`.
+#[cfg(feature = "car-control")]
+async fn send_car_command(st: &AppState, pl: &Value, actor: Option<&str>) -> Result<Value, AppError> {
+    use crate::control::{CarCommand, CommandError, CommandName, ConfirmedBy};
+    let Some(control) = st.control.as_ref() else {
+        return Err(conflict("car_control_disabled", "car control is turned off; the command was not sent"));
+    };
+    let name = pl["command"].as_str().and_then(CommandName::parse).ok_or_else(bad_payload)?;
+    let car = pl["car_id"].as_i64().ok_or_else(bad_payload)?;
+    let cmd = CarCommand::from_params(name, Some(&pl["params"])).map_err(AppError::bad_request)?;
+    let by = ConfirmedBy { user: actor.map(str::to_string), via: "agent" };
+    match control.execute(car, cmd, by).await {
+        Ok(r) if r.ok => Ok(json!({"command_log_id": r.id, "ok": true})),
+        Ok(r) => Err(AppError::new(StatusCode::BAD_GATEWAY, "command_failed", r.reason.unwrap_or_else(|| "the car rejected the command".into()))),
+        Err(CommandError::NotAllowed(_)) => Err(conflict("command_not_allowed", "this command is not allowed by the car-control settings")),
+        Err(CommandError::RateLimited { retry_after }) => Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            format!("wait {} s before the next command", retry_after.as_secs().max(1)),
+        )),
+        Err(CommandError::AuditUnavailable) => Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable", "the command log is unavailable; nothing was sent")),
+        Err(CommandError::Upstream(e)) => Err(AppError::new(StatusCode::BAD_GATEWAY, "command_failed", e.to_string())),
+    }
+}
+
+#[cfg(not(feature = "car-control"))]
+async fn send_car_command(_st: &AppState, _pl: &Value, _actor: Option<&str>) -> Result<Value, AppError> {
+    Err(conflict("car_control_disabled", "car control is not compiled into this build; the command was not sent"))
 }
 
 fn fields_to_input(v: &Value) -> Result<GeofenceInput, AppError> {

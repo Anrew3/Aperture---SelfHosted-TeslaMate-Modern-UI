@@ -7,9 +7,10 @@
 //!   proposal (`aperture.ai_proposals`) that only the user can apply, via
 //!   `POST /api/v1/ai/proposals/:id/apply`.
 //!
-//! Extension points: insights become more read tools; car commands become
-//! proposal tools registered by [`Registry::build`] only when car control is
-//! enabled (they must not exist at all otherwise). See [`RegistryOptions`].
+//! Insights are read tools over `crate::insights`. Car commands are proposal
+//! tools that exist only in `car-control` builds AND only when car control is
+//! switched on at run time (see [`RegistryOptions`]); otherwise they are not in
+//! the tool list at all.
 
 /// Declares a unit struct implementing [`Tool`] with an async `run(ctx, input)` fn.
 macro_rules! tool {
@@ -42,6 +43,9 @@ macro_rules! tool {
     };
 }
 
+#[cfg(feature = "car-control")]
+mod commands;
+mod insights;
 mod propose;
 mod read;
 
@@ -160,11 +164,26 @@ pub trait Tool: Send + Sync {
 }
 
 /// Feature switches that decide which tools exist.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RegistryOptions {
-    /// Car control kill switch. Car-command (proposal) tools are only
-    /// registered when this is on; there are none yet (follow-up PR).
-    pub car_control: bool,
+    /// Allowlisted car commands when car control is compiled in AND enabled;
+    /// empty = no car-command tool.
+    #[cfg(feature = "car-control")]
+    pub car_commands: Vec<crate::control::CommandName>,
+}
+
+impl RegistryOptions {
+    /// From the running app: car commands only when `AppState.control` exists.
+    pub fn from_state(#[allow(unused_variables)] control_commands: Option<Vec<String>>) -> Self {
+        Self {
+            #[cfg(feature = "car-control")]
+            car_commands: control_commands
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|c| crate::control::CommandName::parse(c))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -178,12 +197,18 @@ impl Registry {
         for t in read::all() {
             r.register(t);
         }
+        for t in insights::all() {
+            r.register(t);
+        }
         for t in propose::all() {
             r.register(t);
         }
-        if opts.car_control {
-            // Car commands go here (as proposals), e.g. `for t in commands::all() { r.register(t) }`.
+        #[cfg(feature = "car-control")]
+        if let Some(t) = commands::ProposeCarCommand::new(&opts.car_commands) {
+            r.register(Arc::new(t));
         }
+        #[cfg(not(feature = "car-control"))]
+        let _ = opts;
         r
     }
 
@@ -311,18 +336,36 @@ mod tests {
             "accept_dcfc_suggestion", "compare_periods", "explain_drive_efficiency", "get_charge_stats", "get_drive_stats",
             "get_heatmap_summary", "get_live_state", "list_cars", "list_dcfc_suggestions", "list_geofences",
             "propose_charge_cost", "propose_departure_plan", "propose_geofence", "search_charges", "search_drives",
+            "get_battery_health", "get_vampire_drain", "get_energy_breakdown", "get_savings", "list_trips", "get_recap",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }
         for t in r.iter() {
             assert!(strict_ok(&t.input_schema()), "{} schema not strict", t.name());
             let is_proposal = t.name().starts_with("propose_") || t.name() == "accept_dcfc_suggestion";
+            assert_ne!(t.name(), "propose_car_command", "no car-command tool while car control is off");
             assert_eq!(t.kind() == ToolKind::Proposal, is_proposal, "{}", t.name());
         }
         // deterministic: same bytes every time
         let a: Vec<String> = r.specs().iter().map(|s| format!("{}{}{}", s.name, s.description, s.schema)).collect();
         let b: Vec<String> = Registry::build(RegistryOptions::default()).specs().iter().map(|s| format!("{}{}{}", s.name, s.description, s.schema)).collect();
         assert_eq!(a, b);
+    }
+
+    #[cfg(feature = "car-control")]
+    #[test]
+    fn car_command_tool_only_when_enabled() {
+        use crate::control::CommandName;
+        let off = Registry::build(RegistryOptions { car_commands: vec![] });
+        assert!(off.get("propose_car_command").is_none());
+        let on = Registry::build(RegistryOptions { car_commands: vec![CommandName::SetChargeLimit, CommandName::DoorLock, CommandName::SetScheduledDeparture] });
+        let t = on.get("propose_car_command").expect("registered when enabled");
+        assert_eq!(t.kind(), ToolKind::Proposal);
+        assert!(strict_ok(&t.input_schema()));
+        let names = t.input_schema()["properties"]["command"]["enum"].clone();
+        assert_eq!(names, json!(["set_charge_limit", "door_lock"]), "only allowlisted, departure has its own proposal");
+        let only_departure = Registry::build(RegistryOptions { car_commands: vec![CommandName::SetScheduledDeparture] });
+        assert!(only_departure.get("propose_car_command").is_none());
     }
 
     #[test]

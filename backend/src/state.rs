@@ -54,6 +54,11 @@ impl AppState {
             }
             crate::config::CarControlConfig::Disabled(_) => None,
         };
+        // Car-command tools exist only when car control is compiled in and enabled.
+        #[cfg(feature = "car-control")]
+        let ai_commands = control.as_ref().map(|c| c.commands().iter().map(|n| n.as_str().to_string()).collect());
+        #[cfg(not(feature = "car-control"))]
+        let ai_commands: Option<Vec<String>> = None;
         Self {
             #[cfg(feature = "car-control")]
             control,
@@ -66,7 +71,7 @@ impl AppState {
             secrets,
             dcfc: Arc::new(Dcfc::new(DEFAULT_BASE_URL)),
             notify: Arc::new(Notifier::new()),
-            ai: Arc::new(Ai::default()),
+            ai: Arc::new(Ai::new(crate::ai::tools::RegistryOptions::from_state(ai_commands))),
         }
     }
 
@@ -80,8 +85,17 @@ impl AppState {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn with_ai_test_base_urls(mut self, anthropic: &str, openai: &str, gemini: &str) -> Self {
-        self.ai = Arc::new(Ai::with_test_base_urls(anthropic, openai, gemini));
+        let opts = crate::ai::tools::RegistryOptions::from_state(self.car_command_names());
+        self.ai = Arc::new(Ai::with_test_base_urls(opts, anthropic, openai, gemini));
         self
+    }
+
+    /// Allowlisted car commands while car control is compiled in and enabled.
+    pub fn car_command_names(&self) -> Option<Vec<String>> {
+        #[cfg(feature = "car-control")]
+        return self.control.as_ref().map(|c| c.commands().iter().map(|n| n.as_str().to_string()).collect());
+        #[cfg(not(feature = "car-control"))]
+        None
     }
 
     pub fn pool(&self) -> Result<&PgPool, AppError> {

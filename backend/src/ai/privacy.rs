@@ -65,6 +65,42 @@ impl Privacy {
         if self.precise { 9 } else { 7 }
     }
 
+    /// Recursively applies the policy to any service result: rounds
+    /// coordinates, reduces `address` fields (and `name` of places without a
+    /// geofence) to the city, drops `path` arrays, `vin` and `heading`.
+    pub fn scrub_deep(&self, v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                o.remove("path");
+                o.remove("vin");
+                for k in ["latitude", "longitude", "lat", "lon", "lng"] {
+                    if let Some(x) = o.get(k).and_then(Value::as_f64) {
+                        o.insert(k.into(), Value::from(self.coord(x)));
+                    }
+                }
+                if !self.precise {
+                    o.remove("heading");
+                    let keys: Vec<String> = o.keys().filter(|k| *k == "address" || k.ends_with("_address")).cloned().collect();
+                    for k in keys {
+                        if let Some(a) = o.get(&k).and_then(Value::as_str).map(str::to_string) {
+                            o.insert(k, self.address(Some(&a)).map(Value::from).unwrap_or(Value::Null));
+                        }
+                    }
+                    if o.get("geofence_id").is_some_and(Value::is_null)
+                        && let Some(n) = o.get("name").and_then(Value::as_str).map(str::to_string)
+                    {
+                        o.insert("name".into(), self.address(Some(&n)).map(Value::from).unwrap_or(Value::from("Unknown place")));
+                    }
+                }
+                for x in o.values_mut() {
+                    self.scrub_deep(x);
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| self.scrub_deep(x)),
+            _ => {}
+        }
+    }
+
     /// Rounds `latitude`/`longitude`-like keys and drops `heading` in a JSON object (in place).
     pub fn scrub_object(&self, v: &mut Value) {
         if let Some(o) = v.as_object_mut() {
