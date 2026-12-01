@@ -1,6 +1,6 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
 import { useNavigate } from '@tanstack/react-router'
-import { LogOut } from 'lucide-react'
+import { LogOut } from 'iconoir-react'
 import { api } from '@/api/client'
 import { useMe } from '@/api/queries'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KeyRound, Lock } from 'lucide-react'
+import { Key, Lock } from 'iconoir-react'
 import { useAiSettings, useCarControl, useHealth, useSecurity, useUpdateAiSettings, useUpdateSecurity } from '@/api/queries'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
@@ -154,7 +154,7 @@ export function EncryptionCard({ encryption }: { encryption: EncryptionStatus | 
             sid="privacy.encryption"
             icon={
               <span aria-hidden className={`grid size-[30px] shrink-0 place-items-center rounded-[8px] ${v.on ? 'bg-accent text-white' : 'bg-sunken text-muted'}`}>
-                <KeyRound className="size-[17px]" strokeWidth={2} />
+                <Key className="size-[17px]" strokeWidth={2} />
               </span>
             }
             label={v.label}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Copy, Check, Plug } from 'lucide-react'
+import { Check, Copy, EvPlug } from 'iconoir-react'
 import { useAiSettings, useCreateMcpClient, useMcpClients, useRevokeMcpClient, useUpdateAiSettings } from '@/api/queries'
 import { SettingsGroup, SettingsRow } from './ios'
 import { Badge } from '@/components/ui/badge'
@@ -56,7 +56,7 @@ export function McpSection() {
               {clients.data?.length ? (
                 clients.data.map((c) => (
                   <div key={c.id} className="flex items-center gap-3 px-3 py-2.5" data-mcp-client>
-                    <Plug className="size-4 shrink-0 text-muted" />
+                    <EvPlug className="size-4 shrink-0 text-muted" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{c.name}</div>
                       <div className="truncate font-mono text-[11px] text-subtle">

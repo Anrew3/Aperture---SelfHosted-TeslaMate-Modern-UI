@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, RouterProvider } from '@tanstack/react-router'
+import { IconoirProvider } from 'iconoir-react'
 import { ApiError } from '@/api/client'
 import { routerBasepath } from '@/lib/base'
 import { routeTree } from './routeTree.gen'
@@ -16,6 +17,11 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+// Iconoir defaults (Apple-style line icons): 1.5 stroke, 20px in list rows, currentColor.
+// Dense UI (buttons, chips, table cells) sizes icons down to 18/16px with Tailwind size-* classes,
+// which win over these width/height attributes.
+const ICON_DEFAULTS = { strokeWidth: 1.5, width: 20, height: 20, color: 'currentColor' } as const
 
 const router = createRouter({
   routeTree,
@@ -48,9 +54,11 @@ async function start() {
   }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
+      <IconoirProvider iconProps={ICON_DEFAULTS}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </IconoirProvider>
     </StrictMode>,
   )
 }

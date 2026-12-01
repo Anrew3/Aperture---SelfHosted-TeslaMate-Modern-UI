@@ -2,7 +2,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { H3HexagonLayer } from '@deck.gl/geo-layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { CalendarDays, EyeOff, Loader2, MapPin, ShieldAlert, Thermometer, Zap } from 'lucide-react'
+import { Calendar, EyeClosed, Flash, MapPin, ShieldAlert, SystemRestart, TemperatureHigh } from 'iconoir-react'
 import { useParkingHeatmap, useParkingSpots, useParkingStays } from '@/api/queries'
 import type { ParkingCell, ParkingStay } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -115,7 +115,7 @@ function HeatSection() {
           <MapView className="absolute inset-0" layers={layers} getTooltip={getTooltip} fitTo={fit} fitPadding={60} showNoTilesHint={false}>
             <div className="absolute bottom-4 left-4 z-10 w-60 rounded-[20px] bg-popover p-4 text-xs shadow-pop">
               <div className="mb-1.5 flex justify-between text-muted">
-                <span className="flex items-center gap-1.5">Hours parked {hm.isFetching ? <Loader2 className="size-3 animate-spin" /> : null}</span>
+                <span className="flex items-center gap-1.5">Hours parked {hm.isFetching ? <SystemRestart className="size-3 animate-spin" /> : null}</span>
                 <span>{data ? `${data.stays} stays` : ''}</span>
               </div>
               <div className="h-2 rounded-full" style={{ background: RAMP_CSS }} />
@@ -125,7 +125,7 @@ function HeatSection() {
               </div>
               {data?.hidden_stays ? (
                 <Link to="/settings/$section" params={{ section: 'places' }} search={{ hl: 'places.parking' }} className="mt-2 flex items-center gap-1 text-[11px] text-muted hover:text-fg">
-                  <EyeOff className="size-3" /> {data.hidden_stays} stays at hidden places not shown
+                  <EyeClosed className="size-3" /> {data.hidden_stays} stays at hidden places not shown
                 </Link>
               ) : null}
             </div>
@@ -201,7 +201,7 @@ function ParkedOn() {
           <h2 className="text-[28px] font-semibold leading-tight tracking-[-0.02em]">Where was I parked?</h2>
         </div>
         <label className="flex items-center gap-2 text-sm text-muted">
-          <CalendarDays className="size-4" />
+          <Calendar className="size-4" />
           <span className="sr-only">Day</span>
           <Input type="date" value={day} max={todayStr()} onChange={(e) => setDay(e.target.value)} className="h-9 w-[170px]" aria-label="Day" />
         </label>
@@ -248,13 +248,13 @@ function StayRow({ s }: { s: ParkingStay }) {
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {s.charged ? (
             <Badge tone="ok">
-              <Zap /> Charged{s.charged_kwh != null ? ` ${num(s.charged_kwh, 1)} kWh` : ''}
+              <Flash /> Charged{s.charged_kwh != null ? ` ${num(s.charged_kwh, 1)} kWh` : ''}
             </Badge>
           ) : null}
           {s.soc_lost != null && !s.charged ? <Badge>−{num(Math.max(0, s.soc_lost), 1)}% while parked</Badge> : null}
           {s.outside_temp != null ? (
             <Badge>
-              <Thermometer /> {num(temperature(s.outside_temp, units.temp))} {tempLabel(units.temp)}
+              <TemperatureHigh /> {num(temperature(s.outside_temp, units.temp))} {tempLabel(units.temp)}
             </Badge>
           ) : null}
           {s.sentry_likely ? (

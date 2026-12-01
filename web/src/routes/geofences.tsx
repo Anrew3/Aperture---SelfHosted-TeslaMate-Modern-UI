@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import { PolygonLayer, ScatterplotLayer } from '@deck.gl/layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { AlertTriangle, Calculator, Loader2, MapPin, MousePointerClick, Plus, Save, Trash2, X } from 'lucide-react'
+import { Calculator, CursorPointer, FloppyDisk, MapPin, Plus, SystemRestart, Trash, WarningTriangle, Xmark } from 'iconoir-react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { useDeleteGeofence, useGeofences, useSaveGeofence } from '@/api/queries'
@@ -318,7 +318,7 @@ function GeofencesPage() {
           >
             {!draft ? (
               <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-2 whitespace-nowrap rounded-full bg-popover px-3 py-1.5 text-[13px] text-muted shadow-pop">
-                <MousePointerClick className="size-3.5" /> Click the map to add a geofence
+                <CursorPointer className="size-3.5" /> Click the map to add a geofence
               </div>
             ) : (
               <div className="pointer-events-none absolute left-4 right-16 top-4 z-10 w-fit rounded-full bg-popover px-3 py-1.5 text-[13px] text-muted shadow-pop">
@@ -412,7 +412,7 @@ function Editor({
       <div className="flex items-center justify-between">
         <div className="text-[21px] font-semibold tracking-[-0.015em]">{draft.id != null ? 'Edit geofence' : 'New geofence'}</div>
         <button type="button" onClick={onCancel} className="rounded-lg p-1 text-muted hover:bg-sunken hover:text-fg" aria-label="Close editor">
-          <X className="size-4" />
+          <Xmark className="size-4" />
         </button>
       </div>
       <div>
@@ -440,7 +440,7 @@ function Editor({
 
       <div className="rounded-lg bg-inset p-4 text-xs">
         <div className="mb-2 flex items-center gap-1.5 font-medium text-muted">
-          Impact preview {impact.loading ? <Loader2 className="size-3 animate-spin" /> : null}
+          Impact preview {impact.loading ? <SystemRestart className="size-3 animate-spin" /> : null}
         </div>
         {impact.error ? (
           <div className="text-danger">{(impact.error as Error).message}</div>
@@ -453,7 +453,7 @@ function Editor({
             </div>
             {i.overlaps.length ? (
               <div className="flex items-start gap-1.5 text-warn">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <WarningTriangle className="mt-0.5 size-3.5 shrink-0" />
                 <span>Overlaps {i.overlaps.map((o) => o.name).join(', ')}</span>
               </div>
             ) : null}
@@ -467,11 +467,11 @@ function Editor({
       {saveError ? <div className="text-xs text-danger">{(saveError as Error).message}</div> : null}
       <div className="flex items-center gap-2">
         <Button onClick={onSave} disabled={!valid || saving}>
-          <Save /> {saving ? 'Saving…' : 'Save'}
+          <FloppyDisk /> {saving ? 'Saving…' : 'Save'}
         </Button>
         {draft.id != null ? (
           <Button variant="ghost" className="ml-auto text-danger hover:text-danger" onClick={onDelete}>
-            <Trash2 /> Delete
+            <Trash /> Delete
           </Button>
         ) : null}
       </div>

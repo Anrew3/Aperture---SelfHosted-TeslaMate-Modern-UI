@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { NavArrowDown } from 'iconoir-react'
 import * as DM from '@radix-ui/react-dropdown-menu'
 import { useApp } from '@/hooks/app'
 import { cn } from '@/lib/utils'
@@ -20,7 +20,7 @@ export function CarSelector() {
     <DM.Root>
       <DM.Trigger className="flex max-w-full items-center gap-1 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30">
         {inner}
-        <ChevronDown className="size-4 text-muted" />
+        <NavArrowDown className="size-4 text-muted" />
       </DM.Trigger>
       <DM.Portal>
         <DM.Content align="start" sideOffset={6} className="z-50 min-w-56 rounded-[14px] bg-popover p-1.5 shadow-pop">

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Refresh } from 'iconoir-react'
 import { useFuel, useInsightSettings, useSyncFuel, useUpdateFuel, useUpdateInsightSettings } from '@/api/queries'
 import type { EiaArea, FuelPriceSource, FuelStatus, InsightSettings, VehicleClassId } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -298,7 +298,7 @@ function SavingsCard({ s, save, badge, part }: { s: InsightSettings; save: (p: P
               }
             >
               <Button size="sm" variant="secondary" disabled={!f.eia.key.configured || sync.isPending || f.eia.running || !!blocked} onClick={() => sync.mutate()}>
-                <RefreshCw className={f.eia.running || sync.isPending ? 'animate-spin' : undefined} /> Refresh now
+                <Refresh className={f.eia.running || sync.isPending ? 'animate-spin' : undefined} /> Refresh now
               </Button>
             </Row>
           </>

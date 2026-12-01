@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { BarChart3 } from 'lucide-react'
+import { StatsReport } from 'iconoir-react'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/states'
@@ -40,7 +40,7 @@ export function ChartCard({
           </div>
         ) : empty ? (
           <div style={{ height }} className="grid place-items-center">
-            <EmptyState icon={<BarChart3 />} title={emptyTitle} hint={emptyHint} className="py-0" />
+            <EmptyState icon={<StatsReport />} title={emptyTitle} hint={emptyHint} className="py-0" />
           </div>
         ) : (
           children

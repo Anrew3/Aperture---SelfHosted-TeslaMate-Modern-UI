@@ -2,9 +2,7 @@
 // drill-down rows with chevrons, footnotes, the "Advanced" row and write-only key fields.
 import { Link } from '@tanstack/react-router'
 import { isValidElement, useState, type ReactNode } from 'react'
-import {
-  Bell, Car, ChevronRight, Fuel, Gauge, Globe, Info, KeyRound, MapPin, Plug, Shield, ShieldCheck, SlidersHorizontal, Sparkles, User, Zap,
-} from 'lucide-react'
+import { Bell, Car, DashboardSpeed, EvPlug, Flash, GasTank, Globe, InfoCircle, Key, MapPin, NavArrowRight, Settings, Shield, ShieldCheck, Sparks, User } from 'iconoir-react'
 import type { IconName, SectionId } from '@/lib/settingsNav'
 import { sectionPath } from '@/lib/settingsNav'
 import { maskedKey } from '@/lib/dcfc'
@@ -18,18 +16,18 @@ import { Switch } from '@/components/ui/switch'
 
 const ICONS: Record<IconName, typeof User> = {
   user: User,
-  sliders: SlidersHorizontal,
+  sliders: Settings,
   car: Car,
-  bolt: Zap,
-  fuel: Fuel,
-  gauge: Gauge,
+  bolt: Flash,
+  fuel: GasTank,
+  gauge: DashboardSpeed,
   'map-pin': MapPin,
-  sparkles: Sparkles,
+  sparkles: Sparks,
   bell: Bell,
   shield: Shield,
   globe: Globe,
-  plug: Plug,
-  info: Info,
+  plug: EvPlug,
+  info: InfoCircle,
 }
 
 /** Square icon tile like iOS Settings. Blue by default; neutral (black/white) for system pages. */
@@ -44,7 +42,7 @@ export function IconTile({ icon, tone = 'accent', className }: { icon: IconName;
         className,
       )}
     >
-      <I className="size-[17px]" strokeWidth={2} />
+      <I className="size-[18px]" strokeWidth={1.75} />
     </span>
   )
 }
@@ -148,7 +146,7 @@ export function NavRow({
         {detail ? <span className="block truncate text-[13px] text-subtle">{detail}</span> : null}
       </span>
       {badge}
-      <ChevronRight className="size-4 shrink-0 text-subtle" aria-hidden />
+      <NavArrowRight className="size-4 shrink-0 text-subtle" aria-hidden />
     </>
   )
   const cls = 'flex min-h-[52px] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-elev-hover focus-visible:bg-elev-hover focus-visible:outline-none'
@@ -201,7 +199,7 @@ export function BlockedNotice({ label, children }: { label: string | null; child
 export function MaskedKey({ last4 }: { last4: string | null }) {
   return (
     <span className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-inset px-3 font-mono text-sm tracking-wider" data-masked-key>
-      <KeyRound className="size-3.5 text-muted" />
+      <Key className="size-3.5 text-muted" />
       {maskedKey(last4)}
     </span>
   )

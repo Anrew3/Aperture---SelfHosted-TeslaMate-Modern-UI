@@ -1,4 +1,4 @@
-import { Check, RotateCcw, X } from 'lucide-react'
+import { Check, Undo, Xmark } from 'iconoir-react'
 import { usePriceSuggestion, usePriceSuggestionAction } from '@/api/queries'
 import type { ChargeSummary } from '@/api/types'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
@@ -101,12 +101,12 @@ export function SuggestionTile({ c, currency }: { c: ChargeSummary; currency: st
           ) : null}
           {canReject ? (
             <Button size="sm" variant="secondary" disabled={m.isPending} onClick={() => m.mutate('reject')}>
-              <X /> Reject
+              <Xmark /> Reject
             </Button>
           ) : null}
           {canUndo ? (
             <Button size="sm" variant="secondary" disabled={m.isPending} onClick={() => m.mutate('undo')}>
-              <RotateCcw /> Undo
+              <Undo /> Undo
             </Button>
           ) : null}
           <DcfcAttribution href={s?.station_url} className="ml-auto text-xs text-subtle" />

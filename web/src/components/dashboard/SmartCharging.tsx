@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bot, CalendarClock, Leaf, MapPin, Pause, Play, TriangleAlert, Zap } from 'lucide-react'
+import { Brain, Calendar, Flash, Leaf, MapPin, Pause, Play, WarningTriangle } from 'iconoir-react'
 import type { SmartCharge, SmartChargePatch, SmartChargePlan } from '@/api/types'
 import { useCarControl, useSettings, useSmartCharge, useUpdateSmartCharge } from '@/api/queries'
 import { Button } from '@/components/ui/button'
@@ -89,7 +89,7 @@ export function SmartChargeIndicator({ data, onPause, busy }: { data: SmartCharg
       )}
     >
       <span className="relative grid size-7 shrink-0 place-items-center rounded-full bg-elev">
-        <Bot className={cn('size-4', tone === 'danger' ? 'text-danger' : tone === 'warn' ? 'text-warn' : paused ? 'text-muted' : 'text-ok')} />
+        <Brain className={cn('size-4', tone === 'danger' ? 'text-danger' : tone === 'warn' ? 'text-warn' : paused ? 'text-muted' : 'text-ok')} />
         {!paused && tone === 'ok' ? <span className="absolute -right-0.5 -top-0.5 size-2 animate-pulse rounded-full bg-ok" /> : null}
       </span>
       <div className="min-w-0 flex-1">
@@ -182,7 +182,7 @@ export function SmartChargingView({ data, currency, now, canStartNow, busy, onPa
 
               {!plan.meets_target ? (
                 <div className="flex items-start gap-2 rounded-lg bg-warn/10 px-3 py-2.5 text-sm" data-smart-warning>
-                  <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
+                  <WarningTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
                   <div>
                     <div className="font-medium">
                       Won’t make it: {Math.floor(plan.soc_at_departure)}% of {plan.target_soc}% by {dayTime(plan.departure, tz)}
@@ -194,7 +194,7 @@ export function SmartChargingView({ data, currency, now, canStartNow, busy, onPa
 
               {!(automationOn && !s.paused) ? (
                 <div className="flex items-start gap-2 text-sm" data-smart-advice>
-                  <CalendarClock className="mt-0.5 size-4 shrink-0 text-accent" />
+                  <Calendar className="mt-0.5 size-4 shrink-0 text-accent" />
                   <span>
                     <span className="font-medium">{plan.advice}</span>
                     {a.available ? null : <span className="block text-xs text-subtle">Advisory: start and stop charging from the car or the Tesla app.</span>}
@@ -209,7 +209,7 @@ export function SmartChargingView({ data, currency, now, canStartNow, busy, onPa
                   onClick={() => (canStartNow ? onChargeNow() : setShowNow((v) => !v))}
                   data-charge-now
                 >
-                  <Zap /> Charge now instead
+                  <Flash /> Charge now instead
                 </Button>
                 {plan.savings > 0 ? (
                   <span className="inline-flex items-center gap-1 text-xs text-ok">

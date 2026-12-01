@@ -1,7 +1,7 @@
 import { Command } from 'cmdk'
 import * as D from '@radix-ui/react-dialog'
 import { useNavigate } from '@tanstack/react-router'
-import { BatteryCharging, Moon, Route as RouteIcon, Search, Sun } from 'lucide-react'
+import { BatteryCharging, HalfMoon, PathArrow as RouteIcon, Search, SunLight } from 'iconoir-react'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
@@ -75,7 +75,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                   </Command.Item>
                 ))}
                 <Command.Item value="toggle theme dark light" onSelect={() => go(() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark'))} className={item}>
-                  {resolvedTheme === 'dark' ? <Sun /> : <Moon />} Toggle theme
+                  {resolvedTheme === 'dark' ? <SunLight /> : <HalfMoon />} Toggle theme
                 </Command.Item>
               </Command.Group>
               {drives.data?.items.length ? (

@@ -1,4 +1,4 @@
-import { ArrowRight, Check, RotateCcw, X } from 'lucide-react'
+import { ArrowRight, Check, Undo, Xmark } from 'iconoir-react'
 import type { AiProposal } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -70,12 +70,12 @@ export function ProposalCard({
               <Check /> Apply
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAction('dismiss')}>
-              <X /> Dismiss
+              <Xmark /> Dismiss
             </Button>
           </>
         ) : p.undoable ? (
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction('undo')}>
-            <RotateCcw /> Undo
+            <Undo /> Undo
           </Button>
         ) : null}
         <span className="ml-auto text-[11px] text-subtle">{p.source === 'mcp' ? p.source_label : 'Ion'}</span>

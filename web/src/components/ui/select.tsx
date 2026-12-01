@@ -1,5 +1,5 @@
 import * as S from '@radix-ui/react-select'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, NavArrowDown } from 'iconoir-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -36,7 +36,7 @@ export function Select<T extends string>({
           <S.Value placeholder={placeholder} />
         </span>
         <S.Icon>
-          <ChevronDown className="size-4 text-muted" />
+          <NavArrowDown className="size-4 text-muted" />
         </S.Icon>
       </S.Trigger>
       <S.Portal>

@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Lock } from 'lucide-react'
+import { Lock } from 'iconoir-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { isSsoMode } from '@/lib/session'
 import { Skeleton } from '@/components/ui/skeleton'

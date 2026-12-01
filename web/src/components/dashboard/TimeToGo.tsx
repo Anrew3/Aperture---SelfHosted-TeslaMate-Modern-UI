@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { CheckCircle2, Clock, Navigation, PlugZap, TrafficCone, TriangleAlert, Zap } from 'lucide-react'
+import { CheckCircle, Clock, EvPlugCharging, Flash, Navigator, WarningTriangle } from 'iconoir-react'
 import type { Car, DeparturePlan, LiveState } from '@/api/types'
 import { useCarControl, useDeparture, useUpdateDeparture } from '@/api/queries'
 import { Card } from '@/components/ui/card'
@@ -96,7 +96,7 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
         }
         status={
           <>
-            <Navigation className="text-accent" />
+            <Navigator className="text-accent" />
             <span className="truncate">{s.active_route_destination}</span>
           </>
         }
@@ -106,7 +106,7 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
             <span>{fmt.dist(km, units, 1)} left</span>
             {s.active_route_traffic_minutes_delay ? (
               <span className="inline-flex items-center gap-1 text-warn">
-                <TrafficCone className="size-3.5" /> +{duration(s.active_route_traffic_minutes_delay)} traffic
+                <WarningTriangle className="size-3.5" /> +{duration(s.active_route_traffic_minutes_delay)} traffic
               </span>
             ) : (
               <span>No traffic delay</span>
@@ -132,7 +132,7 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
         }
         status={
           <span className="inline-flex items-center gap-2 text-ok">
-            <Zap /> Charging to limit
+            <Flash /> Charging to limit
           </span>
         }
         headline={countdownHuman(secs)}
@@ -157,11 +157,11 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
       status={
         s.state === 'driving' ? (
           <span className="inline-flex items-center gap-2 text-accent">
-            <Navigation /> On the road
+            <Navigator /> On the road
           </span>
         ) : (
           <span className="inline-flex items-center gap-2 text-ok">
-            <CheckCircle2 /> Ready
+            <CheckCircle /> Ready
           </span>
         )
       }
@@ -173,7 +173,7 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
           </span>
         ) : s.plugged_in ? (
           <span>
-            <PlugZap className="mr-1 inline size-3.5 align-[-3px]" /> Plugged in · range available now
+            <EvPlugCharging className="mr-1 inline size-3.5 align-[-3px]" /> Plugged in · range available now
           </span>
         ) : (
           'Range available now'
@@ -215,9 +215,9 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
             <div className="text-sm text-muted">Planner is off. Turn it on to track readiness.</div>
           ) : r.verdict.kind === 'ready' ? (
             <div className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-ok" />
+              <CheckCircle className="mt-0.5 size-5 shrink-0 text-ok" />
               <div>
-                <div className="font-semibold">Ready by {departureLabel} ✓</div>
+                <div className="font-semibold">Ready by {departureLabel}</div>
                 <div className="text-xs text-muted">
                   {r.target}% target{r.readyAt && r.readyAt.getTime() > now + 60_000 ? ` · reached ${clockTime(r.readyAt)}` : ''}
                 </div>
@@ -225,7 +225,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
             </div>
           ) : r.verdict.kind === 'short' ? (
             <div className="flex items-start gap-2">
-              <TriangleAlert className="mt-0.5 size-5 shrink-0 text-warn" />
+              <WarningTriangle className="mt-0.5 size-5 shrink-0 text-warn" />
               <div>
                 <div className="font-semibold">
                   Will be at {Math.floor(r.verdict.socAtDeparture)}% by {departureLabel}

@@ -1,6 +1,6 @@
 import * as D from '@radix-ui/react-dialog'
 import { useState } from 'react'
-import { ChevronRight, Navigation, X } from 'lucide-react'
+import { NavArrowRight, Navigator, Xmark } from 'iconoir-react'
 import { RangePlanner, type RangeDest } from './RangePlanner'
 
 /**
@@ -25,12 +25,12 @@ export function RangeSheet({ open, onOpenChange, initial = null }: { open: boole
         >
           <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-sunken md:hidden" aria-hidden />
           <div className="mb-5 flex items-center gap-2 pr-10">
-            <Navigation className="size-5 text-accent" />
+            <Navigator className="size-5 text-accent" />
             <D.Title className="text-[21px] font-semibold tracking-[-0.015em]">Can I make it?</D.Title>
           </div>
           <RangePlanner dest={dest} onDest={setDest} />
           <D.Close className="absolute right-4 top-4 grid size-8 place-items-center rounded-full bg-sunken text-muted hover:text-fg" aria-label="Close">
-            <X className="size-4" />
+            <Xmark className="size-4" />
           </D.Close>
         </D.Content>
       </D.Portal>
@@ -50,13 +50,13 @@ export function RangeLauncher() {
         data-testid="range-launcher"
       >
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors group-hover:text-accent">
-          <Navigation className="size-4" />
+          <Navigator className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium">Can I make it?</span>
           <span className="block truncate text-[13px] text-muted">Check arrival charge for a trip, from your own driving history.</span>
         </span>
-        <ChevronRight className="size-4 shrink-0 text-subtle" />
+        <NavArrowRight className="size-4 shrink-0 text-subtle" />
       </button>
       {open ? <RangeSheet open={open} onOpenChange={setOpen} /> : null}
     </>

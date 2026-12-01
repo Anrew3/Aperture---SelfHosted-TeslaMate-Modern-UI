@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, Printer } from 'lucide-react'
+import { NavArrowLeft, NavArrowRight, Printer } from 'iconoir-react'
 import { useRecap } from '@/api/queries'
 import type { Recap } from '@/api/types'
 import { useApp } from '@/hooks/app'
@@ -28,11 +28,11 @@ function ReportPage() {
       <div className="flex flex-wrap items-center justify-between gap-3" data-noprint data-reveal>
         <div className="flex items-center gap-1">
           <Button variant="secondary" size="icon" aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>
-            <ChevronLeft />
+            <NavArrowLeft />
           </Button>
           <span className="min-w-40 text-center text-[17px] font-semibold">{monthTitle(month)}</span>
           <Button variant="secondary" size="icon" aria-label="Next month" disabled={month >= current} onClick={() => setMonth((m) => shiftMonth(m, 1))}>
-            <ChevronRight />
+            <NavArrowRight />
           </Button>
         </div>
         <Button onClick={() => window.print()} disabled={!q.data}>
