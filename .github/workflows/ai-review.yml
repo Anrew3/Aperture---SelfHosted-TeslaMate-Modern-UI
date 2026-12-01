@@ -8,7 +8,7 @@ name: ai-review
 # token); no API key is stored. The IDs are identifiers, kept as Actions variables.
 # Safety:
 # - `pull_request` (not pull_request_target): fork PRs get no OIDC/secrets, so they are skipped.
-# - Runs only for the maintainer and Dependabot.
+# - Runs only for the maintainer's PRs (Dependabot's token is read-only, so it cannot post reviews).
 # - The model only sees the diff as text: no tools, no repo access, no code execution.
 # - Fails closed: truncated diff, malformed reply or any error means no approval.
 # - Only the exact reviewed commit is approved.
@@ -30,7 +30,7 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.actor == 'Anrew3' || github.actor == 'dependabot[bot]')
+      github.actor == 'Anrew3'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -100,7 +100,7 @@ jobs:
               "messages": [{"role": "user", "content": user}]},
               {"authorization": "Bearer " + tok, "anthropic-version": "2026-10-21", "content-type": "application/json"})
           text = "".join(b.get("text", "") for b in resp["content"])
-          print("stop_reason:", resp.get("stop_reason"), "| blocks:", [b.get("type") for b in resp["content"]], "| head:", text[:300].replace("\n", " "))
+          print("stop_reason:", resp.get("stop_reason"))
           try:
               out = json.loads(text[text.index("{"): text.rindex("}") + 1])
               verdict = out["verdict"]
