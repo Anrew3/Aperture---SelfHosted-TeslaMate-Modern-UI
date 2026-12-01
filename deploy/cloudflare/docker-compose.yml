@@ -29,7 +29,7 @@ services:
     networks: [aperture-edge]
 
   aperture:
-    image: ghcr.io/your-user/aperture:latest     # or: build: ../..
+    image: ghcr.io/apertureev/aperture:latest     # or: build: ../..
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

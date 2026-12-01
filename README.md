@@ -91,3 +91,20 @@ cd web && pnpm install && VITE_MOCK=1 pnpm dev
 cd backend && scripts/test-db.sh up
 APERTURE_AUTH=none DATABASE_URL=postgres://... cargo run
 ```
+
+## Images
+Tagged releases publish signed multi-arch images (amd64 + arm64) to GHCR:
+
+| Image | Purpose |
+|---|---|
+| `ghcr.io/apertureev/aperture` | Default, **read-only** build (no car-command code) |
+| `ghcr.io/apertureev/aperture-car-control` | Includes car commands (still off until `APERTURE_CAR_CONTROL=on`) |
+| `ghcr.io/apertureev/aperture-egress` | Allowlist-only egress proxy for the hardened topology |
+
+Every release lists image digests and the egress policy fingerprint. Verify before running:
+```sh
+cosign verify ghcr.io/apertureev/aperture:<version> \
+  --certificate-identity-regexp '^https://github.com/ApertureEV/aperture/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+Documentation: https://github.com/ApertureEV/docs

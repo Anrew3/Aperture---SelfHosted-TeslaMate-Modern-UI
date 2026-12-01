@@ -25,7 +25,7 @@ services:
     # Joins the TeslaMate compose network (default) so `database` / `mosquitto` resolve.
 
   aperture:
-    image: ghcr.io/your-user/aperture:latest   # or: build: ./aperture
+    image: ghcr.io/apertureev/aperture:latest   # or: build: ./aperture
     restart: unless-stopped
     network_mode: service:aperture-ts
     depends_on: [aperture-ts, database, mosquitto]

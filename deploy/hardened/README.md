@@ -57,11 +57,11 @@ $EDITOR aperture/egress/allowlist.toml        # keep only what you use (see belo
 sudo chown 65532:65532 aperture/state
 
 # Build the proxy image (or set `image:` to one you publish yourself)
-docker build -t ghcr.io/your-user/aperture-egress:latest aperture/src/egress-proxy
+docker build -t ghcr.io/apertureev/aperture-egress:latest aperture/src/egress-proxy
 
 # Check the allowlist with the same binary (exit 0 = valid, 2 = invalid; it never starts on 2)
 docker run --rm -v "$PWD/aperture/egress/allowlist.toml:/a.toml:ro" \
-  ghcr.io/your-user/aperture-egress:latest --check-config --config /a.toml
+  ghcr.io/apertureev/aperture-egress:latest --check-config --config /a.toml
 
 # Pick ONE mode file: tailscale.yml, pangolin.yml or cloudflare.yml
 docker compose -f docker-compose.yml -f aperture/hardened/docker-compose.yml \
