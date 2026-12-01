@@ -16,7 +16,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, de::DeserializeOwned};
-use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
+use tower_http::{compression::{CompressionLayer, DefaultPredicate}, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
 use crate::{
     auth, error::AppError, security, state::AppState, static_files, tiles, time::parse_iso,
@@ -129,7 +129,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(protected)
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .fallback(static_files::spa)
-        .layer(CompressionLayer::new());
+        // DefaultPredicate never compresses `text/event-stream`, so SSE frames
+        // are flushed immediately through Pangolin / Cloudflare.
+        .layer(CompressionLayer::new().compress_when(DefaultPredicate::new()));
 
     // Tiles are not compressed (Range responses must stay byte-exact).
     let tiles = Router::new()

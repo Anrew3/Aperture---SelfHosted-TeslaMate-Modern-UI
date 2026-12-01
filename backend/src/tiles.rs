@@ -13,6 +13,8 @@ use tokio_util::io::ReaderStream;
 
 use crate::{error::AppError, state::AppState};
 
+pub const TILES_CACHE_CONTROL: &str = "private, max-age=3600, no-transform";
+
 /// Accepts `name.pmtiles` where name matches `[a-z0-9_-]+` (max 64 chars).
 /// Returns the bare name.
 pub fn validate_file_name(file: &str) -> Option<&str> {
@@ -127,7 +129,9 @@ async fn serve_file(path: &Path, headers: &HeaderMap) -> std::io::Result<Respons
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::ETAG, HeaderValue::from_str(&etag).unwrap())
-        .header(header::CACHE_CONTROL, "public, max-age=3600");
+        // `private`: tiles sit behind auth, so shared caches (Cloudflare) must not
+        // store them. `no-transform`: proxies must not re-encode, or Range breaks.
+        .header(header::CACHE_CONTROL, TILES_CACHE_CONTROL);
 
     let resp = match spec {
         RangeSpec::Full => builder

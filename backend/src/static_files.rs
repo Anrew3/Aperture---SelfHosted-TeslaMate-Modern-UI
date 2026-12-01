@@ -16,7 +16,11 @@ struct Assets;
 fn asset_response(path: &str) -> Option<Response> {
     let file = Assets::get(path)?;
     let mime = file.metadata.mimetype();
-    let cache = if path == "index.html" || path == "sw.js" || path.ends_with(".webmanifest") {
+    // index.html is never stored by the browser or a proxy cache (Cloudflare),
+    // so a new deploy and an expired SSO session are both picked up on reload.
+    let cache = if path == "index.html" {
+        "no-store"
+    } else if path == "sw.js" || path.ends_with(".webmanifest") {
         "no-cache"
     } else if path.starts_with("assets/") {
         "public, max-age=31536000, immutable"
