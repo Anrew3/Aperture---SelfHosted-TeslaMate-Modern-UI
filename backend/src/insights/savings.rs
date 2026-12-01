@@ -1,6 +1,6 @@
-//! CO₂ and money saved vs the comparison petrol car.
+//! CO₂ and money saved vs the comparison gas car.
 //!
-//! Petrol cost is computed per drive: distance × L/100 km ÷ 100 × the petrol price
+//! Gas cost is computed per drive: distance × L/100 km ÷ 100 × the gas price
 //! of that drive's day (the EIA week, converted with the ECB rate when needed,
 //! else "My price"). EV cost is the sum of known charging costs (TeslaMate,
 //! geofence time-of-use tariffs, manual edits, DCFC Tracker); sessions without a
@@ -16,8 +16,8 @@ use crate::{
     time::Ts,
 };
 
-/// Tank-to-wheel CO₂ of petrol, kg per litre (km units; see `fuel::units`).
-pub const PETROL_KG_CO2_PER_L: f64 = crate::fuel::units::PETROL_KG_CO2_PER_L;
+/// Tank-to-wheel CO₂ of gasoline, kg per litre (km units; see `fuel::units`).
+pub const GASOLINE_KG_CO2_PER_L: f64 = crate::fuel::units::GASOLINE_KG_CO2_PER_L;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct FxUsed {
@@ -85,14 +85,14 @@ pub fn compute(
     let uncosted: f64 = charges.iter().filter(|c| c.cost.is_none()).map(|c| c.kwh).sum();
     let ev_cost = charges.iter().filter_map(|c| c.cost).fold(None, |a: Option<f64>, c| Some(a.unwrap_or(0.0) + c));
     let l100 = ctx.vehicle.l_per_100km;
-    let (mut distance, mut litres, mut petrol_cost, mut eia_km, mut fallback_km) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut distance, mut litres, mut gas_cost, mut eia_km, mut fallback_km) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let mut fx_date: Option<NaiveDate> = None;
     for d in drives.iter().filter(|d| d.km.is_finite() && d.km > 0.0) {
         let l = d.km * l100 / 100.0;
         let p = ctx.book.price(d.day);
         distance += d.km;
         litres += l;
-        petrol_cost += l * p.per_l;
+        gas_cost += l * p.per_l;
         if p.eia {
             eia_km += d.km;
         } else if ctx.book.source == PriceSource::Eia {
@@ -103,7 +103,7 @@ pub fn compute(
         }
     }
     let ev_co2 = ev_kwh * s.grid_co2_g_per_kwh / 1000.0;
-    let petrol_co2 = litres * ctx.co2_kg_per_l;
+    let gas_co2 = litres * ctx.co2_kg_per_l;
     let fx = match (&ctx.book.fx, fx_date) {
         (crate::fuel::FxMode::Ecb(cur, _), Some(date)) => Some(FxUsed { source: "ecb", currency: cur.clone(), date }),
         _ => None,
@@ -118,19 +118,19 @@ pub fn compute(
         uncosted_kwh: round(uncosted, 2),
         ev_cost_complete: uncosted <= 0.0,
         petrol_litres: round(litres, 2),
-        petrol_cost: round(petrol_cost, 2),
+        petrol_cost: round(gas_cost, 2),
         // With no known cost at all, "saved" would be overstated: report null.
-        saved: ev_cost.map(|c| round(petrol_cost - c, 2)),
+        saved: ev_cost.map(|c| round(gas_cost - c, 2)),
         ev_co2_kg: round(ev_co2, 1),
-        petrol_co2_kg: round(petrol_co2, 1),
-        co2_saved_kg: round(petrol_co2 - ev_co2, 1),
+        petrol_co2_kg: round(gas_co2, 1),
+        co2_saved_kg: round(gas_co2 - ev_co2, 1),
         petrol_co2_kg_per_l: round(ctx.co2_kg_per_l, 3),
         fuel: FuelUsed {
             vehicle: ctx.vehicle.clone(),
             price_source: ctx.book.source,
             grade: ctx.vehicle.grade,
             area: ctx.area,
-            avg_price_per_l: (litres > 0.0).then(|| round(petrol_cost / litres, 3)),
+            avg_price_per_l: (litres > 0.0).then(|| round(gas_cost / litres, 3)),
             eia_km: round(eia_km, 2),
             fallback_km: round(fallback_km, 2),
             fx,
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn petrol_comparison() {
+    fn gas_comparison() {
         let (s, ctx) = custom(8.0, 2.0);
         let charges = [CostedKwh { kwh: 150.0, cost: Some(30.0) }, CostedKwh { kwh: 50.0, cost: None }, CostedKwh { kwh: 20.0, cost: Some(0.0) }];
         let drives = [DriveKm { day: d("2026-11-01"), km: 600.0 }, DriveKm { day: d("2026-11-02"), km: 400.0 }];

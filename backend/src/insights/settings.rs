@@ -1,5 +1,5 @@
 //! `InsightSettings` in `aperture.settings` under key `insights`: trip grouping,
-//! grid CO₂, and the "Cost savings vs. petrol" comparison (vehicle class, fuel
+//! grid CO₂, and the "Cost savings vs. gas" comparison (vehicle class, fuel
 //! price source, opt-in EIA fuel prices and ECB exchange rates).
 
 use serde::{Deserialize, Serialize};

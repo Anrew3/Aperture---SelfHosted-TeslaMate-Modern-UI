@@ -121,7 +121,7 @@ tool!(
     "get_savings",
     "Savings & CO₂",
     ToolKind::Read,
-    "Fuel-cost and CO₂ savings versus a comparable petrol car for a window, using the owner's insight settings \
+    "Fuel-cost and CO₂ savings versus a comparable gas car for a window, using the owner's insight settings \
      (fuel price, consumption, grid intensity). Money in the app currency.",
     object(&window_props()),
     savings
@@ -158,10 +158,10 @@ pub(super) fn period_window(p: Option<&str>, now: chrono::DateTime<chrono::Utc>)
 tool!(
     GetCostSavings,
     "get_cost_savings",
-    "Cost savings vs. petrol",
+    "Cost savings vs. gas",
     ToolKind::Read,
-    "Money and CO₂ saved versus the comparison petrol car for a period: the comparison vehicle class and MPG, the \
-     fuel price source (EIA weekly average priced per drive week, or the owner's price), petrol cost, actual charging \
+    "Money and CO₂ saved versus the comparison gas car for a period: the comparison vehicle class and MPG, the \
+     fuel price source (EIA weekly average priced per drive week, or the owner's price), gas cost, actual charging \
      cost (incomplete when sessions lack a price) and CO₂ avoided. Money in the app currency.",
     object(&[
         car_id_prop(),

@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { CheckCircle2, Clock, Navigation, PlugZap, TrafficCone, TriangleAlert, Zap } from 'lucide-react'
 import type { Car, DeparturePlan, LiveState } from '@/api/types'
 import { useCarControl, useDeparture, useUpdateDeparture } from '@/api/queries'
-import { Card, CardBody, CardHeader } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
@@ -23,34 +23,61 @@ type Tab = 'now' | 'plan'
 export function TimeToGoCard({ state, car, units }: { state: LiveState | undefined; car: Car | undefined; units: Units }) {
   const [tab, setTab] = useState<Tab>('now')
   return (
-    <Card className="h-full min-w-0 overflow-hidden">
-      <CardHeader
-        eyebrow="Time to go"
-        title={tab === 'now' ? 'Right now' : 'Departure'}
-        action={
-          <AnimatedTabs
-            size="sm"
-            value={tab}
-            onChange={setTab}
-            ariaLabel="Time to go view"
-            options={[
-              { value: 'now', label: 'Now' },
-              { value: 'plan', label: 'Departure' },
-            ]}
-          />
-        }
-      />
-      <CardBody className="space-y-4">
+    <Card className="flex h-full w-full min-w-0 flex-col overflow-hidden p-6" data-testid="time-to-go">
+      {/* Title row: the segmented control sits on the title block's centre line */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-[0.02em] text-muted">Time to go</div>
+          <div className="truncate text-[21px] font-semibold leading-tight tracking-[-0.015em]">{tab === 'now' ? 'Right now' : 'Departure'}</div>
+        </div>
+        <AnimatedTabs
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          ariaLabel="Time to go view"
+          className="shrink-0"
+          options={[
+            { value: 'now', label: 'Now' },
+            { value: 'plan', label: 'Departure' },
+          ]}
+        />
+      </div>
+      <div className="mt-4 empty:hidden">
         <SmartChargeBanner carId={car?.id} />
-        {tab === 'now' ? <LiveTimeToGo state={state} units={units} /> : <DeparturePlanner state={state} car={car} units={units} />}
-      </CardBody>
+      </div>
+      {tab === 'now' ? (
+        // Fills the remaining height so the ring and text sit on the card's vertical centre.
+        <div className="flex min-h-[124px] flex-1 items-center pt-5">
+          <LiveTimeToGo state={state} units={units} />
+        </div>
+      ) : (
+        <div className="pt-5">
+          <DeparturePlanner state={state} car={car} units={units} />
+        </div>
+      )}
     </Card>
+  )
+}
+
+/** Ring + text grid shared by every "Time to go" state and the Departure tab, so nothing jumps between them. */
+const RING_ROW = 'grid w-full grid-cols-[88px_minmax(0,1fr)] items-center gap-5'
+
+function RingRow({ ring, status, headline, meta }: { ring: ReactNode; status: ReactNode; headline: ReactNode; meta?: ReactNode }) {
+  return (
+    <div className={RING_ROW} data-ring-row>
+      {ring}
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2 text-sm font-medium leading-5 [&_svg]:size-4 [&_svg]:shrink-0">{status}</div>
+        <div className="mt-1 truncate text-[32px] font-semibold leading-[38px] tracking-[-0.025em] tabular">{headline}</div>
+        {meta ? <div className="mt-1 text-xs leading-[18px] text-muted">{meta}</div> : null}
+      </div>
+    </div>
   )
 }
 
 function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units: Units }) {
   const now = useNow(1000)
-  if (!s) return <Skeleton className="h-28" />
+  if (!s) return <Skeleton className="h-[88px] w-full" />
   const charging = s.state === 'charging' || (s.charger_power ?? 0) > 0
   const navigating = s.active_route_destination != null && s.active_route_minutes_to_arrival != null
   const scheduled = s.scheduled_charging_start_time ? new Date(s.scheduled_charging_start_time) : null
@@ -60,18 +87,22 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
     const eta = new Date(now + mins * 60_000)
     const km = s.active_route_km_to_arrival ?? (s.active_route_miles_to_arrival != null ? s.active_route_miles_to_arrival * 1.609344 : null)
     return (
-      <div className="flex items-center gap-4">
-        <CountdownRing fraction={Math.min(1, mins / 120)} color="var(--accent)">
-          <div className="text-sm font-semibold tabular">{clockTime(eta)}</div>
-          <div className="text-[10px] uppercase tracking-wide text-subtle">ETA</div>
-        </CountdownRing>
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Navigation className="size-4 shrink-0 text-accent" />
+      <RingRow
+        ring={
+          <CountdownRing fraction={Math.min(1, mins / 120)} color="var(--accent)">
+            <div className="text-sm font-semibold tabular">{clockTime(eta)}</div>
+            <div className="text-[10px] uppercase tracking-wide text-subtle">ETA</div>
+          </CountdownRing>
+        }
+        status={
+          <>
+            <Navigation className="text-accent" />
             <span className="truncate">{s.active_route_destination}</span>
-          </div>
-          <div className="text-[32px] font-semibold leading-tight tracking-[-0.025em] tabular">{duration(mins)}</div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          </>
+        }
+        headline={duration(mins)}
+        meta={
+          <span className="flex flex-wrap gap-x-3 gap-y-0.5">
             <span>{fmt.dist(km, units, 1)} left</span>
             {s.active_route_traffic_minutes_delay ? (
               <span className="inline-flex items-center gap-1 text-warn">
@@ -81,9 +112,9 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
               <span>No traffic delay</span>
             )}
             <span>Arrive at {fmt.pct(s.active_route_energy_at_arrival)}</span>
-          </div>
-        </div>
-      </div>
+          </span>
+        }
+      />
     )
   }
 
@@ -92,46 +123,63 @@ function LiveTimeToGo({ state: s, units }: { state: LiveState | undefined; units
     const done = new Date(now + secs * 1000)
     const progress = s.charge_limit_soc ? (s.battery_level ?? 0) / s.charge_limit_soc : 0
     return (
-      <div className="flex items-center gap-4">
-        <CountdownRing fraction={progress} color="var(--ok)">
-          <div className="text-sm font-semibold tabular">{clockTime(done)}</div>
-          <div className="text-[10px] uppercase tracking-wide text-subtle">at {s.charge_limit_soc ?? '—'}%</div>
-        </CountdownRing>
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex items-center gap-2 text-sm font-medium text-ok">
-            <Zap className="size-4" /> Charging to limit
-          </div>
-          <div className="text-[32px] font-semibold leading-tight tracking-[-0.025em] tabular">{countdownHuman(secs)}</div>
-          <div className="text-xs text-muted">
+      <RingRow
+        ring={
+          <CountdownRing fraction={progress} color="var(--ok)">
+            <div className="text-sm font-semibold tabular">{clockTime(done)}</div>
+            <div className="text-[10px] uppercase tracking-wide text-subtle">at {s.charge_limit_soc ?? '—'}%</div>
+          </CountdownRing>
+        }
+        status={
+          <span className="inline-flex items-center gap-2 text-ok">
+            <Zap /> Charging to limit
+          </span>
+        }
+        headline={countdownHuman(secs)}
+        meta={
+          <>
             Ready at {clockTime(done)} · {fmt.kw(s.charger_power)} · +{fmt.kwh(s.charge_energy_added)}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
     )
   }
 
   const range = preferredRangeKm(s, units.preferredRange)
   return (
-    <div className="flex items-center gap-4">
-      <div className="grid size-16 shrink-0 place-items-center rounded-full bg-ok/10 text-ok">
-        <CheckCircle2 className="size-7" />
-      </div>
-      <div className="min-w-0 space-y-1">
-        <div className="text-[32px] font-semibold leading-tight tracking-[-0.025em]">Ready</div>
-        <div className="text-sm text-muted">
-          {fmt.dist(range, units)} range · {fmt.pct(s.battery_level)}
-        </div>
-        {scheduled && scheduled.getTime() > now ? (
-          <div className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <Clock className="size-3.5" /> Scheduled charging starts {clockTime(scheduled)}
-          </div>
+    <RingRow
+      ring={
+        <CountdownRing fraction={(s.battery_level ?? 0) / 100} color="var(--ok)">
+          <div className="text-sm font-semibold tabular">{fmt.pct(s.battery_level)}</div>
+          <div className="text-[10px] uppercase tracking-wide text-subtle">battery</div>
+        </CountdownRing>
+      }
+      status={
+        s.state === 'driving' ? (
+          <span className="inline-flex items-center gap-2 text-accent">
+            <Navigation /> On the road
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-2 text-ok">
+            <CheckCircle2 /> Ready
+          </span>
+        )
+      }
+      headline={fmt.dist(range, units)}
+      meta={
+        scheduled && scheduled.getTime() > now ? (
+          <span>
+            <Clock className="mr-1 inline size-3.5 align-[-3px]" /> Scheduled charging starts {clockTime(scheduled)}
+          </span>
         ) : s.plugged_in ? (
-          <div className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <PlugZap className="size-3.5" /> Plugged in
-          </div>
-        ) : null}
-      </div>
-    </div>
+          <span>
+            <PlugZap className="mr-1 inline size-3.5 align-[-3px]" /> Plugged in · range available now
+          </span>
+        ) : (
+          'Range available now'
+        )
+      }
+    />
   )
 }
 
@@ -157,7 +205,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
+      <div className={RING_ROW} data-ring-row>
         <CountdownRing fraction={secsLeft / 86400} color={r.verdict.kind === 'short' ? 'var(--warn)' : 'var(--accent)'}>
           <div className="text-[13px] font-semibold leading-tight tabular">{r.departure ? countdownHuman(secsLeft) : '—'}</div>
           <div className="text-[10px] uppercase tracking-wide text-subtle">to leave</div>

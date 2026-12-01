@@ -1,6 +1,6 @@
 import * as D from '@radix-ui/react-dialog'
 import { useState } from 'react'
-import { Navigation, X } from 'lucide-react'
+import { ChevronRight, Navigation, X } from 'lucide-react'
 import { RangePlanner, type RangeDest } from './RangePlanner'
 
 /**
@@ -38,7 +38,7 @@ export function RangeSheet({ open, onOpenChange, initial = null }: { open: boole
   )
 }
 
-/** A tappable "Where to?" field that opens the sheet (overview). */
+/** A calm "Can I make it?" row that opens the sheet (bottom of the overview). */
 export function RangeLauncher() {
   const [open, setOpen] = useState(false)
   return (
@@ -49,13 +49,14 @@ export function RangeLauncher() {
         className="group flex w-full items-center gap-4 rounded-xl bg-elev px-5 py-4 text-left transition-colors duration-[250ms] hover:bg-elev-hover"
         data-testid="range-launcher"
       >
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg">
-          <Navigation className="size-5" />
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors group-hover:text-accent">
+          <Navigation className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[17px] font-semibold">Can I make it?</span>
-          <span className="block truncate text-sm text-muted">Where to? Check arrival charge from your own driving history.</span>
+          <span className="block text-[15px] font-medium">Can I make it?</span>
+          <span className="block truncate text-[13px] text-muted">Check arrival charge for a trip, from your own driving history.</span>
         </span>
+        <ChevronRight className="size-4 shrink-0 text-subtle" />
       </button>
       {open ? <RangeSheet open={open} onOpenChange={setOpen} /> : null}
     </>

@@ -132,7 +132,7 @@ fn first_day(d: &[DriveSummary]) -> Option<chrono::NaiveDate> {
     d.iter().map(|d| d.start_date.0.date_naive()).min()
 }
 
-/// CO₂ and money saved vs the comparison petrol car (per-drive weekly prices).
+/// CO₂ and money saved vs the comparison gas car (per-drive weekly prices).
 pub async fn savings(pool: &PgPool, kv: &KvStore, car_id: i64, w: Window, s: &InsightSettings) -> Result<savings::Savings, sqlx::Error> {
     let rk = db::range_kind(pool).await?;
     let d = drives_in(pool, rk, car_id, w).await?;

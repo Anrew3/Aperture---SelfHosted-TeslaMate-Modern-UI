@@ -1,4 +1,4 @@
-// "Cost savings vs. petrol": unit conversions, the comparison classes and display helpers.
+// "Cost savings vs. gas": unit conversions, the comparison classes and display helpers.
 // The backend (backend/src/fuel/) is the source of truth; the classes and maths here mirror it
 // for the MSW mocks and for the Settings inputs (MPG ↔ L/100 km, per gallon ↔ per litre).
 import type { ComparisonVehicle, EiaArea, FuelFallbackReason, InsightSettings, Savings, VehicleClass, VehicleClassId } from '@/api/types'
@@ -9,14 +9,14 @@ export const L_PER_US_GAL = 3.785411784
 /** L/100 km = MPG_FACTOR / MPG. */
 export const MPG_FACTOR = (100 * L_PER_US_GAL) / KM_PER_MI
 /** kg CO₂ per litre (km units) and per US gallon (mile units), tank-to-wheel. */
-export const PETROL_CO2_KG_PER_L = 2.31
-export const PETROL_CO2_KG_PER_US_GAL = 8.887
+export const GASOLINE_CO2_KG_PER_L = 2.31
+export const GASOLINE_CO2_KG_PER_US_GAL = 8.887
 
 export const mpgToL100 = (mpg: number) => (mpg > 0 ? MPG_FACTOR / mpg : Number.POSITIVE_INFINITY)
 export const l100ToMpg = (l: number) => (l > 0 ? MPG_FACTOR / l : Number.POSITIVE_INFINITY)
 export const perGalToPerL = (p: number) => p / L_PER_US_GAL
 export const perLToPerGal = (p: number) => p * L_PER_US_GAL
-export const co2KgPerL = (u: LengthUnit) => (u === 'mi' ? PETROL_CO2_KG_PER_US_GAL / L_PER_US_GAL : PETROL_CO2_KG_PER_L)
+export const co2KgPerL = (u: LengthUnit) => (u === 'mi' ? GASOLINE_CO2_KG_PER_US_GAL / L_PER_US_GAL : GASOLINE_CO2_KG_PER_L)
 
 const r1 = (v: number) => Math.round(v * 10) / 10
 
@@ -105,13 +105,13 @@ export const fuelUnit = (u: LengthUnit) => (u === 'mi' ? 'gal' : 'L')
 
 /** A price per litre in the display unit (per gallon with miles). */
 export const pricePerUnit = (perL: number, u: LengthUnit) => (u === 'mi' ? perLToPerGal(perL) : perL)
-/** Petrol volume in the display unit (US gallons with miles). */
-export const petrolVolume = (litres: number, u: LengthUnit) => (u === 'mi' ? litres / L_PER_US_GAL : litres)
+/** Gas volume in the display unit (US gallons with miles). */
+export const gasVolume = (litres: number, u: LengthUnit) => (u === 'mi' ? litres / L_PER_US_GAL : litres)
 
 /** A price entered in the display unit, back to per litre. */
 export const pricePerLitre = (v: number, u: LengthUnit) => (u === 'mi' ? perGalToPerL(v) : v)
 
-/** Where the petrol price came from, for captions: "EIA weekly average (U.S. average, regular)" / "your price". */
+/** Where the gas price came from, for captions: "EIA weekly average (U.S. average, regular)" / "your price". */
 export function priceSourceLabel(s: Pick<Savings, 'fuel'>): string {
   const f = s.fuel
   if (f.price_source !== 'eia') return `your price (${f.grade})`
@@ -124,7 +124,7 @@ export function savingsCaption(s: Pick<Savings, 'fuel' | 'petrol_co2_kg_per_l' |
   const co2 = u === 'mi' ? `${(s.petrol_co2_kg_per_l * L_PER_US_GAL).toFixed(1)} kg CO₂/gal` : `${s.petrol_co2_kg_per_l.toFixed(2)} kg CO₂/L`
   return (
     `Compared with ${comparedWith(s.fuel.vehicle, u)} at the ${priceSourceLabel(s)} of each drive’s week; ` +
-    `petrol ${co2}, grid ${Math.round(s.settings.grid_co2_g_per_kwh)} g CO₂/kWh.` +
+    `gas ${co2}, grid ${Math.round(s.settings.grid_co2_g_per_kwh)} g CO₂/kWh.` +
     (s.ev_cost_complete ? '' : ' Incomplete: some charging sessions have no price.')
   )
 }
@@ -145,7 +145,7 @@ export function computeFuelSavings(
   const r2 = (v: number) => Math.round(v * 100) / 100
   let distance = 0
   let litres = 0
-  let petrolCost = 0
+  let gasCost = 0
   let eiaKm = 0
   let fallbackKm = 0
   for (const d of drives) {
@@ -154,7 +154,7 @@ export function computeFuelSavings(
     const p = opts.price(d.day)
     distance += d.km
     litres += l
-    petrolCost += l * p.perL
+    gasCost += l * p.perL
     if (p.eia) eiaKm += d.km
     else if (opts.eia) fallbackKm += d.km
   }
@@ -163,7 +163,7 @@ export function computeFuelSavings(
   const costed = charges.filter((c) => c.cost != null)
   const evCost = costed.length ? costed.reduce((a, c) => a + (c.cost ?? 0), 0) : null
   const evCo2 = (evKwh * opts.gridCo2) / 1000
-  const petrolCo2 = litres * opts.co2PerL
+  const gasCo2 = litres * opts.co2PerL
   return {
     distance_km: r2(distance),
     ev_kwh: r2(evKwh),
@@ -171,12 +171,12 @@ export function computeFuelSavings(
     uncosted_kwh: r2(uncosted),
     ev_cost_complete: uncosted <= 0,
     petrol_litres: r2(litres),
-    petrol_cost: r2(petrolCost),
-    saved: evCost == null ? null : r2(petrolCost - evCost),
+    petrol_cost: r2(gasCost),
+    saved: evCost == null ? null : r2(gasCost - evCost),
     ev_co2_kg: Math.round(evCo2 * 10) / 10,
-    petrol_co2_kg: Math.round(petrolCo2 * 10) / 10,
-    co2_saved_kg: Math.round((petrolCo2 - evCo2) * 10) / 10,
-    avg_price_per_l: litres > 0 ? Math.round((petrolCost / litres) * 1000) / 1000 : null,
+    petrol_co2_kg: Math.round(gasCo2 * 10) / 10,
+    co2_saved_kg: Math.round((gasCo2 - evCo2) * 10) / 10,
+    avg_price_per_l: litres > 0 ? Math.round((gasCost / litres) * 1000) / 1000 : null,
     eia_km: r2(eiaKm),
     fallback_km: r2(fallbackKm),
   }

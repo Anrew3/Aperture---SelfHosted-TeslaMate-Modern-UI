@@ -1437,18 +1437,6 @@ export interface ParkingSpot {
   last_parked: ISO
   soc_lost_per_day: number | null
 }
-export interface FindMyCar {
-  car_id: number
-  parked: boolean
-  state: string | null
-  latitude: number | null
-  longitude: number | null
-  place: Place | null
-  since: ISO | null
-  hours: number | null
-  battery_level: number | null
-  source: 'live' | 'last_drive'
-}
 export interface ParkingSettings {
   hidden_geofence_ids: number[]
   min_stay_minutes: number

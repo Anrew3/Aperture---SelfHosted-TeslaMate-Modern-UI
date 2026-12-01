@@ -52,7 +52,6 @@ export const qk = {
   parkingStays: (id: number, q: object) => ['car', id, 'parking', 'stays', q] as const,
   parkingHeatmap: (id: number, q: object) => ['car', id, 'parking', 'heatmap', q] as const,
   parkingSpots: (id: number, q: object) => ['car', id, 'parking', 'spots', q] as const,
-  findMyCar: (id: number) => ['car', id, 'parking', 'now'] as const,
   parkingSettings: ['parking-settings'] as const,
   ai: ['ai'] as const,
   aiConversations: ['ai', 'conversations'] as const,
@@ -315,7 +314,7 @@ export function useUpdateInsightSettings() {
     },
   })
 }
-/** Comparison vehicle, EIA/ECB status and today's petrol price (polls while a fetch runs). */
+/** Comparison vehicle, EIA/ECB status and today's gas price (polls while a fetch runs). */
 export const useFuel = (carId: number | undefined) =>
   useQuery({
     queryKey: qk.fuel(carId),
@@ -493,8 +492,6 @@ export const useParkingHeatmap = (id: number | undefined, q: RangeQuery & { reso
   useQuery({ queryKey: qk.parkingHeatmap(id ?? 0, q), queryFn: ({ signal }) => api.parkingHeatmap(id!, q, signal), enabled: id != null, placeholderData: keepPreviousData })
 export const useParkingSpots = (id: number | undefined, q: RangeQuery & { limit?: number }) =>
   useQuery({ queryKey: qk.parkingSpots(id ?? 0, q), queryFn: () => api.parkingSpots(id!, q), enabled: id != null, placeholderData: keepPreviousData })
-export const useFindMyCar = (id: number | undefined) =>
-  useQuery({ queryKey: qk.findMyCar(id ?? 0), queryFn: () => api.findMyCar(id!), enabled: id != null, refetchInterval: 60_000 })
 export const useParkingSettings = () => useQuery({ queryKey: qk.parkingSettings, queryFn: api.parkingSettings, staleTime: 5 * 60_000 })
 export function useUpdateParkingSettings() {
   const qc = useQueryClient()

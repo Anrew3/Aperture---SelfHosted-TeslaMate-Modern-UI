@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChargeSummary, DriveSummary, Place } from '@/api/types'
-import { deriveStays, isHidden, localDay, parkingHeatmap, parkingSpots, prefersAppleMaps, stayDuration, stayHoursIn, walkingLinks } from './parking'
+import { deriveStays, isHidden, localDay, parkingHeatmap, parkingSpots, stayDuration, stayHoursIn } from './parking'
 
 const place = (g: [number, string] | null, address: string, latitude: number, longitude: number): Place => ({
   address, geofence_id: g?.[0] ?? null, geofence_name: g?.[1] ?? null, latitude, longitude,
@@ -55,13 +55,6 @@ describe('parking stays', () => {
 })
 
 describe('parking helpers', () => {
-  it('walking links only point at the maps apps, with the car position', () => {
-    const l = walkingLinks(37.7793, -122.4193)
-    expect(l.apple).toBe('https://maps.apple.com/?daddr=37.779300,-122.419300&dirflg=w')
-    expect(l.google).toBe('https://www.google.com/maps/dir/?api=1&destination=37.779300,-122.419300&travelmode=walking')
-    expect(prefersAppleMaps('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')).toBe(true)
-    expect(prefersAppleMaps('Mozilla/5.0 (Linux; Android 15)')).toBe(false)
-  })
   it('local day bounds and durations', () => {
     const d = localDay('2026-11-14')!
     expect(Date.parse(d.to) - Date.parse(d.from)).toBeGreaterThanOrEqual(23 * 3_600_000)

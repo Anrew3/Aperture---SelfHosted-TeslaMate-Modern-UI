@@ -7,23 +7,6 @@ import { haversineKm } from './range'
 const H = 3_600_000
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
 
-/**
- * Walking directions: links the user's own device opens in an external maps app.
- * Aperture never contacts these hosts (the browser only navigates when the user taps).
- */
-export function walkingLinks(lat: number, lon: number): { apple: string; google: string } {
-  const ll = `${lat.toFixed(6)},${lon.toFixed(6)}`
-  return {
-    apple: `https://maps.apple.com/?daddr=${ll}&dirflg=w`,
-    google: `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=walking`,
-  }
-}
-
-/** Apple devices get Apple Maps first. */
-export function prefersAppleMaps(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
-  return /iPhone|iPad|iPod|Macintosh/.test(ua)
-}
-
 /** Local calendar day [from, to) as ISO strings (for "where was I parked on <date>"). */
 export function localDay(dateStr: string): { from: string; to: string } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr)

@@ -73,7 +73,7 @@ function EnergyPage() {
       </section>
 
       <section className="space-y-5">
-        <SectionTitle title="Cost savings vs. petrol" subtitle={s ? savingsCaption(s, units.length) : undefined} />
+        <SectionTitle title="Cost savings vs. gas" subtitle={s ? savingsCaption(s, units.length) : undefined} />
         {savings.isError ? (
           <Card>
             <ErrorState error={savings.error} onRetry={() => savings.refetch()} />

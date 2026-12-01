@@ -345,7 +345,7 @@ interface InsightSettings {               // aperture.settings key `insights`
 }
 // PUT body: Partial<InsightSettings>; 400 on out-of-range values or unknown enum values.
 
-// ---- Cost savings vs. petrol: comparison vehicle and fuel prices
+// ---- Cost savings vs. gas: comparison vehicle and fuel prices
 type VehicleClassId = "midsize_sedan_v6" | "large_luxury_sedan_v8" | "midsize_suv_v6" | "large_suv_v8" | "fullsize_pickup_v8";
 type FuelGrade = "regular" | "premium";
 // Curated larger-engine classes (representative fueleconomy.gov combined ratings; sources in backend/src/fuel/classes.rs).
@@ -432,9 +432,9 @@ interface EnergyBreakdown {
   other_kwh: number;          // added − driving − idle: short stops, net SoC change, rounding (may be negative)
 }
 
-// CO₂ and savings vs the comparison petrol car. Petrol cost is per drive: distance ÷ MPG (= km × L/100 km ÷ 100) × the
+// CO₂ and savings vs the comparison gas car. Gas cost is per drive: distance ÷ MPG (= km × L/100 km ÷ 100) × the
 // price of that drive's week (EIA weekly price ≤ drive start, converted USD/gal → app currency/L with the ECB rate of that
-// day), else "My price". Petrol CO₂: 8.887 kg per US gallon (mi units) / 2.31 kg per litre (km units), tank-to-wheel.
+// day), else "My price". Gas CO₂: 8.887 kg per US gallon (mi units) / 2.31 kg per litre (km units), tank-to-wheel.
 interface Savings {
   car_id: number; from: ISO | null; to: ISO | null;
   distance_km: number;
@@ -450,7 +450,7 @@ interface Savings {
     vehicle: ComparisonVehicle;
     price_source: "manual" | "eia"; // configured source that priced this response
     grade: FuelGrade; area: EiaArea | null /* null for manual */;
-    avg_price_per_l: number | null; // distance-weighted petrol price, app currency per litre (null without distance)
+    avg_price_per_l: number | null; // distance-weighted gas price, app currency per litre (null without distance)
     eia_km: number;                 // distance priced with the EIA price of its week
     fallback_km: number;            // distance priced with "My price" although EIA was selected (no week or FX rate)
     fx: { source: "ecb"; currency: string; date: string /* newest rate date used */ } | null;
@@ -535,7 +535,7 @@ interface VehicleProfile {
   model_name: string | null;          // "Model 3"
   model_year: number | null; factory: string | null; drive_unit: string | null; battery: string | null;
   chemistry: Chemistry; chemistry_source: "vin" | "spec" | "nhtsa" | null;
-  vehicle_class: "sedan" | "suv" | "pickup" | "roadster" | "truck" | null; // e.g. for a comparison petrol vehicle
+  vehicle_class: "sedan" | "suv" | "pickup" | "roadster" | "truck" | null; // e.g. for a comparison gas vehicle
   trim_badging: string | null; marketing_name: string | null; wheel_type: string | null;
   decode: VinDecode | null;           // null when TeslaMate has no VIN
   spec: VehicleSpec | null;           // null when no row matches (needs model + model year)
@@ -657,12 +657,6 @@ interface ParkingSpot {
   key: string /* "g:<geofence_id>" | "h:<h3 res 10>" */; label: string; geofence_id: number | null;
   latitude: number; longitude: number; stays: number; total_hours: number; avg_hours: number; last_parked: ISO;
   soc_lost_per_day: number | null;
-}
-interface FindMyCar {
-  car_id: number; parked: boolean /* false while driving */; state: string | null;
-  latitude: number | null; longitude: number | null; place: Place | null;
-  since: ISO | null /* parked since (end of the last drive) */; hours: number | null;
-  battery_level: number | null; source: "live" | "last_drive";
 }
 interface ParkingSettings {                // aperture.settings key `parking`
   hidden_geofence_ids: number[];          // ≤ 50; stays inside these geofences are left out of the heat map and spots
@@ -960,7 +954,6 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/parking/stays` | `{ items: ParkingStay[] }` | `from,to` (stays overlapping the window), `limit` (default 100, ≤ 500); newest first. "Where was I parked on <date>": pass the local day as `from`/`to` |
 | GET | `/api/v1/cars/:id/parking/heatmap` | `ParkingHeatmap` | `from,to,resolution (6..11, default 9)`; hours parked per H3 cell, hidden geofences left out |
 | GET | `/api/v1/cars/:id/parking/spots` | `{ items: ParkingSpot[] }` | `from,to,limit` (default 10, ≤ 50); by total time, hidden geofences left out |
-| GET | `/api/v1/cars/:id/parking/now` | `FindMyCar` | "Find my car": live position, else the last drive's end |
 | GET | `/api/v1/parking/settings` | `ParkingSettings` | |
 | PUT | `/api/v1/parking/settings` | `ParkingSettings` | body `Partial<ParkingSettings>`; 400 on out-of-range values, 422 on unknown fields |
 | GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
@@ -1191,10 +1184,7 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
   - Heat map: hours per H3 cell of the stay location (open stays count up to now). Spots group by geofence, else by the
     H3 resolution-10 cell; label = geofence name, else the most common address.
   - Privacy: stays whose geofence (or position inside the fence's radius) is in `hidden_geofence_ids` are left out of
-    the heat map and spots (`hidden_stays` counts them); the stay list and Find my car still show them.
-  - "Walking directions" is a link built **in the browser** (`https://maps.apple.com/?daddr=<lat>,<lon>&dirflg=w`, or
-    Google Maps `https://www.google.com/maps/dir/?api=1&destination=<lat>,<lon>&travelmode=walking`) that the user's
-    device opens in an external app. The backend never contacts either; the UI says it opens an external app.
+    the heat map and spots (`hidden_stays` counts them); the stay list still shows them.
 - Insights (PLAN.md §5c):
   - Read-only, computed in Rust from `drives`, `charging_processes`, `charges` (last sample per session via the
     `(charging_process_id, date)` index), `states` and, for a trip path only, `positions` by `drive_id` (indexed, streamed,

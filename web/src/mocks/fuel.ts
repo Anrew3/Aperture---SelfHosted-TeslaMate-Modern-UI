@@ -1,4 +1,4 @@
-// MSW mock state for "Cost savings vs. petrol" (dev/demo only; never contacts EIA or the ECB).
+// MSW mock state for "Cost savings vs. gas" (dev/demo only; never contacts EIA or the ECB).
 // Switches, remembered for the tab session:
 //   ?mockUnits=mi        → TeslaMate unit_of_length = mi (MPG, $/gal)
 //   ?mockModel=Y         → the demo car's model (3 | S | X | Y | Cybertruck)
@@ -60,7 +60,7 @@ export function mockUsdRate(t: number, currency: string): number | null {
 
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10)
 
-/** Petrol price per litre (app currency) for a day, the way the backend picks it. */
+/** Gas price per litre (app currency) for a day, the way the backend picks it. */
 export function mockPriceFor(s: InsightSettings, grade: FuelGrade, dayIso: string): { perL: number; eia: boolean } {
   const manual = { perL: s.petrol_price_per_l, eia: false }
   if (s.fuel_price_source !== 'eia' || !s.eia_enabled || !fuelMock.key.configured) return manual

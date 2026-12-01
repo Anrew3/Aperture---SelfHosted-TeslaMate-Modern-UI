@@ -7,10 +7,10 @@ pub const KM_PER_MI: f64 = 1.609_344;
 /// `L/100 km = MPG_FACTOR / MPG` (100 × L/gal ÷ km/mi).
 pub const MPG_FACTOR: f64 = 100.0 * L_PER_US_GAL / KM_PER_MI;
 
-/// Tank-to-wheel CO₂ of petrol, kg per litre (European figure, used with km units).
-pub const PETROL_KG_CO2_PER_L: f64 = 2.31;
-/// Tank-to-wheel CO₂ of petrol, kg per US gallon (US EPA: 8,887 g, used with mile units).
-pub const PETROL_KG_CO2_PER_US_GAL: f64 = 8.887;
+/// Tank-to-wheel CO₂ of gasoline, kg per litre (European figure, used with km units).
+pub const GASOLINE_KG_CO2_PER_L: f64 = 2.31;
+/// Tank-to-wheel CO₂ of gasoline, kg per US gallon (US EPA: 8,887 g, used with mile units).
+pub const GASOLINE_KG_CO2_PER_US_GAL: f64 = 8.887;
 
 pub fn mpg_to_l_per_100km(mpg: f64) -> f64 {
     if mpg > 0.0 { MPG_FACTOR / mpg } else { f64::INFINITY }
@@ -30,7 +30,7 @@ pub fn per_l_to_per_gal(p: f64) -> f64 {
 
 /// kg CO₂ per litre for the unit system TeslaMate uses (`"mi"` → US EPA gallon figure).
 pub fn co2_kg_per_l(unit_of_length: &str) -> f64 {
-    if unit_of_length == "mi" { PETROL_KG_CO2_PER_US_GAL / L_PER_US_GAL } else { PETROL_KG_CO2_PER_L }
+    if unit_of_length == "mi" { GASOLINE_KG_CO2_PER_US_GAL / L_PER_US_GAL } else { GASOLINE_KG_CO2_PER_L }
 }
 
 #[cfg(test)]

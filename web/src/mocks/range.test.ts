@@ -67,11 +67,4 @@ describe('parking mocks', () => {
     await expect(api.updateParkingSettings({ min_stay_minutes: 999 })).rejects.toMatchObject({ status: 400 })
     parkingSettings.hidden_geofence_ids = []
   })
-
-  it('find my car', async () => {
-    const c = await api.findMyCar(1)
-    expect(c.car_id).toBe(1)
-    expect(c.latitude).not.toBeNull()
-    if (c.parked) expect(c.place).not.toBeNull()
-  })
 })

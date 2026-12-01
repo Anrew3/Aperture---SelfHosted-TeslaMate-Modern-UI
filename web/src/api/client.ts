@@ -8,7 +8,7 @@ import type {
   BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
   TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
   VehicleReport, VehicleSettings, RecallList,
-  FindMyCar, ParkingHeatmap, ParkingSettings, ParkingSpot, ParkingStay, PlaceHit, RangePrediction, RangeRequestQuery,
+  ParkingHeatmap, ParkingSettings, ParkingSpot, ParkingStay, PlaceHit, RangePrediction, RangeRequestQuery,
   TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaFleetTestResult, TeslaChargingSession, TeslaRematchResult, TeslaSessionStatus,
   DriveFsd, FsdSummary,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
@@ -237,7 +237,6 @@ export const api = {
   parkingHeatmap: (id: number, q: RangeQuery & { resolution?: number }, signal?: AbortSignal) =>
     request<ParkingHeatmap>(`/cars/${id}/parking/heatmap`, { query: { ...q }, signal }),
   parkingSpots: (id: number, q: RangeQuery & { limit?: number }) => request<{ items: ParkingSpot[] }>(`/cars/${id}/parking/spots`, { query: { ...q } }),
-  findMyCar: (id: number) => request<FindMyCar>(`/cars/${id}/parking/now`),
   parkingSettings: () => request<ParkingSettings>('/parking/settings'),
   updateParkingSettings: (s: Partial<ParkingSettings>) => request<ParkingSettings>('/parking/settings', { method: 'PUT', body: s }),
   notifications: () => request<NotificationSettings>('/integrations/notifications'),

@@ -9,7 +9,7 @@ use crate::{
     db::cars,
     error::{ApiResult, AppError},
     parking::{
-        self, FindMyCar, ParkingSettings,
+        self, ParkingSettings,
         settings::ParkingSettingsPatch,
         stays::{ParkingHeatmap, ParkingSpot, ParkingStay},
     },
@@ -76,12 +76,6 @@ pub async fn spots(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuer
     let pool = car_pool(&st, car).await?;
     let s = ParkingSettings::load(&st.kv).await;
     Ok(Json(Items { items: parking::spots(pool, car, w, limit, &s).await? }))
-}
-
-pub async fn now(State(st): State<AppState>, Id(car): Id) -> ApiResult<Json<FindMyCar>> {
-    let pool = car_pool(&st, car).await?;
-    let live = crate::range::live_state(&st, car).await?;
-    Ok(Json(parking::find_my_car(pool, car, live).await?))
 }
 
 pub async fn get_settings(State(st): State<AppState>) -> Json<ParkingSettings> {

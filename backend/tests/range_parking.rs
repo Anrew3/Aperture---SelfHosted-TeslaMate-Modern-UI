@@ -293,7 +293,7 @@ async fn parking_privacy_setting() {
     assert_eq!(h["cells"].as_array().unwrap().len(), 3);
     let sp = get(&app, &format!("/api/v1/cars/1/parking/spots?{w}")).await;
     assert!(sp["items"].as_array().unwrap().iter().all(|x| x["label"] != "Home"));
-    // the stay list and Find my car still show home
+    // the stay list still shows home
     let stays = get(&app, "/api/v1/cars/1/parking/stays?limit=1").await;
     assert_eq!(stays["items"][0]["place"]["geofence_name"], "Home");
     for bad in [json!({"min_stay_minutes": 999}), json!({"hidden_geofence_ids": [0]})] {
@@ -305,19 +305,4 @@ async fn parking_privacy_setting() {
     // CSRF header required
     let req = Request::builder().method(Method::PUT).uri("/api/v1/parking/settings").header("content-type", "application/json").body(Body::from("{}")).unwrap();
     assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn find_my_car() {
-    let (app, _st) = setup!();
-    let c = get(&app, "/api/v1/cars/1/parking/now").await;
-    assert_eq!(c["parked"], true);
-    assert_eq!(c["source"], "live");
-    assert_eq!(c["since"], "2026-11-20T12:40:00Z");
-    assert_eq!(c["place"]["geofence_name"], "Home");
-    assert_eq!(f(&c["latitude"]), 37.7793);
-    assert_eq!(f(&c["battery_level"]), 25.0);
-    assert!(f(&c["hours"]) > 200.0);
-    let (s, _) = call(&app, Method::GET, "/api/v1/cars/99/parking/now", None).await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
 }

@@ -1,27 +1,25 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import * as maplibregl from 'maplibre-gl'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { H3HexagonLayer } from '@deck.gl/geo-layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { BatteryMedium, CalendarDays, Car, EyeOff, ExternalLink, Footprints, Loader2, MapPin, ShieldAlert, Thermometer, Zap } from 'lucide-react'
-import { useFindMyCar, useParkingHeatmap, useParkingSpots, useParkingStays } from '@/api/queries'
-import type { FindMyCar, ParkingCell, ParkingStay } from '@/api/types'
+import { CalendarDays, EyeOff, Loader2, MapPin, ShieldAlert, Thermometer, Zap } from 'lucide-react'
+import { useParkingHeatmap, useParkingSpots, useParkingStays } from '@/api/queries'
+import type { ParkingCell, ParkingStay } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { gsap, useGSAP, useReducedMotion } from '@/hooks/useMotion'
 import { Reveal } from '@/components/fx/reveal'
 import { PageHeader } from '@/components/common/PageHeader'
 import { PresetTabs } from '@/components/common/RangeControls'
-import { MapView, type MapHandle } from '@/components/map/MapView'
+import { MapView } from '@/components/map/MapView'
 import { MapTabs } from '@/components/map/MapTabs'
 import { RAMP_CSS, ramp } from '@/components/map/ramp'
-import { createCarMarkerElement, updateCarMarker } from '@/components/map/CarMarker'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { dateTime, num, placeName, relative, shortDate } from '@/lib/format'
-import { localDay, prefersAppleMaps, stayDuration, walkingLinks } from '@/lib/parking'
+import { localDay, stayDuration } from '@/lib/parking'
 import { temperature, tempLabel } from '@/lib/units'
 import { cn, presetRange, type RangePreset } from '@/lib/utils'
 
@@ -32,113 +30,9 @@ function ParkingPage() {
   return (
     <Reveal className="space-y-12" deps={[carId]}>
       <PageHeader title="Parking" subtitle="Where your car spends its time." actions={<MapTabs value="parking" />} />
-      <FindMyCarCard />
       <HeatSection />
       <ParkedOn />
     </Reveal>
-  )
-}
-
-// ---------------------------------------------------------------- Find my car
-function FindMyCarCard() {
-  const { carId } = useApp()
-  const q = useFindMyCar(carId)
-  const c = q.data
-  const ref = useRef<MapHandle>(null)
-  const marker = useRef<maplibregl.Marker | null>(null)
-  const has = c?.latitude != null && c.longitude != null
-
-  const place = (map: maplibregl.Map) => {
-    if (!c || c.latitude == null || c.longitude == null) return
-    marker.current?.remove()
-    marker.current = new maplibregl.Marker({ element: createCarMarkerElement() }).setLngLat([c.longitude, c.latitude]).addTo(map)
-    updateCarMarker(marker.current, c.longitude, c.latitude, null)
-  }
-  useEffect(() => {
-    const map = ref.current?.map
-    if (map && has) {
-      place(map)
-      ref.current?.flyTo(c!.longitude!, c!.latitude!)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [c?.latitude, c?.longitude])
-  useEffect(
-    () => () => {
-      marker.current?.remove()
-      marker.current = null
-    },
-    [],
-  )
-
-  return (
-    <section data-reveal>
-      <div className="mb-5">
-        <div className="mb-1 text-xs font-semibold uppercase tracking-[0.02em] text-muted">Find my car</div>
-        <h2 className="text-[28px] font-semibold leading-tight tracking-[-0.02em]">{c ? (c.parked ? 'Parked.' : 'On the move.') : 'Locating…'}</h2>
-      </div>
-      <Card className="relative h-[420px] overflow-hidden md:h-[380px]" data-testid="find-my-car">
-        {q.isError ? (
-          <ErrorState error={q.error} onRetry={() => q.refetch()} />
-        ) : !c ? (
-          <Skeleton className="absolute inset-0 rounded-none" />
-        ) : has ? (
-          <MapView ref={ref} className="absolute inset-0" initialCenter={[c.longitude!, c.latitude!]} initialZoom={16} controls={false} showNoTilesHint={false} onLoad={place}>
-            <FindMyCarOverlay c={c} />
-          </MapView>
-        ) : (
-          <EmptyState icon={<MapPin />} title="No location yet" hint="The car hasn’t reported a position." />
-        )}
-      </Card>
-    </section>
-  )
-}
-
-function FindMyCarOverlay({ c }: { c: FindMyCar }) {
-  const links = walkingLinks(c.latitude!, c.longitude!)
-  const apple = prefersAppleMaps()
-  const primary = apple ? { href: links.apple, label: 'Apple Maps' } : { href: links.google, label: 'Google Maps' }
-  const secondary = apple ? { href: links.google, label: 'Google Maps' } : { href: links.apple, label: 'Apple Maps' }
-  const card = useRef<HTMLDivElement>(null)
-  const reduced = useReducedMotion()
-  useGSAP(() => {
-    if (card.current && !reduced) gsap.from(card.current, { y: 16, opacity: 0, duration: 0.5, ease: 'power3.out' })
-  }, { scope: card, dependencies: [reduced] })
-  return (
-    <div ref={card} className="absolute inset-x-3 bottom-3 z-10 rounded-[20px] bg-popover p-4 shadow-pop md:inset-x-auto md:left-4 md:w-[360px]">
-      <div className="flex items-start gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg">
-          <Car className="size-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[17px] font-semibold">{c.place ? placeName(c.place) : 'Unknown place'}</div>
-          <div className="text-sm text-muted">
-            {c.parked ? (c.since ? `Parked ${stayDuration(c.hours)} · since ${dateTime(c.since)}` : 'Parked') : 'Driving now'}
-          </div>
-        </div>
-        {c.battery_level != null ? (
-          <Badge tone="neutral" className="shrink-0 tabular">
-            <BatteryMedium /> {num(c.battery_level)}%
-          </Badge>
-        ) : null}
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <a
-          href={primary.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-accent px-4 text-[15px] text-accent-fg transition-colors hover:bg-[color-mix(in_oklab,var(--accent)_88%,black)] [&_svg]:size-4"
-          data-testid="walking-directions"
-        >
-          <Footprints /> Walking directions
-        </a>
-        <a href={secondary.href} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-sm text-link hover:bg-sunken [&_svg]:size-3.5">
-          {secondary.label} <ExternalLink />
-        </a>
-      </div>
-      <p className="mt-2 flex items-center gap-1 text-xs text-subtle">
-        <ExternalLink className="size-3" /> Opens {primary.label} on this device. Aperture doesn’t send your location anywhere.
-      </p>
-    </div>
   )
 }
 
