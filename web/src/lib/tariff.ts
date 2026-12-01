@@ -214,7 +214,8 @@ export interface PresetOptions {
   minutePrice?: number
 }
 
-const daily = (name: string, from: string, to: string, rate: Rate): RateRule[] => {
+/** The same window every day of the week (wraps midnight when `to` <= `from`). */
+export const daily = (name: string, from: string, to: string, rate: Rate): RateRule[] => {
   const wraps = (parseHHMM(to) ?? 0) <= (parseHHMM(from) ?? 0)
   return DAYS.map((d, i) => ({
     name,

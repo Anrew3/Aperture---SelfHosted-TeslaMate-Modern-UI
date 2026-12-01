@@ -1,13 +1,16 @@
-// Deterministic, clearly-fake demo data for VITE_MOCK=1.
-// Fictional car "Demo" (zeroed VIN) driving around the San Francisco Bay Area.
+// Demo data for VITE_MOCK=1 and the Pages demo, from a recorded-style dataset (src/mocks/datasets/):
+// a fictional driver in Austin, TX (car "Demo", zeroed VIN, Home is not a real address). `initData()`
+// loads the small files once, before the mock worker starts (and in the test setup); drive paths and
+// charge samples load per month on demand. Every timestamp is shifted by whole weeks (dataset.ts).
 import type {
   Car, ChargeDetail, ChargePoint, ChargeSummary, DcfcSettings, DeparturePlan, DriveDetail, DriveSummary, Geofence, LiveState,
-  PathPoint, Place, PriceSuggestion, Settings, CommandLogEntry,
+  PathPoint, PriceSuggestion, RateSchedule, Settings, CommandLogEntry,
 } from '@/api/types'
-import { buildPreset } from '@/lib/tariff'
-import { localWeekMinute, priceSession } from './tariff'
+import { daily } from '@/lib/tariff'
+import { priceSession } from './tariff'
+import { loadDataset, monthPaths, monthSamples, type Dataset, type RawPlace, type ScPrice } from './dataset'
 
-// ---------------------------------------------------------------- PRNG utils
+// ---------------------------------------------------------------- utils
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0
   return () => {
@@ -18,9 +21,7 @@ export function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
-const rand = mulberry32(0xa9e7)
 const between = (r: () => number, lo: number, hi: number) => lo + r() * (hi - lo)
-const pick = <T,>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d
 
 export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -32,35 +33,29 @@ export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: numb
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)))
 }
 
-/** Smooth fake terrain (metres) so every drive over the same spot agrees. */
-export function elevationAt(lat: number, lon: number): number {
-  const e = 45 + 55 * Math.sin(lat * 95) * Math.cos(lon * 72) + 28 * Math.sin(lon * 131 + lat * 41) + 12 * Math.cos(lat * 260 - lon * 190)
-  return Math.max(2, e)
-}
-
-// ---------------------------------------------------------------- constants
+// ---------------------------------------------------------------- state filled by initData()
 export const NOW = Date.now()
 const DAY = 86_400_000
-export const CAPACITY_KWH = 75
-const RANGE_PER_PCT = 4.9 // rated km per % SoC  (=> 0.75 kWh per % at 0.153 kWh/km)
-const CAR_EFF = 0.153
+
+/** The loaded dataset (set by initData()). */
+export let DS: Dataset = null as unknown as Dataset
 
 export const car: Car = {
   id: 1,
   name: 'Demo',
   model: '3',
-  trim_badging: 'LR AWD',
+  trim_badging: null,
   // The API only ever returns the masked VIN (fake demo car).
   vin: '***********000000',
-  efficiency: CAR_EFF,
-  exterior_color: 'MidnightSilver',
-  wheel_type: 'Aero18',
-  free_supercharging: true,
-  battery_capacity_kwh: CAPACITY_KWH,
+  efficiency: 0.153,
+  exterior_color: null,
+  wheel_type: null,
+  free_supercharging: false,
+  battery_capacity_kwh: 75,
 }
 
 export const settings: Settings = {
-  teslamate: { unit_of_length: 'km', unit_of_temperature: 'C', preferred_range: 'rated', language: 'en' },
+  teslamate: { unit_of_length: 'mi', unit_of_temperature: 'F', preferred_range: 'rated', language: 'en' },
   app: { currency: 'USD', heatmap_default_resolution: 9, theme: 'light' },
   // Overridden per request by the mock car-control switch (?mockControl=on|off|notcompiled).
   car_control: 'disabled',
@@ -68,147 +63,42 @@ export const settings: Settings = {
   car_commands: [],
 }
 
-// ---------------------------------------------------------------- geofences
-const isoAgo = (days: number) => new Date(NOW - days * DAY).toISOString()
-export const geofences: Geofence[] = [
-  // Home: free from Friday 21:00 to Sunday 21:00 (time-of-use schedule), 0.31/kWh otherwise.
-  { id: 1, name: 'Home', latitude: 37.7712, longitude: -122.4335, radius: 60, billing_type: 'per_kwh', cost_per_unit: null, session_fee: null, inserted_at: isoAgo(400), updated_at: isoAgo(120), stats: { charges: 0, drives_start: 0, drives_end: 0 },
-    tariff: { geofence_id: 1, enabled: true, schedule: buildPreset('free_weekends', { timezone: 'America/Los_Angeles', price: 0.31 }), updated_at: isoAgo(30), enabled_at: isoAgo(30), saved_flat: { billing_type: 'per_kwh', cost_per_unit: 0.31, session_fee: null } } },
-  { id: 2, name: 'Work', latitude: 37.7895, longitude: -122.401, radius: 80, billing_type: 'per_kwh', cost_per_unit: 0, session_fee: null, inserted_at: isoAgo(380), updated_at: isoAgo(380), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
-  { id: 3, name: 'Supercharger SoMa', latitude: 37.7765, longitude: -122.405, radius: 50, billing_type: 'per_kwh', cost_per_unit: 0.45, session_fee: null, inserted_at: isoAgo(360), updated_at: isoAgo(200), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
-  { id: 4, name: 'Supercharger Palo Alto', latitude: 37.444, longitude: -122.163, radius: 60, billing_type: 'per_kwh', cost_per_unit: 0.42, session_fee: null, inserted_at: isoAgo(350), updated_at: isoAgo(350), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
-  { id: 5, name: 'FastCharge Daly City', latitude: 37.6879, longitude: -122.4702, radius: 50, billing_type: 'per_kwh', cost_per_unit: 0.52, session_fee: 1, inserted_at: isoAgo(300), updated_at: isoAgo(90), stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null },
-]
-let nextGeofenceId = 6
+export const geofences: Geofence[] = []
+let nextGeofenceId = 1
 export const allocGeofenceId = () => nextGeofenceId++
 
-// ---------------------------------------------------------------- places
-interface Loc {
-  key: string
-  lat: number
-  lon: number
-  address: string
-  /** waypoints from the SF side to this place (for out-of-town trips) */
-  via?: [number, number][]
-  away?: boolean
-}
-const LOCS: Record<string, Loc> = {
-  home: { key: 'home', lat: 37.7712, lon: -122.4335, address: '100 Example St, San Francisco, CA' },
-  work: { key: 'work', lat: 37.7895, lon: -122.401, address: '200 Sample Ave, San Francisco, CA' },
-  gym: { key: 'gym', lat: 37.76, lon: -122.414, address: '42 Placeholder Rd, San Francisco, CA' },
-  grocery: { key: 'grocery', lat: 37.7835, lon: -122.459, address: '9 Demo Market Pl, San Francisco, CA' },
-  park: { key: 'park', lat: 37.7694, lon: -122.4862, address: 'Fictional Park Dr, San Francisco, CA' },
-  soma: { key: 'soma', lat: 37.7765, lon: -122.405, address: '1 Charger Ln, San Francisco, CA' },
-  paloalto: {
-    key: 'paloalto', lat: 37.444, lon: -122.163, address: '5 Mockingbird Way, Palo Alto, CA', away: true,
-    via: [[37.745, -122.405], [37.7, -122.398], [37.63, -122.392], [37.58, -122.33], [37.52, -122.27], [37.47, -122.2]],
-  },
-  sanmateo: {
-    key: 'sanmateo', lat: 37.563, lon: -122.3255, address: '77 Imaginary Blvd, San Mateo, CA', away: true,
-    via: [[37.745, -122.405], [37.7, -122.398], [37.63, -122.392], [37.59, -122.345]],
-  },
-  berkeley: {
-    key: 'berkeley', lat: 37.87, lon: -122.268, address: '12 Notreal St, Berkeley, CA', away: true,
-    via: [[37.7855, -122.3935], [37.7983, -122.3778], [37.8155, -122.3165], [37.826, -122.292], [37.85, -122.285]],
-  },
-  oakland: {
-    key: 'oakland', lat: 37.8044, lon: -122.2712, address: '3 Pretend Ave, Oakland, CA', away: true,
-    via: [[37.7855, -122.3935], [37.7983, -122.3778], [37.8155, -122.3165], [37.823, -122.297]],
-  },
-  sausalito: {
-    key: 'sausalito', lat: 37.859, lon: -122.485, address: '8 Harbor Test Rd, Sausalito, CA', away: true,
-    via: [[37.795, -122.447], [37.802, -122.466], [37.808, -122.4755], [37.8324, -122.4795], [37.85, -122.482]],
-  },
-  hmb: {
-    key: 'hmb', lat: 37.4636, lon: -122.4286, address: '21 Coastal Example Hwy, Half Moon Bay, CA', away: true,
-    via: [[37.735, -122.475], [37.66, -122.49], [37.6, -122.495], [37.54, -122.51], [37.5, -122.47]],
-  },
-  dalycity: {
-    key: 'dalycity', lat: 37.6879, lon: -122.4702, address: '50 Fastcharge Ct, Daly City, CA', away: true,
-    via: [[37.735, -122.46], [37.71, -122.468]],
-  },
-}
-
-// Road-trip stops (public city centres, made-up addresses) and their highway waypoints from Home.
-const ROAD: Record<string, Loc> = {
-  gilroy: { key: 'gilroy', lat: 37.0058, lon: -121.5683, address: '10 Outlet Example Way, Gilroy, CA', away: true },
-  monterey: { key: 'monterey', lat: 36.6002, lon: -121.8947, address: '4 Cannery Sample Row, Monterey, CA', away: true },
-  vacaville: { key: 'vacaville', lat: 38.3566, lon: -121.9877, address: '6 Supercharge Pl, Vacaville, CA', away: true },
-  sacramento: { key: 'sacramento', lat: 38.5816, lon: -121.4944, address: '15 Capitol Demo Mall, Sacramento, CA', away: true },
-}
-const ROAD_WPS: Record<string, [number, number][]> = {
-  'home-gilroy': [[37.7712, -122.4335], [37.745, -122.405], [37.6, -122.38], [37.45, -122.15], [37.33, -121.89], [37.2, -121.73], [37.0058, -121.5683]],
-  'gilroy-monterey': [[37.0058, -121.5683], [36.9, -121.6], [36.76, -121.75], [36.6002, -121.8947]],
-  'home-vacaville': [[37.7712, -122.4335], [37.7855, -122.3935], [37.8155, -122.3165], [37.9, -122.3], [38.05, -122.2], [38.25, -122.05], [38.3566, -121.9877]],
-  'vacaville-sacramento': [[38.3566, -121.9877], [38.45, -121.8], [38.55, -121.6], [38.5816, -121.4944]],
-}
-const rev = (w: [number, number][]) => [...w].reverse()
-
-function placeFor(loc: Loc): Place {
-  const g = geofences.find((f) => haversineKm(f.latitude, f.longitude, loc.lat, loc.lon) * 1000 <= f.radius)
-  const r = mulberry32(Math.round(loc.lat * 1e5) ^ Math.round(loc.lon * 1e5))
-  return {
-    address: loc.address,
-    geofence_id: g?.id ?? null,
-    geofence_name: g?.name ?? null,
-    latitude: round(loc.lat + between(r, -0.0002, 0.0002), 6),
-    longitude: round(loc.lon + between(r, -0.0002, 0.0002), 6),
-  }
-}
-
-// ---------------------------------------------------------------- routes
-/** Waypoints for a trip from a to b (straight-ish city routes get a grid corner). */
-function routeWaypoints(a: Loc, b: Loc, r: () => number): [number, number][] {
-  const pts: [number, number][] = [[a.lat, a.lon]]
-  if (a.away && !b.away) pts.push(...[...(a.via ?? [])].reverse())
-  else if (b.away && !a.away) pts.push(...(b.via ?? []))
-  else if (a.away && b.away) {
-    pts.push(...[...(a.via ?? [])].reverse(), [37.745, -122.405], ...(b.via ?? []))
-  } else {
-    // SF street grid: go along one axis first, then the other, with a jog.
-    const mid: [number, number] = r() < 0.5 ? [a.lat, b.lon] : [b.lat, a.lon]
-    const jog: [number, number] = [(a.lat + mid[0]) / 2 + between(r, -0.002, 0.002), (a.lon + mid[1]) / 2 + between(r, -0.002, 0.002)]
-    pts.push(jog, mid)
-  }
-  pts.push([b.lat, b.lon])
-  return pts
-}
-
-function polylineKm(pts: [number, number][]): number {
-  let d = 0
-  for (let i = 1; i < pts.length; i++) d += haversineKm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])
-  return d
-}
-
-// ---------------------------------------------------------------- timeline
 interface DriveRec {
   summary: DriveSummary
-  waypoints: [number, number][]
+  /** out-of-town drive (either end more than 60 km from Home) */
   highway: boolean
+  startOdometerKm: number
+  endOdometerKm: number
+  /** dataset month file */
+  month: string
 }
 interface ChargeRec {
   summary: ChargeSummary
   powerKw: number
+  month: string
+  limitSoc: number | null
 }
-
 export const drives: DriveRec[] = []
 export const charges: ChargeRec[] = []
-let odometer = 12_480
+/** Dataset places by id ("home", UT, businesses, Superchargers, trip destinations). */
+export const places = new Map<string, RawPlace>()
 
-function outsideTempAt(t: number, r: () => number): number {
-  const d = new Date(t)
-  const doy = (t - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY
-  const season = 13.5 - 4.5 * Math.cos(((doy - 15) / 365) * 2 * Math.PI) // SF: mild
-  const hour = d.getUTCHours() - 8
-  const diurnal = 3.5 * Math.sin(((hour - 9) / 24) * 2 * Math.PI)
-  return round(season + diurnal + between(r, -2.5, 2.5), 1)
-}
+let RATED_KM_PER_PCT = 5
+export const ratedKmPerPct = () => RATED_KM_PER_PCT
+export const capacityKwh = () => car.battery_capacity_kwh ?? 75
 
-function chargeCost(c: ChargeSummary): number | null {
-  if (c.fast_charger_brand === 'Tesla' && car.free_supercharging) return 0
-  const g = geofences.find((f) => f.id === c.place.geofence_id)
-  if (g?.tariff?.enabled) return priceSession(g.tariff.schedule, c, car.free_supercharging).total
-  return computeCost(c, g)
+/** The car's state at the end of the dataset (where the live simulation starts). */
+export const lastState = { at: NOW, battery_level: 60, odometer_km: 0, place_id: 'home', charge_limit_soc: 80 }
+
+/** Home: the dataset's `home` place, at its geofence centre (where the car parks). */
+export function homePlace(): { lat: number; lon: number; geofence: Geofence | null } {
+  const p = [...places.values()].find((x) => x.kind === 'home')
+  const g = geofences.find((f) => f.id === p?.geofence_id) ?? geofences.find((f) => f.name === 'Home') ?? null
+  return { lat: g?.latitude ?? p?.latitude ?? 30.27, lon: g?.longitude ?? p?.longitude ?? -97.74, geofence: g }
 }
 
 export function computeCost(c: Pick<ChargeSummary, 'energy_used_kwh' | 'energy_added_kwh' | 'duration_min' | 'fast_charger_brand'>, g: Geofence | undefined): number | null {
@@ -219,212 +109,119 @@ export function computeCost(c: Pick<ChargeSummary, 'energy_used_kwh' | 'energy_a
   return round(fee + g.cost_per_unit * (c.duration_min ?? 0), 2)
 }
 
-function addDrive(from: Loc, to: Loc, start: number, soc: number, r: () => number, wps?: [number, number][]): { end: number; soc: number } {
-  const id = drives.length + 1
-  const waypoints = wps ?? routeWaypoints(from, to, r)
-  const highway = !!(from.away || to.away)
-  const dist = round(polylineKm(waypoints) * between(r, 1.12, 1.3), 2)
-  const avgSpeed = highway ? between(r, 55, 78) : between(r, 18, 32)
-  const duration = Math.max(3, Math.round((dist / avgSpeed) * 60))
-  const temp = outsideTempAt(start, r)
-  const eff = round((highway ? between(r, 145, 185) : between(r, 125, 175)) + Math.max(0, 12 - temp) * 2.2, 1)
-  const energy = (dist * eff) / 1000
-  const endSoc = Math.max(5, soc - energy / (CAPACITY_KWH / 100))
-  const endTime = start + duration * 60_000
-  // rough ascent/descent along waypoints
-  let ascent = 0
-  let descent = 0
-  let prev = elevationAt(waypoints[0][0], waypoints[0][1])
-  for (let i = 1; i < waypoints.length; i++) {
-    const [a, b] = [waypoints[i - 1], waypoints[i]]
-    for (let k = 1; k <= 20; k++) {
-      const e = elevationAt(a[0] + ((b[0] - a[0]) * k) / 20, a[1] + ((b[1] - a[1]) * k) / 20)
-      if (e > prev) ascent += e - prev
-      else descent += prev - e
-      prev = e
-    }
-  }
-  odometer += dist
-  const startRange = round(soc * RANGE_PER_PCT, 1)
-  const endRange = round(endSoc * RANGE_PER_PCT, 1)
-  drives.push({
-    waypoints,
-    highway,
-    summary: {
-      id,
-      car_id: 1,
-      start_date: new Date(start).toISOString(),
-      end_date: new Date(endTime).toISOString(),
-      duration_min: duration,
-      start: placeFor(from),
-      end: placeFor(to),
-      distance_km: dist,
-      speed_max: Math.round(highway ? between(r, 105, 128) : between(r, 55, 75)),
-      power_max: Math.round(highway ? between(r, 120, 210) : between(r, 60, 140)),
-      power_min: -Math.round(between(r, 35, 70)),
-      start_battery_level: Math.round(soc),
-      end_battery_level: Math.round(endSoc),
-      start_range_km: startRange,
-      end_range_km: endRange,
-      energy_kwh: round((startRange - endRange) * CAR_EFF, 2),
-      efficiency_wh_km: dist > 0 ? round((((startRange - endRange) * CAR_EFF) / dist) * 1000, 1) : null,
-      outside_temp_avg: temp,
-      inside_temp_avg: round(between(r, 19.5, 22.5), 1),
-      ascent: Math.round(ascent),
-      descent: Math.round(descent),
-    },
+const hhmm = (m: number) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+
+/** A Supercharger's time-of-use price as a weekly schedule (the dearest window is the default rate). */
+export function scSchedule(p: ScPrice, tz: string): RateSchedule | null {
+  if (!p.tou?.length) return null
+  const peak = p.tou.reduce((a, w) => (w[2] > a[2] ? w : a))
+  const rules = p.tou
+    .filter((w) => w !== peak)
+    .flatMap(([a, b, rate]) => daily(rate < peak[2] * 0.6 ? 'Off-peak' : 'Mid-peak', hhmm(a), hhmm(b), { type: 'per_kwh', price: rate }))
+  return { timezone: tz, default: { type: 'per_kwh', price: peak[2] }, rules, session_fee: null }
+}
+
+/** Load the dataset and fill the in-memory tables (idempotent). */
+let ready: Promise<void> | null = null
+export function initData(name?: string, now = Date.now()): Promise<void> {
+  ready ??= loadDataset(name, now).then(fill)
+  return ready
+}
+
+function fill(ds: Dataset) {
+  DS = ds
+  const m = ds.meta
+  Object.assign(car, {
+    name: m.car.name,
+    model: m.car.model,
+    trim_badging: m.car.trim_badging,
+    efficiency: m.car.efficiency,
+    exterior_color: m.car.exterior_color,
+    wheel_type: m.car.wheel_type,
+    free_supercharging: m.car.free_supercharging,
+    battery_capacity_kwh: m.car.battery_capacity_kwh,
   })
-  return { end: endTime, soc: endSoc }
-}
+  if (m.settings?.unit_of_length) settings.teslamate.unit_of_length = m.settings.unit_of_length
+  if (m.settings?.unit_of_temperature) settings.teslamate.unit_of_temperature = m.settings.unit_of_temperature
+  if (m.settings?.preferred_range) settings.teslamate.preferred_range = m.settings.preferred_range
+  if (m.settings?.currency) settings.app.currency = m.settings.currency
+  for (const p of ds.places) places.set(p.id, p)
 
-function addCharge(at: Loc, start: number, soc: number, kind: 'ac' | 'dc', brand: string | null, target: number, r: () => number): { end: number; soc: number } {
-  const id = charges.length + 1
-  const endSoc = Math.min(target, 100)
-  const added = round(((endSoc - soc) / 100) * CAPACITY_KWH, 2)
-  let powerKw: number
-  let durationMin: number
-  let eff: number
-  if (kind === 'ac') {
-    powerKw = round(at.key === 'work' ? between(r, 6.6, 7.7) : between(r, 9.5, 11.4), 1)
-    durationMin = Math.round((added / (powerKw * 0.95)) * 60)
-    eff = between(r, 0.86, 0.92)
-  } else {
-    powerKw = Math.round(brand === 'Tesla' ? between(r, 170, 250) : between(r, 120, 180))
-    const avg = powerKw * between(r, 0.42, 0.55)
-    durationMin = Math.max(8, Math.round((added / avg) * 60))
-    eff = between(r, 0.95, 0.985)
+  // Geofences: TeslaMate's flat prices; Superchargers with time-of-use prices get an enabled schedule.
+  const since = (days: number) => new Date(Date.parse(m.span.start) - days * DAY).toISOString()
+  for (const g of ds.geofences) {
+    const tou = m.rates?.superchargers?.[g.place_id]
+    const schedule = tou ? scSchedule(tou, m.timezone) : null
+    geofences.push({
+      id: g.id,
+      name: g.name,
+      latitude: g.latitude,
+      longitude: g.longitude,
+      radius: g.radius,
+      billing_type: g.billing_type,
+      cost_per_unit: schedule ? null : g.cost_per_unit,
+      session_fee: schedule ? null : g.session_fee,
+      inserted_at: since(30 + g.id),
+      updated_at: since(10 + (g.id % 7)),
+      stats: { charges: 0, drives_start: 0, drives_end: 0 },
+      tariff: schedule
+        ? { geofence_id: g.id, enabled: true, schedule, updated_at: since(5), enabled_at: since(5), saved_flat: { billing_type: g.billing_type, cost_per_unit: g.cost_per_unit, session_fee: g.session_fee } }
+        : null,
+    })
+    nextGeofenceId = Math.max(nextGeofenceId, g.id + 1)
   }
-  const used = round(added / eff, 2)
-  const temp = outsideTempAt(start, r)
-  const summary: ChargeSummary = {
-    id,
-    car_id: 1,
-    start_date: new Date(start).toISOString(),
-    end_date: new Date(start + durationMin * 60_000).toISOString(),
-    duration_min: durationMin,
-    place: placeFor(at),
-    kind,
-    fast_charger_brand: brand,
-    energy_added_kwh: added,
-    energy_used_kwh: used,
-    charger_efficiency: round(added / used, 3),
-    start_battery_level: Math.round(soc),
-    end_battery_level: Math.round(endSoc),
-    start_range_km: round(soc * RANGE_PER_PCT, 1),
-    end_range_km: round(endSoc * RANGE_PER_PCT, 1),
-    power_max_kw: powerKw,
-    outside_temp_avg: temp,
-    cost: null,
-    cost_per_kwh: null,
-    cost_source: null,
-    price_suggestion: null,
-    tesla_bill: null,
+
+  const home = homePlace()
+  const away = (id: string) => {
+    const p = places.get(id)
+    return !!p && haversineKm(p.latitude, p.longitude, home.lat, home.lon) > 60
   }
-  summary.cost = chargeCost(summary)
-  const scheduled = geofences.find((f) => f.id === summary.place.geofence_id)?.tariff?.enabled
-  summary.cost_source = summary.cost == null ? null : brand === 'Tesla' && car.free_supercharging ? 'teslamate' : scheduled ? 'schedule' : 'geofence'
-  // A few unknown-cost sessions at places without a tariff
-  summary.cost_per_kwh = summary.cost != null && added > 0 ? round(summary.cost / added, 3) : null
-  charges.push({ summary, powerKw })
-  return { end: start + durationMin * 60_000, soc: endSoc }
-}
-
-/** days-ago → road trip */
-const ROAD_TRIP_DAYS: Record<number, 'monterey' | 'sacramento'> = { 230: 'monterey', 150: 'sacramento', 62: 'monterey', 16: 'sacramento' }
-
-function buildTimeline() {
-  const r = rand
-  const DAYS = 300
-  let soc = 72
-  let loc: Loc = LOCS.home
-  const cityDest = [LOCS.gym, LOCS.grocery, LOCS.park, LOCS.work]
-  const trips = [LOCS.paloalto, LOCS.sanmateo, LOCS.berkeley, LOCS.oakland, LOCS.sausalito, LOCS.hmb, LOCS.dalycity]
-  let busyUntil = 0
-  for (let d = DAYS; d >= 1; d--) {
-    const dayStart = new Date(NOW - d * DAY)
-    dayStart.setUTCHours(15, 0, 0, 0) // ~07:00/08:00 Pacific
-    const base = dayStart.getTime()
-    const wd = new Date(base - 8 * 3600_000).getUTCDay()
-    const weekday = wd >= 1 && wd <= 5
-    let t = base + between(r, 0, 90) * 60_000
-    const plan: Loc[] = []
-    if (weekday && r() < 0.22) {
-      plan.push(LOCS.work, LOCS.home)
-      if (r() < 0.15) plan.splice(1, 0, pick(r, [LOCS.gym, LOCS.grocery]))
-    } else if (!weekday && r() < 0.55) {
-      if (r() < 0.5) plan.push(pick(r, trips), LOCS.home)
-      else plan.push(pick(r, cityDest), LOCS.home)
+  const ratios: number[] = []
+  for (const d of ds.drives) {
+    const rest = d
+    const summary: DriveSummary = {
+      id: rest.id, car_id: car.id, start_date: rest.start_date, end_date: rest.end_date, duration_min: rest.duration_min,
+      start: rest.start, end: rest.end, distance_km: rest.distance_km, speed_max: rest.speed_max, power_max: rest.power_max, power_min: rest.power_min,
+      start_battery_level: rest.start_battery_level, end_battery_level: rest.end_battery_level, start_range_km: rest.start_range_km, end_range_km: rest.end_range_km,
+      energy_kwh: rest.energy_kwh, efficiency_wh_km: rest.efficiency_wh_km, outside_temp_avg: rest.outside_temp_avg, inside_temp_avg: rest.inside_temp_avg,
+      ascent: rest.ascent, descent: rest.descent,
     }
-    if (base < busyUntil) plan.length = 0
-    // A few weekend road trips with DC stops on the way (own RNG).
-    const road = ROAD_TRIP_DAYS[d]
-    if (road && loc.key === 'home') {
-      const rr = mulberry32(d * 7919)
-      plan.length = 0
-      const [stop, dest] = road === 'monterey' ? [ROAD.gilroy, ROAD.monterey] : [ROAD.vacaville, ROAD.sacramento]
-      const k1 = `home-${stop.key}`
-      const k2 = `${stop.key}-${dest.key}`
-      // out: Home → DC stop → destination
-      let res = addDrive(LOCS.home, stop, t, Math.max(soc, 78), rr, ROAD_WPS[k1])
-      let c = addCharge(stop, res.end + 4 * 60_000, res.soc, 'dc', 'Tesla', 80, rr)
-      res = addDrive(stop, dest, c.end + 6 * 60_000, c.soc, rr, ROAD_WPS[k2])
-      // back the next day: destination → DC stop → Home
-      const back = res.end + 20 * 3_600_000
-      c = addCharge(dest, res.end + 2 * 3_600_000, res.soc, 'ac', null, 90, rr)
-      res = addDrive(dest, stop, back, c.soc, rr, rev(ROAD_WPS[k2]))
-      c = addCharge(stop, res.end + 3 * 60_000, res.soc, 'dc', 'Tesla', 75, rr)
-      res = addDrive(stop, LOCS.home, c.end + 5 * 60_000, c.soc, rr, rev(ROAD_WPS[k1]))
-      busyUntil = res.end
-      soc = res.soc
-      loc = LOCS.home
-    }
-    for (const dest of plan) {
-      if (dest.key === loc.key) continue
-      // Before a long trip on low battery, top up at the SoMa Supercharger
-      if (loc.key === 'home' && (soc < 45 || r() < 0.1)) {
-        const res0 = addDrive(loc, LOCS.soma, t, soc, r)
-        const res1 = addCharge(LOCS.soma, res0.end + 2 * 60_000, res0.soc, 'dc', 'Tesla', Math.round(between(r, 75, 85)), r)
-        soc = res1.soc
-        loc = LOCS.soma
-        t = res1.end + 3 * 60_000
-      }
-      const res = addDrive(loc, dest, t, soc, r)
-      soc = res.soc
-      loc = dest
-      t = res.end + between(r, 40, 420) * 60_000
-      // DC top-up while away
-      if (dest.key === 'paloalto' && soc < 75 && r() < 0.7) {
-        const c = addCharge(dest, res.end + 5 * 60_000, soc, 'dc', 'Tesla', Math.round(between(r, 75, 90)), r)
-        soc = c.soc
-        t = Math.max(t, c.end + 10 * 60_000)
-      } else if (dest.key === 'dalycity' && soc < 80) {
-        const c = addCharge(dest, res.end + 3 * 60_000, soc, 'dc', 'FastCharge Co', Math.round(between(r, 70, 85)), r)
-        soc = c.soc
-        t = Math.max(t, c.end + 10 * 60_000)
-      } else if ((dest.key === 'berkeley' || dest.key === 'oakland') && soc < 78) {
-        // Third-party DC fast charger without a geofence: no cost → DCFC Tracker suggestion
-        const c = addCharge(dest, res.end + 4 * 60_000, soc, 'dc', 'Electrify America', Math.round(between(r, 88, 95)), r)
-        soc = c.soc
-        t = Math.max(t, c.end + 10 * 60_000)
-      } else if (dest.key === 'work' && soc < 78 && r() < 0.6) {
-        const c = addCharge(dest, res.end + 5 * 60_000, soc, 'ac', null, 80, r)
-        soc = c.soc
-        t = Math.max(t, c.end + 10 * 60_000)
-      }
-    }
-    // Overnight home charging
-    if (loc.key === 'home' && soc < 77 && base + 9 * 3600_000 > busyUntil) {
-      let night = base + 9 * 3600_000 + between(r, 0, 120) * 60_000 // ~23:00 local
-      // Sundays: plug in at 20:00 local, across the end of the free weekend (time-of-use demo).
-      if (wd === 0) night = base + (20 - localWeekMinute(base, 'America/Los_Angeles').hour) * 3600_000
-      const c = addCharge(LOCS.home, night, soc, 'ac', null, 80, r)
-      soc = c.soc
-    }
+    drives.push({ summary, highway: away(d.from) || away(d.to), startOdometerKm: d.start_km, endOdometerKm: d.end_km, month: d.month })
+    if (rest.start_battery_level && rest.start_range_km) ratios.push(rest.start_range_km / rest.start_battery_level)
   }
-  return { soc, loc }
-}
+  ratios.sort((a, b) => a - b)
+  if (ratios.length) RATED_KM_PER_PCT = ratios[Math.floor(ratios.length / 2)]
+  for (const c of ds.charges) {
+    const summary: ChargeSummary = {
+      id: c.id, car_id: car.id, start_date: c.start_date, end_date: c.end_date, duration_min: c.duration_min, place: c.place, kind: c.kind,
+      fast_charger_brand: c.fast_charger_brand, energy_added_kwh: c.energy_added_kwh, energy_used_kwh: c.energy_used_kwh, charger_efficiency: c.charger_efficiency,
+      start_battery_level: c.start_battery_level, end_battery_level: c.end_battery_level, start_range_km: c.start_range_km, end_range_km: c.end_range_km,
+      power_max_kw: c.power_max_kw, outside_temp_avg: c.outside_temp_avg, cost: c.cost, cost_per_kwh: c.cost_per_kwh,
+      cost_source: c.cost == null ? null : (c.cost_source ?? 'geofence'), price_suggestion: null, tesla_bill: null,
+    }
+    if (geofences.find((g) => g.id === summary.place.geofence_id)?.tariff?.enabled && summary.cost != null) summary.cost_source = 'schedule'
+    charges.push({ summary, powerKw: c.power_max_kw ?? 0, month: c.month, limitSoc: c.charge_limit_soc ?? null })
+  }
+  drives.sort((a, b) => a.summary.id - b.summary.id)
+  charges.sort((a, b) => a.summary.id - b.summary.id)
 
-const final = buildTimeline()
+  // Where the live simulation starts: after the last drive or charge.
+  const ld = drives.at(-1)
+  const lc = charges.at(-1)
+  const ldEnd = ld ? Date.parse(ld.summary.end_date ?? ld.summary.start_date) : 0
+  const lcEnd = lc ? Date.parse(lc.summary.end_date ?? lc.summary.start_date) : 0
+  Object.assign(lastState, {
+    at: Math.max(ldEnd, lcEnd),
+    battery_level: (lcEnd > ldEnd ? lc?.summary.end_battery_level : ld?.summary.end_battery_level) ?? 60,
+    odometer_km: ld?.endOdometerKm ?? 0,
+    place_id: ld ? ds.drives.find((d) => d.id === ld.summary.id)?.to ?? 'home' : 'home',
+    charge_limit_soc: [...charges].reverse().find((c) => c.limitSoc != null)?.limitSoc ?? 80,
+  })
+
+  buildSuggestions()
+  refreshGeofenceStats()
+  pickReplay()
+}
 
 // ---------------------------------------------------------------- DCFC Tracker (mock)
 export const dcfcSettings: DcfcSettings = {
@@ -439,22 +236,29 @@ export const dcfcSettings: DcfcSettings = {
 }
 export const priceSuggestions = new Map<number, PriceSuggestion>()
 
+function cityOf(address: string | null): string {
+  const parts = (address ?? '').split(',').map((s) => s.trim())
+  return parts.length >= 3 ? parts[parts.length - 2] : 'Austin'
+}
+
 /** Fake suggestions for uncosted DC sessions: newest pending, then one auto-applied and one accepted. */
 function buildSuggestions() {
   const open = charges.filter((c) => c.summary.kind === 'dc' && c.summary.cost == null).reverse()
   open.forEach((c, i) => {
     const s = c.summary
-    const city = s.place.address?.includes('Berkeley') ? 'Berkeley' : 'Oakland'
-    const rate = i % 3 === 2 ? 0.52 : 0.56
+    const city = cityOf(s.place.address)
+    const network = s.fast_charger_brand && s.fast_charger_brand !== 'Tesla' ? s.fast_charger_brand : 'Electrify America'
+    const rate = i % 3 === 2 ? 0.48 : 0.52
     const fee = 1
     const cost = round(fee + rate * Math.max(s.energy_used_kwh ?? 0, s.energy_added_kwh ?? 0), 2)
     const status = i === 1 ? 'auto' : i === 2 ? 'accepted' : 'pending'
     const captured = new Date(Date.parse(s.start_date) - (9 + (i % 5)) * DAY).toISOString()
+    const station = `Demo Fast Plaza ${city}`
     priceSuggestions.set(s.id, {
       charge_id: s.id,
       station_id: String(4100 + i),
-      station_name: `Demo Fast Plaza ${city}`,
-      network: 'Electrify America',
+      station_name: station,
+      network,
       station_url: null,
       distance_m: round(18 + ((i * 17) % 40), 1),
       unit: 'kWh',
@@ -476,12 +280,11 @@ function buildSuggestions() {
       s.cost_source = 'dcfc'
       s.cost_per_kwh = s.energy_added_kwh ? round(cost / s.energy_added_kwh, 3) : null
     }
-    s.price_suggestion = { cost, rate, unit: 'kWh', station_name: `Demo Fast Plaza ${city}`, network: 'Electrify America', status, converted: null }
+    s.price_suggestion = { cost, rate, unit: 'kWh', station_name: station, network, status, converted: null }
   })
 }
-buildSuggestions()
-export const finalSoc = final.soc
-export const odometerKm = () => round(odometer, 1)
+
+export const odometerKm = () => round(lastState.odometer_km, 1)
 
 /** Recompute geofence.stats from current membership. */
 export function refreshGeofenceStats() {
@@ -493,155 +296,37 @@ export function refreshGeofenceStats() {
     }
   }
 }
-refreshGeofenceStats()
 
-// ---------------------------------------------------------------- drive paths
-const pathCache = new Map<number, PathPoint[]>()
+// ---------------------------------------------------------------- drive paths and charge samples (per month, on demand)
+const driveById = (id: number) => drives[id - 1]?.summary.id === id ? drives[id - 1] : drives.find((d) => d.summary.id === id)
+const chargeById = (id: number) => charges[id - 1]?.summary.id === id ? charges[id - 1] : charges.find((c) => c.summary.id === id)
 
-function densify(wps: [number, number][], r: () => number): { pts: [number, number][]; cum: number[] } {
-  const pts: [number, number][] = []
-  for (let i = 1; i < wps.length; i++) {
-    const [a, b] = [wps[i - 1], wps[i]]
-    const segKm = haversineKm(a[0], a[1], b[0], b[1])
-    const n = Math.max(4, Math.ceil(segKm / 0.03))
-    // perpendicular wobble, zero at the ends
-    const amp = Math.min(0.0012, segKm * 0.00012) * between(r, -1, 1)
-    const freq = between(r, 1, 3)
-    const dx = b[1] - a[1]
-    const dy = b[0] - a[0]
-    const len = Math.hypot(dx, dy) || 1
-    for (let k = i === 1 ? 0 : 1; k <= n; k++) {
-      const f = k / n
-      const w = Math.sin(Math.PI * f) * Math.sin(Math.PI * f * freq) * amp
-      pts.push([a[0] + dy * f + (dx / len) * w, a[1] + dx * f - (dy / len) * w])
-    }
-  }
-  const cum = [0]
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversineKm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]))
-  return { pts, cum }
-}
-
-export function drivePath(id: number): PathPoint[] {
-  const cached = pathCache.get(id)
-  if (cached) return cached
-  const rec = drives[id - 1]
+/** A drive's recorded path (loads its month file once). */
+export async function drivePath(id: number): Promise<PathPoint[]> {
+  const rec = driveById(id)
   if (!rec) return []
-  const s = rec.summary
-  const r = mulberry32(id * 7919)
-  const { pts, cum } = densify(rec.waypoints, r)
-  const totalKm = cum[cum.length - 1]
-  const durS = (s.duration_min ?? 10) * 60
-  const n = Math.min(2000, Math.max(40, Math.round(durS / 4)))
-  const dt = durS / (n - 1)
-  // speed profile (arbitrary units) with ramps and city stops
-  const raw: number[] = []
-  const cruise = rec.highway ? 1 : 0.6
-  let stop = 0
-  for (let i = 0; i < n; i++) {
-    const f = i / (n - 1)
-    const ramp = Math.min(1, f * 12, (1 - f) * 12)
-    let v = cruise * (0.82 + 0.18 * Math.sin(i * 0.05 + id) * Math.cos(i * 0.013))
-    if (rec.highway) {
-      const cityEnds = Math.min(1, f * 6, (1 - f) * 6)
-      v *= 0.4 + 0.6 * cityEnds
-    } else {
-      if (stop <= 0 && r() < 0.012) stop = Math.round(between(r, 4, 12))
-      if (stop > 0) {
-        v *= 0.05
-        stop--
-      }
-    }
-    raw.push(Math.max(0, v * ramp))
-  }
-  const rawSum = raw.reduce((a, b) => a + b, 0) * dt
-  const k = rawSum > 0 ? (totalKm * 3600) / rawSum : 0 // km/h per unit
-  const speeds = raw.map((v) => v * k)
-  // integrate distance → positions
-  const effFactor = (s.efficiency_wh_km ?? 150) / 1000
-  const startT = Date.parse(s.start_date)
-  const sb = s.start_battery_level ?? 80
-  const eb = s.end_battery_level ?? sb
-  const out: PathPoint[] = []
-  let dist = 0
-  let j = 0
-  let prevElev = elevationAt(pts[0][0], pts[0][1])
-  for (let i = 0; i < n; i++) {
-    if (i > 0) dist += ((speeds[i - 1] + speeds[i]) / 2) * (dt / 3600)
-    const d = Math.min(dist, totalKm)
-    while (j < cum.length - 2 && cum[j + 1] < d) j++
-    const segLen = cum[j + 1] - cum[j] || 1
-    const f = Math.min(1, Math.max(0, (d - cum[j]) / segLen))
-    const lat = pts[j][0] + (pts[j + 1][0] - pts[j][0]) * f
-    const lon = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * f
-    const elev = elevationAt(lat, lon)
-    const v = speeds[i]
-    const vPrev = i > 0 ? speeds[i - 1] : 0
-    const acc = ((v - vPrev) / 3.6) / dt // m/s²
-    const vms = v / 3.6
-    let p = v * effFactor + (1900 * acc * vms) / 1000 + (1900 * 9.81 * ((elev - prevElev) / dt)) / 1000
-    p = Math.max(-65, Math.min(rec.summary.power_max ?? 200, p))
-    prevElev = elev
-    out.push([
-      round(lat, 6),
-      round(lon, 6),
-      Math.round(startT + i * dt * 1000),
-      round(v, 1),
-      round(p, 1),
-      round(elev, 1),
-      Math.round(sb + ((eb - sb) * i) / (n - 1)),
-    ])
-  }
-  // Keep the summary consistent with the samples the charts show.
-  s.speed_max = Math.round(Math.max(...out.map((q) => q[3] ?? 0)))
-  s.power_max = Math.round(Math.max(...out.map((q) => q[4] ?? 0)))
-  s.power_min = Math.round(Math.min(...out.map((q) => q[4] ?? 0)))
-  pathCache.set(id, out)
-  return out
+  const paths = await monthPaths(DS, rec.month)
+  return paths.get(id) ?? []
 }
 
-export function driveDetail(id: number): DriveDetail | null {
-  const rec = drives[id - 1]
+export async function driveDetail(id: number): Promise<DriveDetail | null> {
+  const rec = driveById(id)
   if (!rec) return null
-  const path = drivePath(id) // computes first so the summary reflects the samples
-  return { ...rec.summary, path }
+  return { ...rec.summary, path: await drivePath(id) }
 }
 
-// ---------------------------------------------------------------- charge samples
-export function chargeDetail(id: number): ChargeDetail | null {
-  const rec = charges[id - 1]
+export async function chargeSamples(id: number): Promise<ChargePoint[]> {
+  const rec = chargeById(id)
+  if (!rec) return []
+  const all = await monthSamples(DS, rec.month)
+  return all.get(id) ?? []
+}
+
+export async function chargeDetail(id: number): Promise<ChargeDetail | null> {
+  const rec = chargeById(id)
   if (!rec) return null
   const s = rec.summary
-  const r = mulberry32(id * 104729)
-  const start = Date.parse(s.start_date)
-  const dur = (s.duration_min ?? 30) * 60_000
-  const dc = s.kind === 'dc'
-  const n = Math.min(300, Math.max(20, Math.round(dur / (dc ? 30_000 : 90_000))))
-  const sb = s.start_battery_level ?? 20
-  const eb = s.end_battery_level ?? 80
-  const temp = s.outside_temp_avg ?? 14
-  const samples: ChargePoint[] = []
-  for (let i = 0; i < n; i++) {
-    const f = i / (n - 1)
-    const soc = sb + (eb - sb) * (dc ? 1 - (1 - f) ** 1.6 : f)
-    let p: number
-    let v: number
-    let a: number
-    if (dc) {
-      const peak = rec.powerKw
-      const taper = soc < 35 ? 1 : Math.max(0.18, 1 - (soc - 35) / 55)
-      const rampUp = Math.min(1, (i + 1) / 4)
-      p = peak * taper * rampUp * between(r, 0.97, 1.02)
-      v = 340 + soc * 0.9 + between(r, -2, 2)
-      a = (p * 1000) / v
-    } else {
-      const rampUp = Math.min(1, (i + 1) / 3)
-      const tail = f > 0.96 ? 0.6 : 1
-      p = rec.powerKw * rampUp * tail * between(r, 0.98, 1.01)
-      v = 238 + between(r, -3, 3)
-      a = (p * 1000) / v
-    }
-    samples.push([Math.round(start + f * dur), Math.round(soc), round(p, 1), Math.round(v), Math.round(a), round(temp + Math.sin(f * 3) * 0.6, 1)])
-  }
+  const samples = await chargeSamples(id)
   const g = geofences.find((f) => f.id === s.place.geofence_id)
   const cost_breakdown = g?.tariff?.enabled ? priceSession(g.tariff.schedule, s, car.free_supercharging) : null
   return { ...s, samples, cost_breakdown }
@@ -662,35 +347,20 @@ export const commandLog: CommandLogEntry[] = [
 ]
 
 // ---------------------------------------------------------------- live state simulation
-// Driven by wall-clock ticks (2 s), so GET /state and SSE agree. The default scenario is the car
-// PARKED at Home, plugged in and charging at ~11 kW AC: SoC rises in real time (about 1 % every
-// 4 minutes) and time-to-full counts down; at the limit it stays plugged in, complete.
-// Nothing moves unless the demo controls (or `?mockPhase=`) pick another phase:
+// Driven by the wall clock (ticks of 2 s), so GET /state and SSE agree. The default scenario is the
+// car PARKED at Home, plugged in and charging on Level 2 at ~11.5 kW from the dataset's last state of
+// charge: SoC rises in real time at the true rate (about 1 % every 4–5 minutes) and time-to-full
+// counts down; at the limit it stays plugged in, complete. Nothing moves unless the demo controls (or
+// `?mockPhase=`) pick another phase:
 //   charging (default) | done | driving | navigating | asleep
+// driving / navigating replay a real dataset drive along its recorded path, in real time.
 export const TICK_MS = 2000
 const T0 = NOW
-const P_DRIVE = 90 // ticks for one Home → Palo Alto drive (3 min, then it starts over)
-const P_PARK_WAKE = 13 // ticks parked before the car falls asleep
+const P_PARK_WAKE = 13 // minutes parked before the car falls asleep
 
-/** Home charging session: started before the page loaded, at 48 %, towards the 80 % limit. */
-const HOME_SESSION = { startSoc: 48, limit: 80, startedAt: NOW - 52 * 60_000, kw: 11 }
-
-const outPath = densify(routeWaypoints(LOCS.home, LOCS.paloalto, mulberry32(99)), mulberry32(100))
-function alongRoute(frac: number): { lat: number; lon: number; heading: number } {
-  const { pts, cum } = outPath
-  const total = cum[cum.length - 1]
-  const d = Math.max(0, Math.min(total, frac * total))
-  let j = 0
-  while (j < cum.length - 2 && cum[j + 1] < d) j++
-  const segF = (d - cum[j]) / (cum[j + 1] - cum[j] || 1)
-  const lat = pts[j][0] + (pts[j + 1][0] - pts[j][0]) * segF
-  const lon = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * segF
-  const dy = pts[j + 1][0] - pts[j][0]
-  const dx = (pts[j + 1][1] - pts[j][1]) * Math.cos((lat * Math.PI) / 180)
-  const heading = (Math.round((Math.atan2(dx, dy) * 180) / Math.PI) + 360) % 360
-  return { lat, lon, heading }
-}
-const ROUTE_KM = round(outPath.cum[outPath.cum.length - 1] * 1.15, 1)
+/** Level 2 at Home: wall power (kW) and the share that reaches the battery. */
+const HOME_KW = 11.5
+const HOME_EFF = 0.92
 
 export type MockPhase = 'charging' | 'done' | 'driving' | 'navigating' | 'asleep'
 const PHASES: MockPhase[] = ['charging', 'done', 'driving', 'navigating', 'asleep']
@@ -713,96 +383,159 @@ export function mockPhase(): MockPhase {
 
 /** The default home session at `now` (also used by the smart-charge mock). */
 export function homeCharge(now = Date.now()): { soc: number; kw: number; done: boolean; startSoc: number; limit: number; startedAt: number; doneAt: number } {
-  const { startSoc, limit, startedAt, kw } = HOME_SESSION
+  const ls = lastState
+  const startSoc = ls.battery_level
+  // Plugged in on arrival: the session is already under way when the page opens.
+  const limit = Math.max(ls.charge_limit_soc, Math.min(100, Math.ceil(startSoc) + 20))
+  const startedAt = NOW - 25 * 60_000
+  const pctPerHour = ((HOME_KW * HOME_EFF) / capacityKwh()) * 100
   const hours = Math.max(0, now - startedAt) / 3_600_000
-  const soc = Math.min(limit, startSoc + ((hours * kw) / CAPACITY_KWH) * 100)
-  const doneAt = startedAt + (((limit - startSoc) / 100) * CAPACITY_KWH * 3_600_000) / kw
-  return { soc, kw, done: soc >= limit, startSoc, limit, startedAt, doneAt }
+  const soc = Math.min(limit, startSoc + hours * pctPerHour)
+  const doneAt = startedAt + ((limit - startSoc) / pctPerHour) * 3_600_000
+  return { soc, kw: HOME_KW, done: soc >= limit, startSoc, limit, startedAt, doneAt }
+}
+
+/** The drive the driving / navigating phases replay: a recent one from Home, 12–45 minutes long. */
+let replay: { rec: DriveRec; path: PathPoint[]; cum: number[] } | null = null
+let replayId: number | null = null
+function pickReplay() {
+  const hid = homePlace().geofence?.id
+  const ok = (d: DriveRec) => (d.summary.duration_min ?? 0) >= 12 && (d.summary.duration_min ?? 0) <= 45 && (d.summary.distance_km ?? 0) >= 8
+  const fromHome = drives.filter((d) => ok(d) && d.summary.start.geofence_id === hid)
+  const pool = fromHome.length ? fromHome : drives.filter(ok)
+  replayId = (pool.at(-1) ?? drives.at(-1))?.summary.id ?? null
+}
+/** Load the replayed drive's path (one month file); the live state falls back to its endpoints until then. */
+export async function ensureReplay(): Promise<void> {
+  if (replay || replayId == null) return
+  const rec = driveById(replayId)
+  if (!rec) return
+  const path = await drivePath(replayId)
+  const cum = [0]
+  for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + haversineKm(path[i - 1][0], path[i - 1][1], path[i][0], path[i][1]))
+  replay = { rec, path, cum }
+}
+export const replayDrive = () => (replayId != null ? (driveById(replayId)?.summary ?? null) : null)
+
+function headingOf(a: PathPoint, b: PathPoint): number {
+  const dy = b[0] - a[0]
+  const dx = (b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180)
+  return (Math.round((Math.atan2(dx, dy) * 180) / Math.PI) + 360) % 360
+}
+
+/** Recent outside temperature with a day/night swing, from the dataset's last two weeks. */
+function outsideTempAt(t: number): number {
+  const recent = drives.slice(-40).map((d) => d.summary.outside_temp_avg).filter((x): x is number => x != null)
+  const base = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 18
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: DS.meta.timezone, hour: 'numeric', hourCycle: 'h23' }).format(new Date(t))) % 24
+  return round(base + 4 * Math.sin(((hour - 9) / 24) * 2 * Math.PI), 1)
 }
 
 export function liveStateAt(now = Date.now()): LiveState {
   const phase = mockPhase()
   const clock = Math.max(0, Math.floor((now - T0) / TICK_MS))
   const r = mulberry32(clock * 31 + 7)
-  const home = LOCS.home
-  const pa = LOCS.paloalto
-  const tempOut = round(outsideTempAt(now, r), 1)
+  const home = homePlace()
+  const homeName = home.geofence?.name ?? null
+  const tempOut = outsideTempAt(now)
+  const ls = lastState
   const st: LiveState = {
-    car_id: 1, updated_at: new Date(now).toISOString(), display_name: 'Demo',
+    car_id: 1, updated_at: new Date(now).toISOString(), display_name: car.name,
     state: 'online', since: null, healthy: true, version: '2026.44.3', update_available: true, update_version: '2026.44.7',
-    latitude: home.lat, longitude: home.lon, heading: 92, elevation: round(elevationAt(home.lat, home.lon), 0),
-    geofence: 'Home', shift_state: 'P', speed: 0, power: 0, odometer: odometerKm(),
+    latitude: home.lat, longitude: home.lon, heading: 92, elevation: null,
+    geofence: homeName, shift_state: 'P', speed: 0, power: 0, odometer: odometerKm(),
     battery_level: 80, usable_battery_level: 79,
     est_battery_range_km: null, rated_battery_range_km: null, ideal_battery_range_km: null,
     plugged_in: false, charge_port_door_open: false,
-    charge_energy_added: null, charge_limit_soc: 80, charger_power: 0, charger_voltage: 0, charger_actual_current: 0, charger_phases: null,
+    charge_energy_added: null, charge_limit_soc: ls.charge_limit_soc, charger_power: 0, charger_voltage: 0, charger_actual_current: 0, charger_phases: null,
     charge_current_request: 48, charge_current_request_max: 48, time_to_full_charge: null, scheduled_charging_start_time: null,
     locked: true, sentry_mode: false, windows_open: false, doors_open: false, trunk_open: false, frunk_open: false, is_user_present: false,
-    is_climate_on: false, is_preconditioning: false, inside_temp: round(tempOut + 4, 1), outside_temp: tempOut,
+    is_climate_on: false, is_preconditioning: false, inside_temp: round(tempOut + 3, 1), outside_temp: tempOut,
     tpms_pressure_fl: 2.9, tpms_pressure_fr: 2.9, tpms_pressure_rl: 2.95, tpms_pressure_rr: 2.925,
     active_route_destination: null, active_route_minutes_to_arrival: null, active_route_miles_to_arrival: null,
     active_route_km_to_arrival: null, active_route_energy_at_arrival: null, active_route_traffic_minutes_delay: null, center_display_state: null,
   }
   let soc: number
   const hc = homeCharge(now)
+  const added = (to: number) => round(((to - hc.startSoc) / 100) * capacityKwh(), 2)
   if (phase === 'charging' && !hc.done) {
     soc = hc.soc
-    const power = round(hc.kw + between(r, -0.35, 0.25), 2)
+    const power = round(hc.kw + between(r, -0.3, 0.2), 2)
     Object.assign(st, {
-      state: 'charging', since: new Date(hc.startedAt).toISOString(), plugged_in: true, charge_port_door_open: true,
-      charge_energy_added: round(((soc - hc.startSoc) / 100) * CAPACITY_KWH, 2), charger_power: power, charger_voltage: Math.round(240 + between(r, -2, 2)),
-      charger_actual_current: 46 + Math.round(between(r, 0, 2)), charger_phases: 1,
+      state: 'charging', since: new Date(hc.startedAt).toISOString(), plugged_in: true, charge_port_door_open: true, charge_limit_soc: hc.limit,
+      charge_energy_added: added(soc), charger_power: power, charger_voltage: Math.round(240 + between(r, -2, 2)),
+      charger_actual_current: 48, charger_phases: 1,
       time_to_full_charge: round(Math.max(0, hc.doneAt - now) / 3_600_000, 2),
     })
   } else if (phase === 'charging' || phase === 'done') {
     soc = hc.limit
     Object.assign(st, {
       state: 'online', since: new Date(phase === 'done' ? now - 9 * 60_000 : hc.doneAt).toISOString(), plugged_in: true, charge_port_door_open: true,
-      charge_energy_added: round(((hc.limit - hc.startSoc) / 100) * CAPACITY_KWH, 2), time_to_full_charge: 0,
+      charge_limit_soc: hc.limit, charge_energy_added: added(hc.limit), time_to_full_charge: 0,
     })
-  } else if (phase === 'driving' || phase === 'navigating') {
-    // Only these phases move the car: Home → Palo Alto in 3 minutes, then it starts over.
-    const t = clock % P_DRIVE
-    const frac = t / P_DRIVE
-    const pos = alongRoute(frac)
-    soc = 80 - 11 * frac
-    const speed = Math.round(frac < 0.08 || frac > 0.93 ? between(r, 20, 45) : between(r, 88, 112))
-    const minutes = Math.max(1, Math.round((1 - frac) * 42))
-    const trafficDelay = Math.round(3 * (1 - frac))
+  } else if ((phase === 'driving' || phase === 'navigating') && replay && replay.path.length > 1) {
+    // Replay the recorded drive in real time, starting a little way in, then start over.
+    const { rec, path, cum } = replay
+    const t0 = path[0][2]
+    const dur = path[path.length - 1][2] - t0
+    const elapsed = (now - T0 + dur * 0.15) % dur
+    const t = t0 + elapsed
+    let j = 0
+    while (j < path.length - 2 && path[j + 1][2] < t) j++
+    const a = path[j]
+    const b = path[j + 1]
+    const f = Math.min(1, Math.max(0, (t - a[2]) / (b[2] - a[2] || 1)))
+    const lerp = (x: number | null, y: number | null) => (x == null || y == null ? (x ?? y) : x + (y - x) * f)
+    soc = lerp(a[6], b[6]) ?? rec.summary.start_battery_level ?? 70
+    const km = cum[j] + (cum[j + 1] - cum[j]) * f
+    const total = cum[cum.length - 1]
+    const dist = rec.summary.distance_km ?? total
+    const leftKm = Math.max(0, (dist * (total - km)) / (total || 1))
+    const leftMin = Math.max(1, Math.round((path[path.length - 1][2] - t) / 60_000))
     Object.assign(st, {
-      state: 'driving', since: new Date(now - (t + 1) * TICK_MS).toISOString(), shift_state: 'D', speed, power: Math.round(speed * 0.16 + between(r, -12, 20)),
-      latitude: round(pos.lat, 6), longitude: round(pos.lon, 6), heading: pos.heading, elevation: Math.round(elevationAt(pos.lat, pos.lon)),
+      state: 'driving', since: new Date(now - elapsed).toISOString(), shift_state: 'D',
+      speed: Math.round(lerp(a[3], b[3]) ?? 0), power: Math.round(lerp(a[4], b[4]) ?? 0),
+      latitude: round(lerp(a[0], b[0])!, 6), longitude: round(lerp(a[1], b[1])!, 6), heading: headingOf(a, b), elevation: a[5] != null ? Math.round(lerp(a[5], b[5])!) : null,
       geofence: null, is_user_present: true, locked: true, is_climate_on: true, inside_temp: 21,
-      odometer: round(odometerKm() + ROUTE_KM * frac, 1),
+      odometer: round(rec.startOdometerKm + (dist * km) / (total || 1), 1),
     })
-    if (phase === 'navigating')
+    if (phase === 'navigating') {
+      const traffic = Math.round(2 * (1 - km / (total || 1)))
       Object.assign(st, {
-        active_route_destination: 'Palo Alto',
-        active_route_minutes_to_arrival: minutes + trafficDelay,
-        active_route_km_to_arrival: round(ROUTE_KM * (1 - frac), 1),
-        active_route_miles_to_arrival: round((ROUTE_KM * (1 - frac)) / 1.609344, 1),
-        active_route_energy_at_arrival: 69,
-        active_route_traffic_minutes_delay: trafficDelay,
+        active_route_destination: rec.summary.end.geofence_name ?? rec.summary.end.address?.split(',')[0] ?? 'Destination',
+        active_route_minutes_to_arrival: leftMin + traffic,
+        active_route_km_to_arrival: round(leftKm, 1),
+        active_route_miles_to_arrival: round(leftKm / 1.609344, 1),
+        active_route_energy_at_arrival: rec.summary.end_battery_level,
+        active_route_traffic_minutes_delay: traffic,
       })
+    }
+  } else if (phase === 'driving' || phase === 'navigating') {
+    // Path not loaded yet (first tick): at the start of the replayed drive.
+    const d = replayDrive()
+    soc = d?.start_battery_level ?? ls.battery_level
+    Object.assign(st, { state: 'driving', since: new Date(now).toISOString(), shift_state: 'D', speed: 0, geofence: null, is_user_present: true, latitude: d?.start.latitude ?? home.lat, longitude: d?.start.longitude ?? home.lon })
   } else {
-    // Asleep: parked in Palo Alto after the drive.
-    soc = 69
+    // Asleep: parked where the replayed drive ends.
+    const d = replayDrive()
+    soc = d?.end_battery_level ?? ls.battery_level
+    const rec = replayId != null ? driveById(replayId) : undefined
     Object.assign(st, {
-      state: 'asleep', since: new Date(now - (20 + P_PARK_WAKE) * 60_000).toISOString(), latitude: pa.lat, longitude: pa.lon, heading: 210,
-      elevation: Math.round(elevationAt(pa.lat, pa.lon)), geofence: 'Supercharger Palo Alto', sentry_mode: false,
-      odometer: round(odometerKm() + ROUTE_KM, 1), inside_temp: round(tempOut + 2, 1),
+      state: 'asleep', since: new Date(now - (20 + P_PARK_WAKE) * 60_000).toISOString(), latitude: d?.end.latitude ?? home.lat, longitude: d?.end.longitude ?? home.lon, heading: 210,
+      geofence: d?.end.geofence_name ?? null, sentry_mode: false,
+      odometer: round(rec?.endOdometerKm ?? odometerKm(), 1), inside_temp: round(tempOut + 2, 1),
       scheduled_charging_start_time: (() => {
-        const d = new Date(now)
-        d.setHours(23, 30, 0, 0)
-        return d.toISOString()
+        const x = new Date(now)
+        x.setHours(23, 0, 0, 0)
+        return x.toISOString()
       })(),
     })
   }
   st.battery_level = Math.round(soc)
   st.usable_battery_level = Math.max(0, Math.round(soc) - 1)
-  st.rated_battery_range_km = round(soc * RANGE_PER_PCT, 1)
-  st.ideal_battery_range_km = round(soc * RANGE_PER_PCT * 1.04, 1)
-  st.est_battery_range_km = round(soc * RANGE_PER_PCT * 0.86, 1)
+  st.rated_battery_range_km = round(soc * RATED_KM_PER_PCT, 1)
+  st.ideal_battery_range_km = round(soc * RATED_KM_PER_PCT * 1.04, 1)
+  st.est_battery_range_km = round(soc * RATED_KM_PER_PCT * 0.86, 1)
   if (now < controlOverride.until) Object.assign(st, controlOverride.patch)
   return st
 }

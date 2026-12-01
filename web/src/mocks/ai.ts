@@ -4,8 +4,8 @@
 import { delay, http, HttpResponse } from 'msw'
 import { API_BASE } from '@/api/client'
 import type { AiChatEvent, AiConversationDetail, AiProposal, AiSettings, AiSettingsInput, AiToolActivity, McpClient } from '@/api/types'
-import { charges, drives } from './data'
-import { batteryHealth } from './insights'
+import { charges, drives, settings as appSettings } from './data'
+import { allTrips, batteryHealth } from './insights'
 
 const API = API_BASE
 const now = () => new Date().toISOString()
@@ -143,6 +143,11 @@ function writeChargeCost(p: AiProposal, undo: boolean) {
 }
 
 const usd = (v: number) => `${v.toFixed(2)} USD`
+const MI = 1.609344
+const miles = () => appSettings.teslamate.unit_of_length === 'mi'
+/** A distance in the driver's units (the Austin demo uses miles). */
+const dist = (km: number, d = 1) => (miles() ? `${(km / MI).toFixed(d)} mi` : `${km.toFixed(d)} km`)
+const eff = (whKm: number) => (miles() ? `${(whKm * MI).toFixed(0)} Wh/mi` : `${whKm.toFixed(0)} Wh/km`)
 
 function costAnswer(): string {
   const since = Date.now() - 31 * 86_400_000
@@ -170,11 +175,11 @@ function efficiencyAnswer(): string {
   const worst = list.slice(0, 3)
   const avg = list.reduce((a, d) => a + (d.efficiency_wh_km ?? 0), 0) / Math.max(1, list.length)
   const rows = worst
-    .map((d) => `- ${d.start_date.slice(0, 10)}: **${d.efficiency_wh_km?.toFixed(0)} Wh/km** over ${d.distance_km?.toFixed(1)} km`)
+    .map((d) => `- ${d.start_date.slice(0, 10)}, ${d.start.geofence_name ?? d.start.address ?? '?'} → ${d.end.geofence_name ?? d.end.address ?? '?'}: **${eff(d.efficiency_wh_km ?? 0)}** over ${dist(d.distance_km ?? 0)}`)
     .join('\n')
   return (
-    `Your average is **${avg.toFixed(0)} Wh/km**. The least efficient drives were:\n\n${rows}\n\n` +
-    'They share the usual causes: high motorway speeds, a cold cabin being heated at the start, and short hops where ' +
+    `Your average is **${eff(avg)}** over drives longer than ${dist(5, 0)}. The least efficient were:\n\n${rows}\n\n` +
+    'They share the usual causes: interstate speeds, a cold cabin being heated at the start, and short hops where ' +
     'warming the battery is a large share of the trip. Pre-conditioning while plugged in helps the most.'
   )
 }
@@ -185,15 +190,35 @@ function batteryAnswer(): string {
   return (
     `Your battery health is **${pct}** of its original capacity, based on ${b.samples} charging sessions.\n\n` +
     `- Estimated capacity: ${b.current_capacity_kwh?.toFixed(1) ?? '?'} kWh (was ${b.baseline_capacity_kwh?.toFixed(1) ?? '?'} kWh)\n` +
-    `- Range at 100%: ${b.current_range_at_100_km?.toFixed(0) ?? '?'} km\n\n` +
+    `- Range at 100%: ${b.current_range_at_100_km != null ? dist(b.current_range_at_100_km, 0) : '?'}\n\n` +
     'That is a normal curve: most loss happens early and then flattens. Charging to 80% day to day is a good habit.'
+  )
+}
+
+function tripsAnswer(): string {
+  const trips = allTrips()
+    .filter((t) => (t.distance_km ?? 0) > 100)
+    .sort((a, b) => b.start_date.localeCompare(a.start_date))
+  const sc = charges.map((c) => c.summary).filter((c) => c.fast_charger_brand === 'Tesla' && c.kind === 'dc')
+  const scCost = sc.reduce((a, c) => a + (c.cost ?? 0), 0)
+  const scKwh = sc.reduce((a, c) => a + (c.energy_added_kwh ?? 0), 0)
+  const longest = [...trips].sort((a, b) => (b.distance_km ?? 0) - (a.distance_km ?? 0))[0]
+  const rows = trips
+    .slice(0, 4)
+    .map((t) => `- ${t.start_date.slice(0, 10)}: ${t.farthest?.geofence_name ?? t.farthest?.address ?? 'a trip'}, ${dist(t.distance_km ?? 0, 0)}, ${t.dc_stops} Supercharger stop${t.dc_stops === 1 ? '' : 's'}`)
+    .join('\n')
+  return (
+    `You took **${trips.length} road trips** over ${dist(100, 0)}${longest ? `; the longest was ${dist(longest.distance_km ?? 0, 0)} to ${longest.farthest?.geofence_name ?? longest.farthest?.address ?? 'a destination'}` : ''}.\n\n` +
+    (rows ? `${rows}\n\n` : '') +
+    `Supercharging: ${sc.length} sessions, ${scKwh.toFixed(0)} kWh for ${usd(scCost)} (${scKwh ? (scCost / scKwh).toFixed(2) : '0.00'} USD/kWh). ` +
+    'Arriving low and leaving around 80% keeps the stops short.'
   )
 }
 
 const FALLBACK =
   'This is the Aperture demo, so Ion answers from a short script on sample data. Try one of these:\n\n' +
   '- What did charging cost me last month?\n- Which drives were least efficient and why?\n' +
-  '- Find charging sessions without a price and propose fixes\n- How healthy is my battery?\n\n' +
+  '- Find charging sessions without a price and propose fixes\n- How healthy is my battery?\n- How did my road trips and Supercharging go?\n\n' +
   'With your own TeslaMate, Ion uses the provider and model you pick in Settings.'
 
 function script(message: string, conversation: string): { ev: AiChatEvent; wait: number }[] {
@@ -218,6 +243,9 @@ function script(message: string, conversation: string): { ev: AiChatEvent; wait:
   } else if (/battery|health|degrad|capacity/i.test(message)) {
     out.push(...tool('t1', 'get_battery_health', 'Battery health'))
     out.push(...words(batteryAnswer()))
+  } else if (/trip|road|supercharg|travel/i.test(message)) {
+    out.push(...tool('t1', 'search_trips', 'Trips'), ...tool('t2', 'search_charges', 'Charges'))
+    out.push(...words(tripsAnswer()))
   } else if (/cost|spend|spent|charg|month|price/i.test(message)) {
     out.push(...tool('t1', 'search_charges', 'Charges'), ...tool('t2', 'get_charge_stats', 'Charge stats'))
     out.push(...words(costAnswer()))

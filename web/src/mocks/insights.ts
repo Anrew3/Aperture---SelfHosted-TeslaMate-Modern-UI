@@ -261,7 +261,7 @@ function placeKm(a: Place, b: Place): number {
   return haversineKm(a.latitude, a.longitude, b.latitude, b.longitude)
 }
 
-function allTrips(): TripSummary[] {
+export function allTrips(): TripSummary[] {
   const ds = drives.map((d) => d.summary)
   const cs = charges.map((c) => c.summary)
   const groups = groupTrips(
@@ -306,14 +306,14 @@ function allTrips(): TripSummary[] {
   })
 }
 
-function tripDetail(id: number): TripDetail | null {
+async function tripDetail(id: number): Promise<TripDetail | null> {
   const t = allTrips().find((x) => x.id === id)
   if (!t) return null
   const legs: TripLeg[] = [
     ...t.drive_ids.map((d): TripLeg => ({ kind: 'drive', drive: drives[d - 1].summary })),
     ...t.charge_ids.map((c): TripLeg => ({ kind: 'charge', charge: charges[c - 1].summary })),
   ].sort((a, b) => Date.parse(a.kind === 'drive' ? a.drive.start_date : a.charge.start_date) - Date.parse(b.kind === 'drive' ? b.drive.start_date : b.charge.start_date))
-  const all: PathPoint[] = t.drive_ids.flatMap((d) => drivePath(d))
+  const all: PathPoint[] = (await Promise.all(t.drive_ids.map((d) => drivePath(d)))).flat()
   const stride = Math.max(1, Math.ceil(all.length / 3000))
   const path = all.filter((_, i) => i % stride === 0 || i === all.length - 1)
   return { ...t, legs, path }
@@ -496,7 +496,7 @@ export const makeInsightHandlers = (API = API_PATH) => [
   }),
   http.get(`${API}/trips/:id`, async ({ params }) => {
     await latency()
-    const t = tripDetail(Number(params.id))
+    const t = await tripDetail(Number(params.id))
     return t ? HttpResponse.json(t) : err(404, 'not_found', 'no trip starts with this drive')
   }),
 

@@ -6,7 +6,7 @@ import type {
   ChargeSummary, DriveFsd, EgressStatus, FleetProviderId, FleetProviderInfo, FleetSecretView, FsdDrive, FsdMonth, FsdSegment, FsdSummary, PathPoint,
   TeslaBillBrief, TeslaChargingSession, TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaSessionStatus, TeslaSyncResult,
 } from '@/api/types'
-import { car, charges, drivePath, drives, haversineKm, mulberry32, NOW } from './data'
+import { car, charges, drivePath, drives, DS, haversineKm, mulberry32, NOW } from './data'
 import { mockInternet, mockUltraLocked } from './control'
 
 const API_PATH = API_BASE
@@ -146,15 +146,14 @@ function buildSessions() {
   tesla.forEach((rec, i) => {
     const c = rec.summary
     const energy = r3(Math.max(c.energy_used_kwh ?? 0, c.energy_added_kwh ?? 0))
-    const rate = i % 4 === 1 ? 0.52 : 0.46
+    // Billed at the price the dataset charged (the site's time-of-use rate), else a typical Texas rate.
+    const rate = c.cost != null && energy > 0 ? r3(c.cost / energy) : i % 4 === 1 ? 0.44 : 0.4
     const fees = [{ type: 'CHARGING', currency: 'USD', uom: 'kWh', usage: energy, rate, total: r2(energy * rate) }]
     if (i === 4) fees.push({ type: 'PARKING', currency: 'USD', uom: 'min', usage: 7, rate: 0.5, total: 3.5 })
     const total = r2(fees.reduce((a, f) => a + f.total, 0))
-    // The third-newest session had a cost typed in by hand before the connection existed.
-    if (i === 2) {
-      c.cost = 14
+    // The third-newest session had a cost typed in by hand (from the receipt) before the connection existed.
+    if (i === 2 && c.cost != null) {
       c.cost_source = 'manual'
-      c.cost_per_kwh = c.energy_added_kwh ? r3(14 / c.energy_added_kwh) : null
     }
     orig.set(c.id, { cost: c.cost, source: c.cost_source })
     teslaSessions.push({
@@ -162,8 +161,8 @@ function buildSessions() {
       car_id: car.id,
       start: new Date(Date.parse(c.start_date) - 60_000).toISOString(),
       end: c.end_date,
-      site_name: c.place.geofence_name ?? `${city(c.place.address)}, CA Supercharger`,
-      location: 'CA, US',
+      site_name: c.place.geofence_name ?? `${city(c.place.address)}, TX Supercharger`,
+      location: 'TX, US',
       total,
       currency: 'USD',
       energy_kwh: energy,
@@ -182,12 +181,12 @@ function buildSessions() {
   const extra = (days: number, site: string, status: TeslaSessionStatus, score: number | null) =>
     teslaSessions.push({
       id: `demo-x${days}`, car_id: car.id, start: new Date(NOW - days * DAY).toISOString(), end: new Date(NOW - days * DAY + 24 * 60_000).toISOString(),
-      site_name: site, location: 'CA, US', total: 11.73, currency: 'USD', energy_kwh: 25.5, minutes: null,
+      site_name: site, location: 'TX, US', total: 11.73, currency: 'USD', energy_kwh: 25.5, minutes: null,
       fees: [{ type: 'CHARGING', currency: 'USD', uom: 'kWh', usage: 25.5, rate: 0.46, total: 11.73 }],
       charge_id: null, score, status, applied_cost: null, fx: null, has_invoice: true, fetched_at: new Date(NOW - 35 * 60_000).toISOString(),
     })
-  extra(9, 'Gilroy, CA Supercharger', 'unmatched', null)
-  extra(41, 'Palo Alto, CA Supercharger', 'ambiguous', 0.61)
+  extra(9, 'Round Rock, TX Supercharger', 'unmatched', null)
+  extra(41, 'Buda, TX Supercharger', 'ambiguous', 0.61)
   teslaSessions.sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
 }
 
@@ -284,7 +283,7 @@ export function fleetStatus(now = Date.now()): TeslaFleetStatus {
 
 // ---------------------------------------------------------------- FSD miles (an approximation, like the backend)
 /** The counter's first sample: drives before it are not covered. */
-export const FSD_FIRST_SAMPLE = NOW - 150 * DAY
+export const FSD_FIRST_SAMPLE = Math.round(Date.parse(DS.meta.span.start) + (Date.parse(DS.meta.span.end) - Date.parse(DS.meta.span.start)) * 0.2)
 
 interface FsdPlan {
   steps: number
@@ -319,7 +318,7 @@ function timeAt(path: PathPoint[], cum: number[], d: number): number {
   return Math.round(path[j][2] + (path[j + 1][2] - path[j][2]) * f)
 }
 
-export function driveFsd(id: number): DriveFsd | null {
+export async function driveFsd(id: number): Promise<DriveFsd | null> {
   const rec = drives[id - 1]
   if (!rec) return null
   const plan = fsdPlan(id)
@@ -327,7 +326,7 @@ export function driveFsd(id: number): DriveFsd | null {
   const dist = rec.summary.distance_km ?? 0
   const fsdKm = r3(plan.steps * MI)
   const segments: FsdSegment[] = []
-  const path = drivePath(id)
+  const path = await drivePath(id)
   if (plan.steps && path.length > 1) {
     const cum = pathCum(path)
     const total = cum[cum.length - 1]
@@ -477,7 +476,7 @@ export const makeFleetHandlers = (API = API_PATH) => [
   }),
   http.get(`${API}/drives/:id/fsd`, async ({ params }) => {
     await latency()
-    const d = driveFsd(Number(params.id))
+    const d = await driveFsd(Number(params.id))
     return d ? HttpResponse.json(d) : err(404, 'not_found', 'Drive not found')
   }),
   http.get(`${API}/cars/:id/insights/fsd`, async ({ params, request }) => {

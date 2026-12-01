@@ -8,7 +8,7 @@ import {
   baseWhKm, climateKw, socBand, verdict, type DcSession, type Endpoints, type LatLon,
 } from '@/lib/range'
 import { deriveStays, isHidden, parkingHeatmap, parkingSpots, stayHoursIn } from '@/lib/parking'
-import { car, charges, drives, geofences, liveStateAt } from './data'
+import { car, charges, drives, geofences, homePlace, liveStateAt } from './data'
 
 const latency = () => delay(120 + Math.random() * 200)
 const r1 = (v: number) => Math.round(v * 10) / 10
@@ -108,7 +108,7 @@ export function predict(u: URLSearchParams, now = Date.now()): RangePrediction |
   const origin =
     oLat != null && oLon != null
       ? { latitude: oLat, longitude: oLon, label: null, source: 'input' as const }
-      : { latitude: live.latitude ?? 37.7712, longitude: live.longitude ?? -122.4335, label: live.geofence, source: 'live' as const }
+      : { latitude: live.latitude ?? homePlace().lat, longitude: live.longitude ?? homePlace().lon, label: live.geofence, source: 'live' as const }
   const startSoc = startIn ?? live.battery_level ?? 80
   const done = drives.map((d) => d.summary).filter((d) => d.end_date && Date.parse(d.start_date) <= now)
   const temp = tempIn ?? live.outside_temp ?? null
