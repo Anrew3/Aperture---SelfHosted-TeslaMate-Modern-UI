@@ -1,0 +1,38 @@
+[package]
+name = "aperture-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "cargo-fuzz targets for the untrusted-input parsers; run: cargo +nightly fuzz run <target>"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Standalone workspace with its own Cargo.lock (like egress-proxy/ and tools/demo-gen-fetch/).
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aperture = { path = ".." }
+
+[[bin]]
+name = "mqtt_payload"
+path = "fuzz_targets/mqtt_payload.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secrets_parse"
+path = "fuzz_targets/secrets_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwks_parse"
+path = "fuzz_targets/jwks_parse.rs"
+test = false
+doc = false
+bench = false
