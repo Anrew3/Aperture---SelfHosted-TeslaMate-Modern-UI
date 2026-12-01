@@ -1,6 +1,7 @@
 //! `/api/v1/integrations/notifications*`. The URL and token are write-only:
 //! responses contain only the URL's host and the token's last 4 characters.
 
+use secrecy::ExposeSecret;
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::Utc;
 use serde::Serialize;
@@ -59,7 +60,7 @@ async fn view(st: &AppState) -> NotifyView {
         target: TargetView {
             configured: url.is_some(),
             source: url.as_ref().map(|u| u.1),
-            host: url.as_ref().and_then(|u| url_host(u.0.expose())),
+            host: url.as_ref().and_then(|u| url_host(u.0.expose_secret())),
             writable,
             state_dir: st.cfg.state_dir.display().to_string(),
         },
@@ -89,6 +90,7 @@ async fn write_secret(st: &AppState, key: &'static str, value: Option<String>, e
             format!("Mount a volume at {} to save this from Settings, or set {key}", st.cfg.state_dir.display()),
         )),
         Err(SecretsError::Invalid(m)) => Err(AppError::bad_request(m)),
+        Err(e) => Err(crate::secrets_file::encryption_error(&e).unwrap_or_else(|| AppError::internal("internal error"))),
     }
 }
 
@@ -99,13 +101,13 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<Notify
     if p.url.is_some() || p.clear_url == Some(true) {
         let v = p.url.as_deref().map(str::trim).map(str::to_string);
         if let Some(u) = &v {
-            // Syntax (secrets.env-safe, no user-info) first, then the egress policy:
+            // Syntax (secrets.age-safe, no user-info) first, then the egress policy:
             // it must resolve to a private Docker-network address (400 `egress_blocked`).
             crate::secrets_file::validate_notify_url(u).map_err(|e| AppError::bad_request(e.to_string()))?;
             egress::validate_internal_url(Purpose::Notifications, u).await?;
         }
         write_secret(&st, NOTIFY_URL, v, st.cfg.notify_url.is_some()).await?;
-        tracing::info!(action = if p.url.is_some() { "saved" } else { "cleared" }, "notification URL updated in secrets.env");
+        tracing::info!(action = if p.url.is_some() { "saved" } else { "cleared" }, "notification URL updated in secrets.age");
         // Saving the first URL turns notifications on unless told otherwise.
         if p.url.is_some() && !had_url && p.enabled.is_none() {
             s.enabled = true;
@@ -114,7 +116,7 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<Notify
     if p.token.is_some() || p.clear_token == Some(true) {
         let v = p.token.as_deref().map(str::trim).map(str::to_string);
         write_secret(&st, NOTIFY_TOKEN, v, st.cfg.notify_token.is_some()).await?;
-        tracing::info!(action = if p.token.is_some() { "saved" } else { "cleared" }, "notification token updated in secrets.env");
+        tracing::info!(action = if p.token.is_some() { "saved" } else { "cleared" }, "notification token updated in secrets.age");
     }
     s.apply(&p);
     s.save(&st.kv).await;

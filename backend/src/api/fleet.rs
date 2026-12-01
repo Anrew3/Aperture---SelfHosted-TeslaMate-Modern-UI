@@ -114,8 +114,9 @@ pub async fn put_settings(State(st): State<AppState>, ApiJson(p): ApiJson<FleetS
             Ok(()) => {}
             Err(SecretsError::NotWritable) => return Err(not_writable(&st)),
             Err(SecretsError::Invalid(m)) => return Err(AppError::bad_request(m)),
+            Err(e) => return Err(crate::secrets_file::encryption_error(&e).unwrap_or_else(|| AppError::internal("internal error"))),
         }
-        tracing::info!(provider = s.provider.as_str(), action = if clear { "cleared" } else { "saved" }, "Tesla Fleet token updated in secrets.env");
+        tracing::info!(provider = s.provider.as_str(), action = if clear { "cleared" } else { "saved" }, "Tesla Fleet token updated in secrets.age");
     }
     s.save(&st.kv).await;
     if s != before || p.token.is_some() || clear {

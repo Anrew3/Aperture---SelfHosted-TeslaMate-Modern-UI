@@ -61,7 +61,7 @@ impl ProviderId {
             ProviderId::Local => "Local (OpenAI-compatible)",
         }
     }
-    /// Env var / `secrets.env` key holding this provider's API key.
+    /// Env var / `secrets.age` key holding this provider's API key.
     pub fn key_var(self) -> &'static str {
         match self {
             ProviderId::Anthropic => crate::secrets_file::ANTHROPIC_API_KEY,
@@ -389,7 +389,7 @@ pub fn client_for(p: ProviderId) -> Result<EgressClient, ApiError> {
 pub async fn post_with_retry(
     http: &EgressClient,
     url: &str,
-    headers: &[(&str, String)],
+    headers: &[(&str, reqwest::header::HeaderValue)],
     body: &Value,
     provider: ProviderId,
 ) -> Result<reqwest::Response, ApiError> {
@@ -402,7 +402,7 @@ pub async fn post_with_retry(
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
         for (k, v) in headers {
-            req = req.header(*k, v);
+            req = req.header(*k, v.clone());
         }
         let resp = match req.body(body.to_string()).send().await {
             Ok(r) => r,

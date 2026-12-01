@@ -3,6 +3,8 @@
 //! (see `scripts/test-db.sh`). Skipped unless `TEST_DATABASE_URL` is set.
 //! No real key is used anywhere: the mock accepts only `dcfc_test_xxxxxxxxxxxx`.
 
+mod common;
+
 use std::{
     collections::HashMap,
     path::Path,
@@ -162,6 +164,7 @@ async fn app(pool: &PgPool, state_dir: &Path, base: &str, env: &[(&str, &str)]) 
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     m.insert("APERTURE_STATE_DIR".into(), state_dir.display().to_string());
+    let _key = common::with_master_key(&mut m, state_dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     let kv = KvStore::init(Some(pool.clone()), false).await;
     build_router(AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_dcfc_base_url(base))
@@ -228,8 +231,9 @@ async fn sync_and_wait(app: &Router) -> Value {
     panic!("sync did not finish");
 }
 
+/// A legacy plaintext key: the next `app()` migrates it into `secrets.age`.
 fn write_key(dir: &Path, key: &str) {
-    std::fs::write(dir.join("secrets.env"), format!("APERTURE_DCFC_API_KEY={key}\n")).unwrap();
+    common::write_legacy(dir, &format!("APERTURE_DCFC_API_KEY={key}\n"));
 }
 
 // ------------------------------------------------------------------ tests
@@ -263,7 +267,7 @@ async fn key_handling() {
         let (s, v, _) = call(&a, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"api_key": bad}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
     }
-    assert!(!dir.path().join("secrets.env").exists());
+    assert!(!dir.path().join("secrets.age").exists());
     let (s, _, _) = call(&a, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"api_key": KEY, "clear_key": true}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
@@ -273,8 +277,9 @@ async fn key_handling() {
     assert!(!raw.contains(KEY), "key must never be returned");
     assert_eq!(v["key"], json!({"configured": true, "source": "settings", "last4": "xxxx", "writable": true, "state_dir": dir.path().display().to_string()}));
     assert_eq!(v["enabled"], true, "first key enables the integration");
-    let file = dir.path().join("secrets.env");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("APERTURE_DCFC_API_KEY={KEY}\n"));
+    let file = dir.path().join("secrets.age");
+    assert!(!String::from_utf8_lossy(&std::fs::read(&file).unwrap()).contains(KEY), "encrypted at rest");
+    assert_eq!(common::read_secrets(dir.path()), format!("APERTURE_DCFC_API_KEY={KEY}\n"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

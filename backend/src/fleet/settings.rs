@@ -78,7 +78,7 @@ impl ProviderId {
         }
     }
 
-    /// The `secrets.env` / env variable holding this provider's token.
+    /// The `secrets.age` / env variable holding this provider's token.
     pub fn token_var(self) -> Option<&'static str> {
         match self {
             ProviderId::None => None,

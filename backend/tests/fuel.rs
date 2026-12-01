@@ -3,6 +3,8 @@
 //! test seam (`egress::testing::allow_loopback`), against the throwaway Postgres.
 //! DB tests are skipped unless `TEST_DATABASE_URL` is set. Only fake keys are used.
 
+mod common;
+
 use std::{
     collections::HashMap,
     path::Path,
@@ -113,6 +115,7 @@ async fn state(pool: Option<PgPool>, dir: &Path, eia: &str, ecb: &str, env: &[(&
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.display().to_string());
+    let _key = common::with_master_key(&mut m, dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     // App settings in memory only; the fuel caches go to the test database.
     AppState::new(cfg, pool, Arc::new(LiveHub::new()), KvStore::memory_only()).with_fuel_base_urls(eia, ecb)
@@ -158,7 +161,7 @@ async fn toggles_off_block_clients() {
     let _g = LOCK.lock().await;
     let (eia_base, ecb_base, m) = start_mock().await;
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("secrets.env"), format!("APERTURE_EIA_API_KEY={KEY}\n")).unwrap();
+    common::write_legacy(dir.path(), &format!("APERTURE_EIA_API_KEY={KEY}\n"));
     let st = state(None, dir.path(), &eia_base, &ecb_base, &[]).await;
     let app = build_router(st.clone());
 
@@ -222,7 +225,7 @@ async fn eia_key_is_write_only() {
     assert_eq!(v["eia"]["key"]["configured"], true);
     assert_eq!(v["eia"]["key"]["source"], "settings");
     assert_eq!(v["eia"]["key"]["last4"], "xxxx");
-    let file = std::fs::read_to_string(dir.path().join("secrets.env")).unwrap();
+    let file = common::read_secrets(dir.path());
     assert!(file.contains(&format!("APERTURE_EIA_API_KEY={KEY}")));
     let (s, _, _) = call(&app, Method::PUT, "/api/v1/insights/fuel", Some(json!({"eia_api_key": KEY, "clear_eia_key": true}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
@@ -245,7 +248,7 @@ async fn eia_and_ecb_sync_and_savings() {
     reset(&pool).await;
     let (eia_base, ecb_base, m) = start_mock().await;
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("secrets.env"), format!("APERTURE_EIA_API_KEY={WRONG_KEY}\n")).unwrap();
+    common::write_legacy(dir.path(), &format!("APERTURE_EIA_API_KEY={WRONG_KEY}\n"));
     let st = state(Some(pool.clone()), dir.path(), &eia_base, &ecb_base, &[]).await;
     let app = build_router(st.clone());
 

@@ -95,7 +95,7 @@ pub struct ProxyAuthConfig {
     /// Empty = any peer (only allowed together with a secret).
     pub trusted: Vec<Cidr>,
     pub secret_header: HeaderName,
-    pub secret: Option<Vec<u8>>,
+    pub secret: Option<secrecy::SecretSlice<u8>>,
     /// Identity headers, first non-empty wins.
     pub user_headers: Vec<HeaderName>,
 }
@@ -130,7 +130,7 @@ pub fn authenticate(cfg: &ProxyAuthConfig, headers: &HeaderMap, peer: Option<IpA
     }
     if let Some(secret) = &cfg.secret {
         let given = headers.get(&cfg.secret_header).map(|v| v.as_bytes()).unwrap_or_default();
-        if !secret_matches(secret, given) {
+        if !secret_matches(secrecy::ExposeSecret::expose_secret(secret), given) {
             tracing::warn!(peer = ?peer, "proxy shared secret missing or wrong");
             return Err(AppError::unauthorized("request did not come through the trusted proxy"));
         }
@@ -204,7 +204,7 @@ mod tests {
         ProxyAuthConfig {
             trusted: parse_cidr_list(trusted).unwrap(),
             secret_header: HeaderName::from_static(DEFAULT_SECRET_HEADER),
-            secret: secret.map(|s| s.as_bytes().to_vec()),
+            secret: secret.map(|s| s.as_bytes().to_vec().into()),
             user_headers: PANGOLIN_USER_HEADERS.iter().map(|h| HeaderName::from_static(h)).collect(),
         }
     }

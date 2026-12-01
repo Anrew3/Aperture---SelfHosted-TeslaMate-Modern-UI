@@ -5,6 +5,7 @@
 //! part of a URL, an error message or a log line. URLs may contain a VIN, so request errors are
 //! reported without them.
 
+use secrecy::ExposeSecret;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -98,30 +99,39 @@ fn egress_error(e: EgressError) -> FleetError {
 
 /// sha256 prefix of an env-provided refresh token (identifies the rotation chain; not a secret).
 pub fn seed_of(token: &Secret) -> String {
-    let h = Sha256::digest(token.expose().as_bytes());
+    let h = Sha256::digest(token.expose_secret().as_bytes());
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The effective token of a provider: env first, then `secrets.env`. For Tesla direct, a rotated
-/// refresh token in `secrets.env` descending from the current env value wins over that env value.
+/// The effective token of a provider: env first, then `secrets.age`. For Tesla direct, a rotated
+/// refresh token in `secrets.age` descending from the current env value wins over that env value.
 pub fn resolve_token(cfg: &Config, secrets: &SecretsFile, p: ProviderId) -> Option<(Secret, KeySource)> {
     let var = p.token_var()?;
     if let Some(env) = cfg.fleet_tokens.get(var) {
         if var == TESLA_REFRESH_TOKEN
-            && secrets.get(TESLA_REFRESH_SEED).is_some_and(|s| s.expose() == seed_of(env))
+            && secrets.get(TESLA_REFRESH_SEED).is_some_and(|s| s.expose_secret() == seed_of(env))
             && let Some(rotated) = secrets.get(TESLA_REFRESH_TOKEN)
         {
-            return Some((rotated, KeySource::Env));
+            return Some((rotated, KeySource::of(cfg, var)));
         }
-        return Some((env.clone(), KeySource::Env));
+        return Some((env.clone(), KeySource::of(cfg, var)));
     }
     secrets.get(var).map(|t| (t, KeySource::Settings))
 }
 
 /// Persists a rotated Tesla refresh token atomically (with the chain seed when the env set it).
+/// Without a master key it is kept in memory only (and `EncryptionKeyMissing` is returned):
+/// never written in plaintext.
 pub fn persist_rotated(cfg: &Config, secrets: &SecretsFile, new: &str) -> Result<(), SecretsError> {
     let seed = cfg.fleet_tokens.get(TESLA_REFRESH_TOKEN).map(seed_of);
-    secrets.set_many(&[(TESLA_REFRESH_TOKEN, Some(new)), (TESLA_REFRESH_SEED, seed.as_deref())])
+    let pairs = [(TESLA_REFRESH_TOKEN, Some(new)), (TESLA_REFRESH_SEED, seed.as_deref())];
+    match secrets.set_many(&pairs) {
+        Err(SecretsError::EncryptionKeyMissing) => {
+            secrets.set_volatile(&pairs);
+            Err(SecretsError::EncryptionKeyMissing)
+        }
+        r => r,
+    }
 }
 
 /// In-memory Tesla access token (never persisted).
@@ -246,7 +256,7 @@ impl Ctx<'_> {
         let base = self.auth_base(p).ok_or_else(|| FleetError::NotConfigured("no token host".into()))?;
         let http = egress::external(Purpose::TeslaFleetAuth(p)).map_err(egress_error)?;
         self.count_call().await?;
-        let form = [("grant_type", "refresh_token"), ("client_id", client_id.as_str()), ("refresh_token", refresh.expose())];
+        let form = [("grant_type", "refresh_token"), ("client_id", client_id.as_str()), ("refresh_token", refresh.expose_secret())];
         let resp = http
             .request(Method::POST, &format!("{base}/oauth2/v3/token"))
             .map_err(egress_error)?
@@ -272,18 +282,22 @@ impl Ctx<'_> {
         }
         let body: TokenResponse = egress::read_json(resp, 256 * 1024).await.map_err(egress_error)?;
         let access = body.access_token.filter(|t| !t.is_empty()).ok_or_else(|| FleetError::Upstream("no access token in the response".into()))?;
-        if let Some(new_refresh) = body.refresh_token.filter(|t| !t.is_empty() && t != refresh.expose()) {
+        if let Some(new_refresh) = body.refresh_token.filter(|t| !t.is_empty() && t != refresh.expose_secret()) {
             // Single-use refresh tokens: save the new one before using the access token.
             let (cfg, secrets) = (self.cfg.clone(), self.secrets.clone());
             let saved = tokio::task::spawn_blocking(move || persist_rotated(&cfg, &secrets, &new_refresh))
                 .await
                 .map_err(|_| FleetError::Upstream("internal".into()))?;
             match saved {
-                Ok(()) => tracing::info!("Tesla refresh token rotated and saved to secrets.env"),
+                Ok(()) => tracing::info!("Tesla refresh token rotated and saved to secrets.age"),
+                Err(SecretsError::EncryptionKeyMissing) => {
+                    tracing::warn!("Tesla refresh token rotated; no master key, so it is kept in memory only (re-enter it after a restart)");
+                    self.fleet.note_error("the rotated Tesla refresh token is kept in memory only: add a master key so it survives restarts");
+                }
                 Err(e) => {
                     // The previous refresh token stays valid for 24 h: say so loudly, keep working.
                     tracing::warn!(reason = %e, "could not save the rotated Tesla refresh token");
-                    self.fleet.note_error("could not save the rotated Tesla refresh token to secrets.env (is the state dir writable?)");
+                    self.fleet.note_error("could not save the rotated Tesla refresh token to secrets.age (is the state dir writable?)");
                 }
             }
         }
@@ -309,7 +323,7 @@ impl Ctx<'_> {
         loop {
             let token = self.bearer(id, p).await?;
             self.count_call().await?;
-            let mut req = http.request(method.clone(), &url).map_err(egress_error)?.bearer_auth(token.expose());
+            let mut req = http.request(method.clone(), &url).map_err(egress_error)?.header(reqwest::header::AUTHORIZATION, crate::secrets_file::auth_header(&token));
             if let Some(b) = body {
                 req = req.header("content-type", "application/json").body(serde_json::to_vec(b).unwrap_or_default());
             }
@@ -344,7 +358,7 @@ impl Ctx<'_> {
         let resp = http
             .request(Method::GET, &url)
             .map_err(egress_error)?
-            .bearer_auth(token.expose())
+            .header(reqwest::header::AUTHORIZATION, crate::secrets_file::auth_header(&token))
             .header("accept", "text/event-stream")
             .send()
             .await
@@ -399,7 +413,7 @@ mod tests {
     fn refresh_seed_chain() {
         use std::collections::HashMap;
         let dir = tempfile::tempdir().unwrap();
-        let secrets = SecretsFile::open(dir.path());
+        let secrets = SecretsFile::open(dir.path(), Some(std::sync::Arc::new(crate::vault::MasterKey::generate())));
         let env_cfg = |v: &str| {
             let m: HashMap<String, String> = [
                 ("APERTURE_AUTH", "none"),
@@ -411,14 +425,14 @@ mod tests {
             Config::from_lookup(|k| m.get(k).cloned()).unwrap()
         };
         let cfg = env_cfg("rt-env-seed-0001");
-        assert_eq!(resolve_token(&cfg, &secrets, ProviderId::TeslaNa).unwrap().0.expose(), "rt-env-seed-0001");
+        assert_eq!(resolve_token(&cfg, &secrets, ProviderId::TeslaNa).unwrap().0.expose_secret(), "rt-env-seed-0001");
         // A rotation from that seed is used while the env value is unchanged…
         persist_rotated(&cfg, &secrets, "rt-rotated-0002").unwrap();
         let (t, src) = resolve_token(&cfg, &secrets, ProviderId::TeslaEu).unwrap();
-        assert_eq!((t.expose(), src), ("rt-rotated-0002", KeySource::Env));
+        assert_eq!((t.expose_secret(), src), ("rt-rotated-0002", KeySource::Env));
         // …and a new env value always wins.
         let cfg2 = env_cfg("rt-env-seed-0003");
-        assert_eq!(resolve_token(&cfg2, &secrets, ProviderId::TeslaEu).unwrap().0.expose(), "rt-env-seed-0003");
+        assert_eq!(resolve_token(&cfg2, &secrets, ProviderId::TeslaEu).unwrap().0.expose_secret(), "rt-env-seed-0003");
         // Without env: the file value (source settings), no seed.
         let none = Config::from_lookup(|k| (k == "APERTURE_AUTH").then(|| "none".to_string())).unwrap();
         persist_rotated(&none, &secrets, "rt-settings-0004").unwrap();

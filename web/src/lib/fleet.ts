@@ -3,6 +3,7 @@ import type {
 } from '@/api/types'
 import { money, num, relative } from './format'
 import { distance, distanceLabel, type LengthUnit } from './units'
+import { externalReason } from './secrets'
 
 // ---------------------------------------------------------------- providers
 /** What the provider list in Settings offers: Tesla direct is one row with a region choice. */
@@ -65,7 +66,8 @@ export function maskedToken(last4: string | null): string {
 /** Why a token cannot be saved from Settings, or null when it can. */
 export function tokenReadOnlyReason(s: Pick<TeslaFleetSettings, 'provider' | 'token' | 'writable' | 'state_dir'>): string | null {
   const env = tokenEnvVar(s.provider)
-  if (s.token.source === 'env') return `Set via the ${env ?? 'provider'} environment variable. Change it there.`
+  const ext = externalReason(s.token.source, env)
+  if (ext) return ext
   if (!s.writable) return `Mount a volume at ${s.state_dir || '/data/state'} to save tokens from Settings${env ? `, or set ${env}` : ''}.`
   return null
 }

@@ -75,7 +75,7 @@ export function urlPlaceholder(p: NotifyProvider): string {
 /** "ntfy · saved in Settings" — host only, never the path/topic. */
 export function targetLabel(t: NotificationSettings['target']): string {
   if (!t.configured) return 'Not configured'
-  const src = t.source === 'env' ? 'set via APERTURE_NOTIFY_URL' : 'saved in secrets.env'
+  const src = t.source === 'env' ? 'set via APERTURE_NOTIFY_URL' : t.source === 'file' ? 'set by APERTURE_NOTIFY_URL_FILE' : 'saved in Settings'
   return `${t.host ?? 'configured'} · ${src}`
 }
 

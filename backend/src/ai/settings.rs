@@ -1,5 +1,5 @@
 //! Ion settings in `aperture.settings` (key `ai`). API keys are NOT here: they
-//! live in the process env or `$APERTURE_STATE_DIR/secrets.env`, like the DCFC key.
+//! live in the process env or `$APERTURE_STATE_DIR/secrets.age`, like the DCFC key.
 
 use std::collections::BTreeMap;
 
@@ -71,7 +71,7 @@ pub struct AiSettingsPatch {
     pub monthly_cap_usd: Option<f64>,
     pub share_precise_locations: Option<bool>,
     pub mcp_enabled: Option<bool>,
-    /// Write-only key for `provider` (or the current provider). Saved to `secrets.env`.
+    /// Write-only key for `provider` (or the current provider). Saved to `secrets.age`.
     pub api_key: Option<String>,
     pub clear_key: Option<bool>,
 }

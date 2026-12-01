@@ -10,6 +10,7 @@ import { DcfcAttribution } from '@/components/charging/PriceSuggestion'
 import { keyReadOnlyReason, keySourceLabel, statusLine, validateKeyInput } from '@/lib/dcfc'
 import { BlockedNotice, BlockedPill, KeyField, LoadingRows, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
 import { useBlockedLabel } from './useBlocked'
+import { isExternal, saveErrorMessage } from '@/lib/secrets'
 
 /** Settings → Charging & Prices → DCFC Tracker. The key is write-only: only ••••last4 is ever shown. */
 export function DcfcSection({ part = 'all' }: { part?: Part }) {
@@ -67,8 +68,8 @@ export function DcfcSection({ part = 'all' }: { part?: Part }) {
               <KeyField
                 configured={s.key.configured}
                 last4={s.key.last4}
-                env={s.key.source === 'env'}
-                readOnly={s.key.source === 'env' ? null : readOnly}
+                source={s.key.source}
+                readOnly={isExternal(s.key.source) ? null : readOnly}
                 placeholder="dcfc_…"
                 ariaLabel="DCFC Tracker API key"
                 validate={validateKeyInput}
@@ -149,7 +150,7 @@ export function DcfcSection({ part = 'all' }: { part?: Part }) {
               </Button>
             </SettingsRow>
           ) : null}
-          {update.isError ? <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
+          {update.isError ? <div className="px-4 py-2 text-xs text-danger">{saveErrorMessage(update.error)}</div> : null}
         </>
       )}
     </SettingsGroup>

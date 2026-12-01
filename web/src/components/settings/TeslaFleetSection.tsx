@@ -21,6 +21,7 @@ import {
 } from '@/lib/fleet'
 import { cn } from '@/lib/utils'
 import { BlockedNotice, SaveState, SettingsGroup, SettingsRow, shows, type Part } from './ios'
+import { isExternal, saveErrorMessage, sourceBadge, sourceLabel } from '@/lib/secrets'
 
 function Row({ label, hint, children, sid }: { label: string; hint?: React.ReactNode; children: React.ReactNode; sid?: string }) {
   return (
@@ -145,7 +146,7 @@ function Body({ s, update, part }: { s: TeslaFleetSettings; update: Update; part
           </div>
         </SettingsGroup>
       ) : null}
-      {update.isError ? <div className="px-4 text-xs text-danger">{(update.error as Error).message}</div> : null}
+      {update.isError ? <div className="px-4 text-xs text-danger">{saveErrorMessage(update.error)}</div> : null}
     </>
   )
 }
@@ -297,7 +298,7 @@ function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: Fl
       label={label}
       hint={
         <>
-          {s.token.configured ? (s.token.source === 'env' ? 'Set via environment' : 'Saved in Settings') : 'Not set'}
+          {sourceLabel(s.token)}
           {tokenUrl ? (
             <>
               {' · '}
@@ -343,7 +344,7 @@ function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: Fl
             <KeyRound className="size-3.5 text-muted" />
             {maskedToken(s.token.last4)}
           </span>
-          {s.token.source === 'env' ? <Badge tone="neutral">Set via environment</Badge> : null}
+          {sourceBadge(s.token.source) ? <Badge tone="neutral">{sourceBadge(s.token.source)}</Badge> : null}
           {!readOnly ? (
             <>
               <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
@@ -356,7 +357,7 @@ function TokenRow({ s, provider, update }: { s: TeslaFleetSettings; provider: Fl
           ) : null}
         </div>
       ) : null}
-      {readOnly && s.token.source !== 'env' ? <div className="max-w-[340px] text-xs text-warn">{readOnly}</div> : null}
+      {readOnly && !isExternal(s.token.source) ? <div className="max-w-[340px] text-xs text-warn">{readOnly}</div> : null}
       {envConflict ? <div className="max-w-[340px] text-xs text-warn">{readOnly ?? 'The token is set via an environment variable. Change it there.'}</div> : null}
     </Row>
   )

@@ -1,12 +1,15 @@
 import { useState } from 'react'
-import { Lock } from 'lucide-react'
+import { KeyRound, Lock } from 'lucide-react'
 import { useAiSettings, useCarControl, useHealth, useSecurity, useUpdateAiSettings, useUpdateSecurity } from '@/api/queries'
+import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { ErrorState } from '@/components/ui/states'
 import {
   CLOUDFLARE_NOTE, CONFIRM_OFF, INTERNET_SERVICES, LOCKED_NOTE, ULTRA_DESCRIPTION, confirmOffText, toggleUltra, ultraView,
 } from '@/lib/ultraSecure'
+import { encryptionView } from '@/lib/secrets'
+import type { EncryptionStatus } from '@/api/types'
 import { CarControlCard } from './CarControlSection'
 import { IconTile, LoadingRows, SettingsGroup, SettingsRow } from './ios'
 
@@ -122,8 +125,59 @@ export function PrivacySection({ advanced = false }: { advanced?: boolean }) {
   return (
     <>
       <UltraSecureGroup />
+      <EncryptionGroup />
       <PrivacyGroup />
     </>
+  )
+}
+
+/** Encryption at rest: on with the master key, else how to set one up. Read-only. */
+export function EncryptionGroup() {
+  const q = useSecurity()
+  if (q.isError) return null
+  return <EncryptionCard encryption={q.data?.encryption} />
+}
+
+export function EncryptionCard({ encryption }: { encryption: EncryptionStatus | undefined }) {
+  const v = encryptionView(encryption)
+  return (
+    <SettingsGroup
+      data-encryption
+      data-state={v ? (v.on ? 'on' : 'off') : undefined}
+      footer={v ? 'Env variables and _FILE secrets always work. The master key never goes in the database, the logs or the state directory.' : null}
+    >
+      {!v ? (
+        <LoadingRows n={1} />
+      ) : (
+        <>
+          <SettingsRow
+            sid="privacy.encryption"
+            icon={
+              <span aria-hidden className={`grid size-[30px] shrink-0 place-items-center rounded-[8px] ${v.on ? 'bg-accent text-white' : 'bg-sunken text-muted'}`}>
+                <KeyRound className="size-[17px]" strokeWidth={2} />
+              </span>
+            }
+            label={v.label}
+            hint={v.hint}
+          >
+            <Badge tone={v.on ? 'accent' : 'warn'}>{v.on ? 'On' : 'Off'}</Badge>
+          </SettingsRow>
+          {v.setup ? (
+            <div className="space-y-2 px-4 py-3 text-[13px] leading-[1.4] text-muted" data-encryption-setup>
+              <p className="font-medium text-fg">Turn on encryption</p>
+              <p>{v.setup[0]}</p>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-[10px] bg-inset px-3 py-2 font-mono text-[12px] text-fg">{v.setup[1]}</pre>
+              <p>{v.setup[2]}</p>
+            </div>
+          ) : null}
+          {v.pending ? (
+            <div className="px-4 py-3 text-[13px] leading-[1.4] text-warn" data-plaintext-pending>
+              {v.pending}
+            </div>
+          ) : null}
+        </>
+      )}
+    </SettingsGroup>
   )
 }
 
@@ -143,9 +197,6 @@ function PrivacyGroup() {
           disabled={!ai.data}
           onCheckedChange={(on) => update.mutate({ share_precise_locations: on })}
         />
-      </SettingsRow>
-      <SettingsRow sid="privacy.vin" label="VIN masking" hint="The API only ever returns the last 6 characters of your VIN. The full VIN never leaves the server, except to NHTSA if you turn on VIN decode.">
-        <span className="font-mono text-sm text-muted">***********000000</span>
       </SettingsRow>
     </SettingsGroup>
   )
@@ -184,6 +235,11 @@ function PrivacyAdvanced() {
             )
           }
         />
+      </SettingsGroup>
+      <SettingsGroup title="Privacy">
+      <SettingsRow sid="privacy.vin" label="VIN masking" hint="The API only ever returns the last 6 characters of your VIN. The full VIN never leaves the server, except to NHTSA if you turn on VIN decode.">
+        <span className="font-mono text-sm text-muted">***********000000</span>
+      </SettingsRow>
       </SettingsGroup>
       {sec.data?.car_control === 'enabled' ? <CarControlCard commands={cc.commands} /> : null}
     </>

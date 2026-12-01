@@ -79,7 +79,7 @@ pub fn authenticate(cfg: &Config, headers: &HeaderMap, peer: Option<IpAddr>, now
         }
         AuthMode::CloudflareAccess => Err(AppError::internal("cloudflare_access needs the async verifier")),
         AuthMode::Password => {
-            let secret = cfg.session_secret.as_deref().ok_or_else(|| AppError::unauthorized("not logged in"))?;
+            let secret = cfg.session_secret.as_ref().map(secrecy::ExposeSecret::expose_secret).ok_or_else(|| AppError::unauthorized("not logged in"))?;
             let token = cookie_value(headers, COOKIE_NAME).ok_or_else(|| AppError::unauthorized("not logged in"))?;
             if verify_session(secret, token, now_unix) {
                 Ok(AuthUser(Some(PASSWORD_USER.into())))
@@ -251,7 +251,7 @@ pub async fn login(State(st): State<AppState>, Json(body): Json<LoginBody>) -> A
         st.login_limiter.failed();
         return Err(AppError::unauthorized("wrong password").with_auth_mode("password"));
     }
-    let secret = st.cfg.session_secret.as_deref().unwrap_or_default();
+    let secret = st.cfg.session_secret.as_ref().map(secrecy::ExposeSecret::expose_secret).unwrap_or_default();
     let token = sign_session(secret, chrono::Utc::now().timestamp());
     let me = Me { user: Some(PASSWORD_USER.into()), auth_mode: "password", logout_url: st.cfg.logout_url.clone() };
     let mut resp = Json(me).into_response();

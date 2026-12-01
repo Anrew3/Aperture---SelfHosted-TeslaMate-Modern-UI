@@ -24,7 +24,7 @@ describe('Settings information architecture', () => {
       'fuel.compared', 'fuel.source', 'fuel.my-price', 'fuel.grade', 'fuel.co2', 'fuel.eia', 'fuel.ecb',
       'ion.enabled', 'ion.provider', 'ion.key', 'ion.cap', 'ion.model', 'ion.effort', 'ion.location', 'ion.mcp',
       'notifications.enabled', 'notifications.service', 'notifications.url', 'notifications.token', 'notifications.events', 'notifications.test',
-      'places.parking', 'privacy.ultra', 'privacy.internet', 'privacy.controls', 'privacy.audit',
+      'places.parking', 'privacy.ultra', 'privacy.internet', 'privacy.controls', 'privacy.encryption', 'privacy.audit',
       'account.signout', 'about.version', 'about.health',
     ])
       expect(keys).toContain(k)

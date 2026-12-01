@@ -4,6 +4,8 @@
 //! `TEST_DATABASE_URL` is set. Only obviously fake tokens are used; the VIN is the fixture's
 //! all-zero demo VIN.
 
+mod common;
+
 use std::{
     collections::HashMap,
     path::Path,
@@ -218,6 +220,7 @@ async fn state(pool: &PgPool, dir: &Path, base: &str, env: &[(&str, &str)]) -> A
     m.insert("APERTURE_AUTH".into(), "none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     m.insert("APERTURE_STATE_DIR".into(), dir.display().to_string());
+    let _key = common::with_master_key(&mut m, dir);
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
     let kv = KvStore::init(Some(pool.clone()), false).await;
     AppState::new(cfg, Some(pool.clone()), Arc::new(LiveHub::new()), kv).with_fleet_test_base_urls(base, base)
@@ -311,8 +314,8 @@ async fn settings_tokens_and_no_leaks() {
     assert_eq!(v["token"]["source"], "settings");
     assert_eq!(v["token"]["last4"], "bbbb");
     assert!(!raw.contains(TLM_TOKEN));
-    let file = dir.path().join("secrets.env");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("APERTURE_TESLEMETRY_TOKEN={TLM_TOKEN}\n"));
+    let file = dir.path().join("secrets.age");
+    assert_eq!(common::read_secrets(dir.path()), format!("APERTURE_TESLEMETRY_TOKEN={TLM_TOKEN}\n"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -330,7 +333,9 @@ async fn settings_tokens_and_no_leaks() {
     assert!(h["egress"]["external"].as_array().unwrap().iter().any(|x| x == "api.teslemetry.com"), "{h}");
 
     // A wrong token: the error never contains it.
-    std::fs::write(&file, "APERTURE_TESLEMETRY_TOKEN=test-wrong-token-0000\n").unwrap();
+    // (A plaintext secrets.env dropped in later is migrated at startup and wins.)
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    common::write_legacy(dir.path(), "APERTURE_TESLEMETRY_TOKEN=test-wrong-token-0000\n");
     let a2 = build_router(state(&pool, dir.path(), &base, &[]).await);
     let (s, v, raw) = call(&a2, Method::POST, "/api/v1/integrations/tesla/test", None).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("tesla_invalid_token")), "{v}");
@@ -386,6 +391,10 @@ async fn myteslamate_import_matching_and_precedence() {
     assert_eq!(by_id["9002"]["status"], "no_car");
     assert_eq!(by_id["9003"]["status"], "unmatched");
     let raw_db: Value = sqlx::query_scalar("SELECT raw FROM aperture.tesla_charging_sessions WHERE id = '9001'").fetch_one(&pool).await.unwrap();
+    // Stored encrypted (v1 envelope); decrypts to the raw JSON without the VIN.
+    assert!(raw_db.as_str().is_some_and(|v| v.starts_with("v1:")), "raw JSON is encrypted at rest");
+    assert!(!raw_db.to_string().contains("siteLocationName"));
+    let raw_db = common::master_key(dir.path()).fields().open_json(aperture::fleet::store::RAW_AAD, &raw_db).unwrap();
     assert!(raw_db.get("vin").is_none() && raw_db.get("fees").is_some(), "raw JSON kept without the VIN");
 
     // Re-sync is idempotent; DCFC Tracker never prices this session.
@@ -482,7 +491,7 @@ async fn tesla_direct_refresh_rotation() {
     assert!(!raw.contains("test-access-token") && !raw.contains("test-refresh-token"));
     assert_eq!(m.refresh_calls.load(Ordering::SeqCst), 1);
     // The rotated refresh token was saved (atomically, replacing the used one).
-    let file = std::fs::read_to_string(dir.path().join("secrets.env")).unwrap();
+    let file = common::read_secrets(dir.path());
     assert_eq!(file, "APERTURE_TESLA_REFRESH_TOKEN=test-refresh-token-0001\n");
 
     // Concurrent callers after the access token is dropped: one refresh (the mutex), all succeed.
@@ -494,7 +503,7 @@ async fn tesla_direct_refresh_rotation() {
         assert!(r.is_ok(), "{r:?}");
     }
     assert_eq!(m.refresh_calls.load(Ordering::SeqCst), 2, "one refresh for four concurrent calls");
-    assert!(std::fs::read_to_string(dir.path().join("secrets.env")).unwrap().contains("test-refresh-token-0002"));
+    assert!(common::read_secrets(dir.path()).contains("test-refresh-token-0002"));
 
     // A sync with the cached access token: no further refresh; the bill is imported.
     let stt = sync_and_wait(&a, None).await;

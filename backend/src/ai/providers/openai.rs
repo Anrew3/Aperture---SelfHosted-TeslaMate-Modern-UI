@@ -247,7 +247,7 @@ impl Provider for Client {
         Box::pin(async move {
             let key = key.ok_or(ApiError::Unauthorized)?;
             let body = build_body(req);
-            let headers = [("authorization", format!("Bearer {}", key.expose()))];
+            let headers = [("authorization", crate::secrets_file::bearer_header(key).ok_or(ApiError::Unauthorized)?)];
             let http = super::client_for(ProviderId::OpenAi)?;
             let resp = post_with_retry(&http, &format!("{}/v1/responses", self.base), &headers, &body, ProviderId::OpenAi).await?;
             let mut acc = Accumulator::new(req.model);

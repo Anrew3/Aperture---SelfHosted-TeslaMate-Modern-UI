@@ -92,10 +92,24 @@ pub fn car_for(vins: &[(i64, String)], all_cars: usize, vin: Option<&str>) -> Op
 
 // --------------------------------------------------------------- sessions
 
+/// Column name used as associated data for the encrypted raw JSON.
+pub const RAW_AAD: &str = "aperture.tesla_charging_sessions.raw";
+
+/// The raw provider JSON as stored: encrypted with the master key (`v1:` envelope), or `{}`
+/// (not stored) without one.
+pub fn raw_for_storage(raw: &Value, fields: Option<&crate::vault::FieldCipher>) -> Result<Value, sqlx::Error> {
+    match fields {
+        Some(f) => f.seal_json(RAW_AAD, raw).map_err(|e| sqlx::Error::Encode(Box::new(e))),
+        None => Ok(Value::Object(Default::default())),
+    }
+}
+
 /// Stores (or refreshes) a fetched session. Returns true when it is new. A changed bill
-/// (total/currency) goes back to matching.
-pub async fn upsert(pool: &PgPool, car_id: Option<i64>, s: &BillSession) -> Result<bool, sqlx::Error> {
+/// (total/currency) goes back to matching. The raw JSON is encrypted (or skipped without a
+/// master key, see [`raw_for_storage`]).
+pub async fn upsert(pool: &PgPool, car_id: Option<i64>, s: &BillSession, fields: Option<&crate::vault::FieldCipher>) -> Result<bool, sqlx::Error> {
     let fees = serde_json::to_value(&s.fees).unwrap_or(Value::Array(vec![]));
+    let raw = raw_for_storage(&s.raw, fields)?;
     let inserted: bool = sqlx::query_scalar(
         "INSERT INTO aperture.tesla_charging_sessions (id, car_id, start_at, end_at, site_name, location, total, currency, \
            energy_kwh, minutes, fees, raw, has_invoice, status) \
@@ -123,7 +137,7 @@ pub async fn upsert(pool: &PgPool, car_id: Option<i64>, s: &BillSession) -> Resu
     .bind(s.energy_kwh)
     .bind(s.minutes)
     .bind(fees)
-    .bind(&s.raw)
+    .bind(&raw)
     .bind(s.has_invoice)
     .fetch_one(pool)
     .await?;
@@ -557,6 +571,16 @@ pub async fn sample_span(pool: &PgPool, car_id: Option<i64>) -> Result<(i64, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_json_encrypted_or_skipped() {
+        let raw = serde_json::json!({"siteLocationName": "San Francisco, CA - Sample Avenue"});
+        assert_eq!(raw_for_storage(&raw, None).unwrap(), serde_json::json!({}), "not stored without a master key");
+        let k = crate::vault::MasterKey::generate();
+        let enc = raw_for_storage(&raw, Some(k.fields())).unwrap();
+        assert!(crate::vault::is_envelope_json(&enc) && !enc.to_string().contains("Sample Avenue"));
+        assert_eq!(k.fields().open_json(RAW_AAD, &enc).unwrap(), raw);
+    }
 
     #[test]
     fn car_lookup() {

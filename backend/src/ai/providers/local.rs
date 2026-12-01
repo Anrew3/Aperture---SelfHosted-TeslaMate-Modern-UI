@@ -218,7 +218,10 @@ impl Provider for Local {
             let u = parse_url(&self.url).map_err(ApiError::NotAllowed)?;
             let http = super::client_for(ProviderId::Local)?;
             let body = build_body(req);
-            let headers: Vec<(&str, String)> = key.map(|k| vec![("authorization", format!("Bearer {}", k.expose()))]).unwrap_or_default();
+            let headers = match key {
+                Some(k) => vec![("authorization", crate::secrets_file::bearer_header(k).ok_or(ApiError::Unauthorized)?)],
+                None => Vec::new(),
+            };
             let resp = post_with_retry(&http, &chat_url(&u), &headers, &body, ProviderId::Local).await?;
             let mut acc = Accumulator::new(req.model);
             for_each_sse(
