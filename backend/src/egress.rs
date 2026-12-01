@@ -1015,30 +1015,44 @@ pub fn is_tmapi_external_host(host: &str) -> bool {
     normalize_host(host).ends_with(tmapi_suffix())
 }
 
-/// The one external TeslaMateApi host this process may reach (set once, at startup).
-static TMAPI_HOST: OnceLock<String> = OnceLock::new();
+/// The one external TeslaMateApi host the mirror may reach: from `APERTURE_TMAPI_URL` at
+/// startup, or from the config saved in Settings. `None`: no MyTeslaMate host is reachable.
+static TMAPI_HOST: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
-/// Fixes the external TeslaMateApi host for the life of the process (from `APERTURE_TMAPI_URL`).
+/// Selects the external TeslaMateApi host. Guarded: only a host that passes
+/// [`validate_tmapi_host`] (`*.api.myteslamate.com`, one label) is accepted; anything else
+/// leaves the selection unchanged.
 pub fn select_tmapi_host(host: &str) -> Result<(), EgressError> {
     let h = normalize_host(host);
     validate_tmapi_host(&h).map_err(EgressError::Config)?;
-    let set = TMAPI_HOST.get_or_init(|| h.clone());
-    if *set != h {
-        return Err(EgressError::Config("the TeslaMateApi host is fixed at startup".into()));
-    }
+    *TMAPI_HOST.write().unwrap_or_else(|e| e.into_inner()) = Some(h);
     Ok(())
 }
 
-pub fn selected_tmapi_host() -> Option<&'static str> {
-    TMAPI_HOST.get().map(String::as_str)
+/// No MyTeslaMate host is reachable any more (the UI-saved mirror config was removed).
+pub fn clear_tmapi_host() {
+    *TMAPI_HOST.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// The external client for the user's MyTeslaMate TeslaMateApi (only the host selected at
-/// startup; blocked while internet access is off).
+pub fn selected_tmapi_host() -> Option<String> {
+    TMAPI_HOST.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The external client for the user's MyTeslaMate TeslaMateApi: the host selected right now
+/// (re-read on every build); blocked while internet access is off.
 pub fn tmapi_mirror() -> Result<EgressClient, EgressError> {
     let host = selected_tmapi_host().ok_or_else(|| EgressError::Config("no TeslaMateApi host selected".into()))?;
+    tmapi_probe(&host)
+}
+
+/// The external client for one validated MyTeslaMate host, without selecting it: the dry run of
+/// `POST /api/v1/mirror/test`. Same rules as [`tmapi_mirror`] (allowlist pattern
+/// `tmapi_myteslamate`, HTTPS:443, blocked while internet access is off).
+pub fn tmapi_probe(host: &str) -> Result<EgressClient, EgressError> {
+    let h = normalize_host(host);
+    validate_tmapi_host(&h).map_err(EgressError::Config)?;
     check_internet_access(Purpose::TeslaMateMirror)?;
-    build(spec(Purpose::TeslaMateMirror, vec![host.to_string()])?)
+    build(spec(Purpose::TeslaMateMirror, vec![h])?)
 }
 
 /// The external client for Cloudflare Access JWKS (`cloudflare_access` mode only).
@@ -1242,14 +1256,15 @@ pub fn status(st: &AppState) -> EgressStatus {
             external.extend(p.fixed_host().map(String::from));
         }
     }
-    match &st.cfg.source {
-        crate::config::Source::TeslaMateApi(t) if t.external => {
+    // The mirror's config can change at run time (saved in Settings).
+    match st.mirror.config() {
+        Some(t) if t.external => {
             if net {
                 external.push(t.host.clone());
             }
         }
-        crate::config::Source::TeslaMateApi(_) => internal.push(Purpose::TeslaMateMirrorLocal.as_str()),
-        crate::config::Source::TeslaMate => {}
+        Some(_) => internal.push(Purpose::TeslaMateMirrorLocal.as_str()),
+        None => {}
     }
     if let Some(p) = selected_fleet_provider().filter(|_| net) {
         external.push(p.host().to_string());
