@@ -38,6 +38,8 @@ pub struct AppState {
     pub notify: Arc<Notifier>,
     /// Ion (AI assistant) + MCP. Talks only to the selected AI provider, through the egress guard.
     pub ai: Arc<Ai>,
+    /// Time-of-use geofence schedules (schema guard + background job wake-up).
+    pub tariffs: Arc<crate::tariff::store::Tariffs>,
 }
 
 impl AppState {
@@ -72,6 +74,7 @@ impl AppState {
             dcfc: Arc::new(Dcfc::new(DEFAULT_BASE_URL)),
             notify: Arc::new(Notifier::new()),
             ai: Arc::new(Ai::new(crate::ai::tools::RegistryOptions::from_state(ai_commands))),
+            tariffs: Arc::new(crate::tariff::store::Tariffs::new()),
         }
     }
 

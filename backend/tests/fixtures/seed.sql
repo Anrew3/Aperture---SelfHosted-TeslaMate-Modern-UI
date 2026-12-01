@@ -29,8 +29,9 @@ INSERT INTO geofences (id, name, latitude, longitude, radius, inserted_at, updat
   (1, 'Home',        37.779300, -122.419300, 60,  '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.3000, NULL, 'per_kwh'),
   (2, 'Work',        37.795500, -122.393700, 80,  '2026-01-01 00:00:00', '2026-01-01 00:00:00', NULL,   NULL, 'per_kwh'),
   (3, 'Supercharger SoMa', 37.783800, -122.406000, 50, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.4800, NULL, 'per_kwh'),
-  (4, 'Fast Charger Dogpatch', 37.768000, -122.392000, 50, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.2600, 1.00, 'per_minute');
-SELECT setval('geofences_id_seq', 4);
+  (4, 'Fast Charger Dogpatch', 37.768000, -122.392000, 50, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.2600, 1.00, 'per_minute'),
+  (5, 'Demo Garage', 37.776400, -122.434600, 50, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0.3100, NULL, 'per_kwh');
+SELECT setval('geofences_id_seq', 5);
 SELECT setval('addresses_id_seq', 6);
 SELECT setval('car_settings_id_seq', 1);
 SELECT setval('cars_id_seq', 1);
@@ -166,8 +167,14 @@ SELECT pg_temp.make_charge('2026-11-18 12:00:00', 37.76801, -122.39201, 3, 30, 2
 SELECT pg_temp.make_charge('2026-11-25 09:00:00', 37.76000, -122.43000, NULL, 60, 60, 72, 7, 1, 240, 30, false, NULL, NULL, 10.0);
 SELECT pg_temp.make_charge('2026-11-08 18:00:00', 37.77010, -122.38700, 6, 26, 30, 80, 150, NULL, NULL, NULL, true, 'Electrify America', 'Combo', 13.0);
 
+-- Time-of-use fixtures at "Demo Garage" (America/Los_Angeles): a Sunday 20:00–23:00 PST session
+-- (crosses the end of a Fri 21:00 → Sun 21:00 free window) and a Tuesday 18:00–20:00 PST session.
+SELECT pg_temp.make_charge('2026-11-23 04:00:00', 37.77641, -122.43459, NULL, 181, 40, 85, 11, 3, 230, 16, false, NULL, NULL, 9.0);
+SELECT pg_temp.make_charge('2026-11-25 02:00:00', 37.77641, -122.43459, NULL, 121, 50, 80, 11, 3, 230, 16, false, NULL, NULL, 9.0);
+
 -- Costs as TeslaMate would have stored them on completion.
 UPDATE charging_processes SET cost = round(0.30 * GREATEST(charge_energy_used, charge_energy_added), 2) WHERE geofence_id = 1;
+UPDATE charging_processes SET cost = round(0.31 * GREATEST(charge_energy_used, charge_energy_added), 2) WHERE geofence_id = 5;
 UPDATE charging_processes SET cost = 0 WHERE geofence_id = 3;
 
 INSERT INTO states (state, start_date, end_date, car_id) VALUES

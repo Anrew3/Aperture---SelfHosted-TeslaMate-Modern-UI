@@ -32,7 +32,7 @@ pub struct ChargeSummary {
     pub outside_temp_avg: Option<f64>,
     pub cost: Option<f64>,
     pub cost_per_kwh: Option<f64>,
-    /// Where `cost` came from: `teslamate` | `geofence` | `manual` | `dcfc`; null when no cost.
+    /// Where `cost` came from: `teslamate` | `geofence` | `manual` | `dcfc` | `schedule`; null when no cost.
     pub cost_source: Option<&'static str>,
     /// DCFC Tracker price suggestion, if one exists for this session.
     pub price_suggestion: Option<crate::dcfc::store::SuggestionBrief>,
@@ -46,6 +46,8 @@ pub struct ChargeDetail {
     #[serde(flatten)]
     pub summary: ChargeSummary,
     pub samples: Vec<ChargePoint>,
+    /// Per-segment cost when the session's geofence has an enabled schedule.
+    pub cost_breakdown: Option<crate::tariff::SessionCost>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -56,6 +58,8 @@ pub struct ChargeFilter {
     pub geofence_id: Option<i64>,
     pub kind: Option<String>,
     pub charge_id: Option<i64>,
+    /// Only these sessions.
+    pub ids: Option<Vec<i64>>,
 }
 
 const KIND_SQL: &str = "CASE WHEN agg.n = 0 THEN NULL \
@@ -98,6 +102,9 @@ fn push_filter(qb: &mut QueryBuilder<Postgres>, f: &ChargeFilter) {
     }
     if let Some(id) = f.charge_id {
         qb.push(" AND cp.id = ").push_bind(id);
+    }
+    if let Some(ids) = &f.ids {
+        qb.push(" AND cp.id = ANY(").push_bind(ids.clone()).push(")");
     }
     if let Some(t) = f.from {
         qb.push(" AND cp.start_date >= ").push_bind(t.naive_utc());

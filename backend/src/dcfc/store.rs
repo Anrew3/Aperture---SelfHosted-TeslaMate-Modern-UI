@@ -90,6 +90,15 @@ pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64
         (None, false) => "a.charge_id IS NULL",
         (None, true) => "a.charge_id IS NOT NULL AND a.attempts < $2 AND a.last_attempt_at < now() - interval '20 hours'",
     };
+    // Geofences with an enabled time-of-use schedule are priced by Aperture, not DCFC Tracker.
+    let mut conn = pool.acquire().await?;
+    let tariffs = crate::tariff::store::table_exists(&mut conn).await?;
+    drop(conn);
+    let tariff_cond = if tariffs {
+        "AND NOT EXISTS (SELECT 1 FROM aperture.geofence_tariffs t WHERE t.geofence_id = cp.geofence_id AND t.enabled)"
+    } else {
+        ""
+    };
     let sql = crate::sqlf!(
         "SELECT cp.id::int8 AS id, cp.start_date, cp.end_date, cp.duration_min::float8 AS duration_min, \
          cp.charge_energy_added::float8 AS added, cp.charge_energy_used::float8 AS used, \
@@ -108,7 +117,7 @@ pub async fn candidates(pool: &PgPool, retry: bool, limit: i64, only: Option<i64
          LEFT JOIN aperture.dcfc_attempts a ON a.charge_id = cp.id \
          WHERE cp.cost IS NULL AND cp.end_date IS NOT NULL \
            AND agg.n > 0 AND (agg.fc OR COALESCE(agg.phases, 0) = 0) \
-           AND (g.id IS NULL OR (g.cost_per_unit IS NULL AND g.session_fee IS NULL)) \
+           AND (g.id IS NULL OR (g.cost_per_unit IS NULL AND g.session_fee IS NULL)) {tariff_cond} \
            AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL \
            AND NOT EXISTS (SELECT 1 FROM aperture.price_suggestions s WHERE s.charge_id = cp.id) \
            AND ($3::int8 IS NULL OR cp.id = $3) AND $2::int4 IS NOT NULL \
@@ -526,7 +535,7 @@ fn same_money(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.005
 }
 
-/// Fills `cost_source` overrides (`manual`, `dcfc`) and `price_suggestion` for
+/// Fills `cost_source` overrides (`manual`, `schedule`, `dcfc`) and `price_suggestion` for
 /// the given summaries. Missing tables (e.g. `APERTURE_NO_MIGRATE`) are not an error.
 pub async fn annotate(pool: &PgPool, items: &mut [ChargeSummary]) {
     if items.is_empty() {
@@ -540,18 +549,19 @@ pub async fn annotate(pool: &PgPool, items: &mut [ChargeSummary]) {
     .bind(&ids)
     .fetch_all(pool)
     .await;
-    let manual: Result<Vec<(i64, Option<f64>)>, _> =
-        sqlx::query_as("SELECT charge_id, cost::float8 FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source = 'manual'")
-            .bind(&ids)
-            .fetch_all(pool)
-            .await;
-    if let Ok(manual) = manual {
-        for (id, mc) in manual {
+    let recorded: Result<Vec<(i64, String, Option<f64>)>, _> = sqlx::query_as(
+        "SELECT charge_id, source, cost::float8 FROM aperture.cost_sources WHERE charge_id = ANY($1) AND source IN ('manual', 'schedule')",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await;
+    if let Ok(recorded) = recorded {
+        for (id, source, mc) in recorded {
             if let Some(c) = items.iter_mut().find(|c| c.id == id)
                 && let (Some(cur), Some(mc)) = (c.cost, mc)
                 && same_money(cur, mc)
             {
-                c.cost_source = Some("manual");
+                c.cost_source = Some(if source == "manual" { "manual" } else { "schedule" });
             }
         }
     }

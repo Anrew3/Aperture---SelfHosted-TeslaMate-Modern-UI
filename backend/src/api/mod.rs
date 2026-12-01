@@ -146,6 +146,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/geofences/impact", post(geofences::impact))
         .route("/api/v1/geofences/{id}", axum::routing::put(geofences::update).delete(geofences::delete))
         .route("/api/v1/geofences/{id}/recalculate-costs", post(geofences::recalculate))
+        .route(
+            "/api/v1/geofences/{id}/tariff",
+            get(geofences::get_tariff).put(geofences::put_tariff).delete(geofences::delete_tariff),
+        )
+        .route("/api/v1/tariffs/preview", post(geofences::preview_tariff))
         .route("/api/v1/cars/{id}/heatmap", get(heatmap::heatmap))
         .route("/api/v1/insights/settings", get(insights::get_settings).put(insights::put_settings))
         .route("/api/v1/cars/{id}/insights/battery", get(insights::battery))

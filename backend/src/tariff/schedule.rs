@@ -405,6 +405,31 @@ impl RateSchedule {
         out
     }
 
+    /// Hours per distinct rate in `[from, to)`, most hours first.
+    pub fn hours_by_rate(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<(Rate, f64)> {
+        let mut out: Vec<(Rate, f64)> = Vec::new();
+        for g in self.segments(from, to) {
+            match out.iter_mut().find(|h| h.0 == g.rate) {
+                Some(h) => h.1 += g.hours(),
+                None => out.push((g.rate, g.hours())),
+            }
+        }
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out
+    }
+
+    /// The local week (Monday 00:00 → next Monday 00:00) containing `now`.
+    pub fn week_of(&self, now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+        let tz = self.tz();
+        let today = now.with_timezone(&tz).date_naive();
+        let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+        let at = |d: NaiveDate| match tz.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap_or_default()) {
+            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
+            LocalResult::None => d.and_hms_opt(1, 0, 0).unwrap_or_default().and_utc(),
+        };
+        (at(monday), at(monday + Duration::days(7)))
+    }
+
     /// The cheapest time to charge `needed_kwh` at `power_kw` inside
     /// `[from, to)`: whole segments in ascending effective price per kWh
     /// (per-minute rates converted at `power_kw`; ties → earlier), the last

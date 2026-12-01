@@ -130,7 +130,7 @@ async fn read_endpoints() {
     let sum = get(&app, "/api/v1/cars/1/summary").await;
     assert_keys(&sum, &["car_id", "odometer_km", "lifetime", "last_30d", "last_drive", "last_charge"]);
     assert_eq!(sum["lifetime"]["drives"], 4);
-    assert_eq!(sum["lifetime"]["charges"], 5);
+    assert_eq!(sum["lifetime"]["charges"], 7);
     assert!(sum["lifetime"]["efficiency_wh_km"].as_f64().unwrap() > 100.0);
     assert_keys(&sum["last_drive"], DRIVE);
     assert_eq!(sum["last_drive"]["id"], 4);
@@ -178,7 +178,7 @@ async fn read_endpoints() {
 
     let ch = get(&app, "/api/v1/cars/1/charges").await;
     let items = ch["items"].as_array().unwrap();
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 7);
     assert_keys(&items[0], CHARGE);
     let dc = get(&app, "/api/v1/cars/1/charges?kind=dc").await;
     assert_eq!(dc["items"].as_array().unwrap().len(), 3);
@@ -195,26 +195,28 @@ async fn read_endpoints() {
     assert!((0.9..0.95).contains(&eff), "{eff}");
 
     let cd = get(&app, "/api/v1/charges/1").await;
-    assert_keys(&cd, &[CHARGE, &["samples"]].concat());
+    assert_keys(&cd, &[CHARGE, &["samples", "cost_breakdown"]].concat());
+    assert!(cd["cost_breakdown"].is_null(), "no schedule on Home");
     assert_eq!(cd["samples"].as_array().unwrap().len(), 180);
     assert_eq!(cd["samples"][0].as_array().unwrap().len(), 6);
 
     let cs = get(&app, "/api/v1/cars/1/charges/stats?bucket=month").await;
     assert_keys(&cs, &["totals", "buckets", "by_location", "soc_start_histogram", "soc_end_histogram"]);
-    assert_eq!(cs["totals"]["sessions"], 5);
+    assert_eq!(cs["totals"]["sessions"], 7);
     assert!(cs["totals"]["free_kwh"].as_f64().unwrap() > 30.0);
     assert!(cs["totals"]["ac_kwh"].as_f64().unwrap() > 30.0);
     assert!(cs["totals"]["dc_kwh"].as_f64().unwrap() > 60.0);
-    assert_eq!(cs["totals"]["cost"], 9.85);
-    assert_eq!(cs["by_location"].as_array().unwrap().len(), 5);
+    assert_eq!(cs["totals"]["cost"], 26.9);
+    assert_eq!(cs["by_location"].as_array().unwrap().len(), 6);
 
     let gf = get(&app, "/api/v1/geofences").await;
     let gf = gf.as_array().unwrap();
-    assert_eq!(gf.len(), 4);
+    assert_eq!(gf.len(), 5);
     assert_keys(&gf[0], &[
         "id", "name", "latitude", "longitude", "radius", "billing_type", "cost_per_unit", "session_fee",
-        "inserted_at", "updated_at", "stats",
+        "inserted_at", "updated_at", "stats", "tariff",
     ]);
+    assert!(gf[0]["tariff"].is_null());
     let home = gf.iter().find(|g| g["name"] == "Home").unwrap();
     assert_eq!(home["stats"]["charges"], 1);
     assert_eq!(home["stats"]["drives_start"], 2);
@@ -373,7 +375,7 @@ async fn geofence_lifecycle() {
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
     let (s, _) = call(&app, Method::POST, "/api/v1/geofences", Some(json!({"name": "x"}))).await;
     assert!(s.is_client_error());
-    assert_eq!(get(&app, "/api/v1/geofences").await.as_array().unwrap().len(), 4);
+    assert_eq!(get(&app, "/api/v1/geofences").await.as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -384,12 +386,14 @@ async fn costs() {
     // per_minute fence: 1.00 + 0.26 × 29 min = 8.54
     let (s, r) = call(&app, Method::POST, "/api/v1/geofences/4/recalculate-costs", Some(json!({"dry_run": true, "only_empty": true}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
-    assert_keys(&r, &["dry_run", "charges_updated", "total_cost_before", "total_cost_after", "sample"]);
+    assert_keys(&r, &["dry_run", "mode", "charges_updated", "skipped_manual", "total_cost_before", "total_cost_after", "sample"]);
     assert_eq!(r["dry_run"], true);
+    assert_eq!(r["mode"], "flat");
     assert_eq!(r["charges_updated"], 1);
+    assert_eq!(r["skipped_manual"], 0);
     assert_eq!(r["total_cost_before"], Value::Null);
     assert_eq!(r["total_cost_after"], 8.54);
-    assert_eq!(r["sample"][0], json!({"charge_id": 3, "before": null, "after": 8.54}));
+    assert_eq!(r["sample"][0], json!({"charge_id": 3, "start_date": "2026-11-18T12:00:00Z", "before": null, "after": 8.54, "segments": null}));
     assert_eq!(cost3().await, None, "dry run must not write");
 
     let (_, r) = call(&app, Method::POST, "/api/v1/geofences/4/recalculate-costs", Some(json!({"dry_run": false, "only_empty": true}))).await;

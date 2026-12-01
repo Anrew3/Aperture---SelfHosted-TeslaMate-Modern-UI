@@ -36,9 +36,10 @@ case "${1:-}" in
       "$PGBIN/initdb" -D "$DIR/data" -U "$USER_NAME" --pwfile="$pwfile" --auth=scram-sha-256 -E UTF8 --no-locale >/dev/null
       rm -f "$pwfile"
     fi
+    # TCP only: a Unix socket under a deep worktree path exceeds the 103-byte limit.
     if ! "$PGBIN/pg_ctl" -D "$DIR/data" status >/dev/null 2>&1; then
       "$PGBIN/pg_ctl" -D "$DIR/data" -l "$DIR/postgres.log" -w \
-        -o "-p $PORT -k $DIR -c listen_addresses=127.0.0.1 -c fsync=off -c shared_buffers=32MB -c max_connections=30" start >/dev/null
+        -o "-p $PORT -c unix_socket_directories= -c listen_addresses=127.0.0.1 -c fsync=off -c shared_buffers=32MB -c max_connections=30" start >/dev/null
     fi
     export PGPASSWORD="$USER_NAME"
     load

@@ -19,7 +19,7 @@ fn filter(car: i64, q: &RangeQuery) -> ApiResult<ChargeFilter> {
         Some(k @ ("ac" | "dc")) => Some(k.to_string()),
         Some(_) => return Err(AppError::bad_request("kind must be ac or dc")),
     };
-    Ok(ChargeFilter { car_id: Some(car), from, to, geofence_id: q.geofence_id, kind, charge_id: None })
+    Ok(ChargeFilter { car_id: Some(car), from, to, geofence_id: q.geofence_id, kind, ..Default::default() })
 }
 
 pub async fn list(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuery<RangeQuery>) -> ApiResult<Json<Page<ChargeSummary>>> {
@@ -44,7 +44,11 @@ pub async fn detail(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<Ch
     let rk = db::range_kind(pool).await?;
     let summary = charges::get(pool, rk, id).await?.ok_or_else(|| AppError::not_found("no such charge"))?;
     let samples = charges::samples(pool, id).await?;
-    Ok(Json(ChargeDetail { summary, samples }))
+    let cost_breakdown = match summary.place.geofence_id {
+        Some(_) if st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await => crate::tariff::store::breakdown(pool, rk, id).await?,
+        _ => None,
+    };
+    Ok(Json(ChargeDetail { summary, samples, cost_breakdown }))
 }
 
 #[derive(Deserialize)]
