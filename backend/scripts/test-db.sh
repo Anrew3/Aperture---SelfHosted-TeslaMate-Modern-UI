@@ -7,6 +7,15 @@
 #
 # Then: export TEST_DATABASE_URL=postgres://aperture_test:aperture_test@127.0.0.1:55432/teslamate
 # The cluster only listens on 127.0.0.1 and uses throwaway credentials.
+#
+#   scripts/test-db.sh seed-only postgres://USER:password@HOST:PORT/teslamate
+#
+# Loads only the fixture DATA (seed.sql, seed_insights.sql) into an existing, already
+# migrated database, e.g. one migrated by the real TeslaMate image (teslamate-compat CI
+# job). The database must be named `teslamate` (the tests derive `teslamate_insights`
+# from it); `teslamate_insights` is (re)created as a copy of it before seeding, so the
+# user needs CREATE DATABASE and nothing else may be connected to it. Throwaway
+# databases only: never point this at a real TeslaMate database.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +35,19 @@ load() {
   psql_ -d postgres -c "DROP DATABASE IF EXISTS ${DB}_insights" -c "CREATE DATABASE ${DB}_insights"
   psql_ -d "${DB}_insights" -f "$HERE/tests/fixtures/schema.sql" >/dev/null
   psql_ -d "${DB}_insights" -f "$HERE/tests/fixtures/seed_insights.sql" >/dev/null
+}
+
+# seed-only: fixture data on top of an existing schema (see the header).
+seed_only() {
+  local url="$1" base db
+  case "$url" in postgres://*/*|postgresql://*/*) ;; *) echo "seed-only: expected a postgres:// URL ending in /<database>" >&2; exit 2 ;; esac
+  base="${url%/*}"; db="${url##*/}"
+  case "$db" in *[!A-Za-z0-9_]*|"") echo "seed-only: database name must be a plain identifier (no query string)" >&2; exit 2 ;; esac
+  local p=("$PGBIN/psql" -X -q -v ON_ERROR_STOP=1)
+  "${p[@]}" -d "$base/postgres" -c "DROP DATABASE IF EXISTS ${db}_insights" -c "CREATE DATABASE ${db}_insights TEMPLATE $db"
+  "${p[@]}" -d "$url" -f "$HERE/tests/fixtures/seed.sql" >/dev/null
+  "${p[@]}" -d "$base/${db}_insights" -f "$HERE/tests/fixtures/seed_insights.sql" >/dev/null
+  echo "TEST_DATABASE_URL=$url"
 }
 
 case "${1:-}" in
@@ -56,8 +78,12 @@ case "${1:-}" in
     rm -rf "$DIR"
     echo "test database stopped and removed"
     ;;
+  seed-only)
+    [ -n "${2:-}" ] || { echo "usage: $0 seed-only postgres://USER:password@HOST:PORT/teslamate" >&2; exit 2; }
+    seed_only "$2"
+    ;;
   *)
-    echo "usage: $0 up|reseed|down" >&2
+    echo "usage: $0 up|reseed|down|seed-only <url>" >&2
     exit 2
     ;;
 esac

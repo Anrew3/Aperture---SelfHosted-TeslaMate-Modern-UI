@@ -96,7 +96,11 @@ async fn read_endpoints() {
     let h = get(&app, "/api/v1/health").await;
     assert_eq!(h["db"], true);
     assert_eq!(h["status"], "ok");
-    assert_eq!(h["teslamate_schema_version"], "20261102130000");
+    // The fixture's latest migration, or the real one when the teslamate-compat job seeds a
+    // schema migrated by the TeslaMate image (it sets TEST_TESLAMATE_SCHEMA_VERSION).
+    let schema_version =
+        std::env::var("TEST_TESLAMATE_SCHEMA_VERSION").unwrap_or_else(|_| "20261102130000".into());
+    assert_eq!(h["teslamate_schema_version"], schema_version.as_str());
     // No DCFC key, no Cloudflare mode: no external egress at all.
     assert_eq!(h["egress"]["external"], json!([]));
     assert_eq!(h["egress"]["internal"], json!([]));
