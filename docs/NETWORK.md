@@ -87,33 +87,17 @@ An invalid value stops Aperture at startup.
 
 ## Optional: lock it down at the Docker level too
 
-The code-level guard is enough. If you also want Docker to enforce it, keep Aperture's private services on an
-`internal: true` network, which has no route to the internet. Then give Aperture internet access only where it needs
-it: either through a second network, or (stricter) only through a filtering egress proxy.
+The code-level guard runs inside Aperture, so it only holds while the Aperture binary is the one you built. To
+enforce the policy even against a modified or compromised container, use the hardened topology in
+[`deploy/hardened/`](../deploy/hardened/README.md):
 
-```yaml
-# Placeholders only. Adjust names to your stack.
-networks:
-  backend:            # TeslaMate's database and MQTT broker, ntfy, teslamateapi, Aperture
-    internal: true    # no route to the internet
-  egress:             # only the proxy is on this one
+- Aperture, TeslaMate's database and MQTT broker (and optionally ntfy and teslamateapi) share `aperture_internal`, an
+  `internal: true` Docker network with **no route to the internet**.
+- The only way out is [`aperture-egress`](../egress-proxy/), a small Rust CONNECT proxy on both `aperture_internal` and
+  `aperture_egress`. It opens TLS tunnels only to `host:443` for hosts in its read-only allowlist file, checks that
+  the TLS SNI equals that host, and refuses DNS answers that point at private, loopback, link-local or metadata
+  addresses. Aperture uses it through `APERTURE_EGRESS_PROXY=http://aperture-egress:3128`.
+- The access connector (tailscale, newt or cloudflared) has its own network plus `aperture_internal`.
 
-services:
-  aperture:
-    networks: [backend]
-    environment:
-      APERTURE_EGRESS_PROXY: http://egress-proxy:3128
-  ntfy:
-    networks: [backend]
-  teslamateapi:
-    networks: [backend]
-  egress-proxy:       # e.g. Squid or tinyproxy, allowing only CONNECT to the hosts in the table above
-    image: <your-filtering-proxy-image>
-    networks: [backend, egress]
-```
-
-Simpler alternative: attach Aperture to a second, normal network instead of using a proxy. The code-level allowlist
-is then the only filter for internet traffic.
-
-TeslaMate itself needs to reach Tesla's API, so attach the TeslaMate container to both its default network and
-`backend`. Only Aperture, ntfy and teslamateapi stay on `backend` alone.
+The proxy's source and example allowlist are covered by `security/egress.lock` (`proxy-file` lines), and its
+example allowlist must stay a subset of the allowlist in `egress.rs`; `scripts/check-egress-lock.sh` checks both.

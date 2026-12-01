@@ -1,0 +1,30 @@
+name: egress-proxy
+on:
+  push:
+    paths: ["egress-proxy/**", ".github/workflows/egress-proxy.yml"]
+  pull_request:
+    paths: ["egress-proxy/**", ".github/workflows/egress-proxy.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: egress-proxy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            egress-proxy/target
+          key: egress-proxy-${{ runner.os }}-${{ hashFiles('egress-proxy/Cargo.lock') }}
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Example allowlist parses
+        run: cargo run --locked --quiet -- --check-config --config allowlist.example.toml

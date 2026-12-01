@@ -66,6 +66,12 @@ user is using." This is enforced in `backend/src/egress.rs` (docs/NETWORK.md):
 - Integrity: `security/egress.lock` pins the sha256 of `egress.rs` and the allowlist (pre-commit + CI job
   `egress-integrity`, CODEOWNERS review). The binary embeds a build fingerprint, logs it, refuses to start on a
   mismatch, and reports it in `/api/v1/health`.
+- Network enforcement (optional, `deploy/hardened/`): Aperture runs on an `internal: true` Docker network with no
+  internet route. Its only way out is `aperture-egress` (`egress-proxy/`, Rust, distroless): CONNECT to
+  `host:443` for hosts in a read-only allowlist, SNI must equal the host, and DNS answers that point at
+  private/loopback/link-local/metadata addresses are refused. The access connector (tailscale, newt, cloudflared)
+  has its own network plus the internal one; in tailscale mode Aperture trusts `Tailscale-User-Login` only from
+  the sidecar's address (`APERTURE_TRUSTED_PROXIES`). The proxy's files are pinned in `security/egress.lock` too.
 
 ### 2.4 Fully offline at runtime
 - No CDN fonts, scripts or tiles. Everything is bundled into the binary (`rust-embed`).

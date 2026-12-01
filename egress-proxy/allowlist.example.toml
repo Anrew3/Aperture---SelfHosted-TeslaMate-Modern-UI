@@ -1,0 +1,32 @@
+# aperture-egress allowlist. Mount it read-only at /etc/aperture-egress/allowlist.toml.
+#
+# Only `CONNECT <host>:443` to a host listed here is tunnelled, and only when the
+# TLS ClientHello's SNI is that same host. Entries are exact, lowercase DNS
+# names. The only wildcard accepted is "*.cloudflareaccess.com" (exactly one
+# label, i.e. one Cloudflare Access team); prefer your exact team domain.
+#
+# Remove what you don't use: a smaller list is a smaller attack surface.
+# Any error in this file stops the proxy (it fails closed).
+# Check it with:  aperture-egress --check-config --config ./allowlist.toml
+
+hosts = [
+  # DCFC Tracker price fallback (only when a DCFC API key is configured).
+  "dcfctracker.com",
+
+  # AI provider: keep only the one selected in Aperture.
+  "api.anthropic.com",
+  "api.openai.com",
+  "generativelanguage.googleapis.com",
+
+  # Cloudflare Access sign-in mode only (signing keys). Replace with your team,
+  # e.g. "your-team.cloudflareaccess.com", or delete it in other modes.
+  "*.cloudflareaccess.com",
+]
+
+# Optional limits (defaults shown).
+[limits]
+max_connections = 64        # concurrent client connections; more get 503
+idle_timeout_secs = 60      # no bytes either way for this long closes the tunnel
+total_timeout_secs = 600    # hard cap on one tunnel's lifetime
+handshake_timeout_secs = 10 # for the CONNECT head and then for the TLS ClientHello
+connect_timeout_secs = 5    # DNS lookup and upstream TCP connect

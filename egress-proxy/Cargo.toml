@@ -1,0 +1,33 @@
+[package]
+name = "aperture-egress"
+version = "0.1.0"
+edition = "2024"
+description = "Allowlist-only HTTPS CONNECT egress proxy for Aperture"
+license = "MIT"
+publish = false
+
+# Kept deliberately small so it is easy to audit: tokio for I/O, serde + toml
+# for the allowlist file, sha2 to log the allowlist's hash. No HTTP or TLS
+# library: the CONNECT head and the TLS ClientHello are parsed by hand.
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal"] }
+toml = "1.2.1"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "test-util"] }
+
+[lib]
+name = "aperture_egress"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aperture-egress"
+path = "src/main.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

@@ -1,0 +1,28 @@
+# Access mode: Cloudflare Tunnel + Access. Use with deploy/hardened/docker-compose.yml (see README.md).
+#
+#   browser ──HTTPS──▶ Cloudflare edge (Access SSO) ══tunnel══▶ cloudflared ──HTTP──▶ aperture:8080
+#
+# Tunnel public hostname: aperture.example.com → Service http://aperture:8080.
+# Aperture fetches Access signing keys from https://<team>.cloudflareaccess.com through
+# aperture-egress, so put your team domain in the proxy allowlist. Guide: docs/ACCESS.md
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    networks:
+      aperture_cf: {}                              # its own route to Cloudflare
+      aperture_internal: {}                        # reaches aperture:8080
+
+  aperture:
+    environment:
+      - APERTURE_AUTH=cloudflare_access            # every request carries a verified Access JWT
+      - APERTURE_CF_TEAM_DOMAIN=${APERTURE_CF_TEAM_DOMAIN}   # your-team.cloudflareaccess.com
+      - APERTURE_CF_AUD=${APERTURE_CF_AUD}
+
+networks:
+  aperture_cf:
+    name: aperture_cf
