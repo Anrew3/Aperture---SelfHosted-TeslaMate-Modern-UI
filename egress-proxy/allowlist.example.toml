@@ -21,6 +21,12 @@ hosts = [
   # Cloudflare Access sign-in mode only (signing keys). Replace with your team,
   # e.g. "your-team.cloudflareaccess.com", or delete it in other modes.
   "*.cloudflareaccess.com",
+
+  # Opt-in public data (each off until enabled in Aperture's settings):
+  "vpic.nhtsa.dot.gov",   # VIN decode
+  "api.nhtsa.gov",        # recalls
+  "api.eia.gov",          # fuel prices (cost savings vs petrol)
+  "www.ecb.europa.eu",    # exchange rates
 ]
 
 # Optional limits (defaults shown).

@@ -63,6 +63,10 @@ pub const EXTERNAL_ALLOWLIST: &[(&str, &str)] = &[
     ("ai_openai", "api.openai.com"),
     ("ai_gemini", "generativelanguage.googleapis.com"),
     ("cloudflare_jwks", "*.cloudflareaccess.com"),
+    ("nhtsa_vpic", "vpic.nhtsa.dot.gov"),
+    ("nhtsa_recalls", "api.nhtsa.gov"),
+    ("eia_fuel", "api.eia.gov"),
+    ("ecb_fx", "www.ecb.europa.eu"),
 ];
 // egress-allowlist:end
 
@@ -136,6 +140,14 @@ pub enum Purpose {
     Notifications,
     /// Internal: TeslaMateApi on the Docker network.
     TeslaMateApi,
+    /// External: `vpic.nhtsa.dot.gov` (VIN decode). Opt-in; see [`set_public_data_enabled`].
+    NhtsaVpic,
+    /// External: `api.nhtsa.gov` (recalls by make/model/year). Opt-in.
+    NhtsaRecalls,
+    /// External: `api.eia.gov` (US retail fuel prices). Opt-in.
+    EiaFuel,
+    /// External: `www.ecb.europa.eu` (daily reference exchange rates). Opt-in.
+    EcbFx,
 }
 
 impl Purpose {
@@ -149,12 +161,17 @@ impl Purpose {
             Purpose::CloudflareJwks => "cloudflare_jwks",
             Purpose::Notifications => "notifications",
             Purpose::TeslaMateApi => "teslamate_api",
+            Purpose::NhtsaVpic => "nhtsa_vpic",
+            Purpose::NhtsaRecalls => "nhtsa_recalls",
+            Purpose::EiaFuel => "eia_fuel",
+            Purpose::EcbFx => "ecb_fx",
         }
     }
 
     pub fn is_external(self) -> bool {
         match self {
             Purpose::DcfcTracker | Purpose::CloudflareJwks => true,
+            Purpose::NhtsaVpic | Purpose::NhtsaRecalls | Purpose::EiaFuel | Purpose::EcbFx => true,
             Purpose::AiProvider(p) => p != AiProvider::Local,
             Purpose::Notifications | Purpose::TeslaMateApi => false,
         }
@@ -165,6 +182,10 @@ impl Purpose {
     pub fn fixed_host(self) -> Option<&'static str> {
         match self {
             Purpose::DcfcTracker => Some(allowlisted("dcfc_tracker")),
+            Purpose::NhtsaVpic => Some(allowlisted("nhtsa_vpic")),
+            Purpose::NhtsaRecalls => Some(allowlisted("nhtsa_recalls")),
+            Purpose::EiaFuel => Some(allowlisted("eia_fuel")),
+            Purpose::EcbFx => Some(allowlisted("ecb_fx")),
             Purpose::AiProvider(p) => p.host(),
             _ => None,
         }
@@ -191,6 +212,7 @@ impl Purpose {
             Purpose::CloudflareJwks => Duration::from_secs(5),
             Purpose::AiProvider(_) => Duration::from_secs(300),
             Purpose::DcfcTracker => Duration::from_secs(20),
+            Purpose::NhtsaVpic | Purpose::NhtsaRecalls | Purpose::EiaFuel | Purpose::EcbFx => Duration::from_secs(20),
             Purpose::Notifications | Purpose::TeslaMateApi => Duration::from_secs(15),
         }
     }
@@ -221,7 +243,40 @@ pub fn selected_ai_provider() -> Option<AiProvider> {
     AiProvider::ALL.into_iter().find(|p| p.code() == c)
 }
 
+// ------------------------------------------------- opt-in public data
+
+/// The opt-in public-data purposes (all off until their feature is enabled in settings).
+pub const PUBLIC_DATA: [Purpose; 4] = [Purpose::NhtsaVpic, Purpose::NhtsaRecalls, Purpose::EiaFuel, Purpose::EcbFx];
+
+/// Bit per [`PUBLIC_DATA`] entry; 0 = all off.
+static PUBLIC_DATA_ENABLED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn public_data_bit(p: Purpose) -> Option<u8> {
+    PUBLIC_DATA.iter().position(|q| *q == p).map(|i| 1u8 << i)
+}
+
+/// Records whether an opt-in public-data purpose is enabled in settings. Call it when
+/// settings load and on every change. Clients for a disabled purpose can't be built,
+/// and existing ones stop sending. Non-public-data purposes are ignored.
+pub fn set_public_data_enabled(p: Purpose, enabled: bool) {
+    if let Some(bit) = public_data_bit(p) {
+        if enabled {
+            PUBLIC_DATA_ENABLED.fetch_or(bit, std::sync::atomic::Ordering::SeqCst);
+        } else {
+            PUBLIC_DATA_ENABLED.fetch_and(!bit, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Whether an opt-in public-data purpose is currently enabled.
+pub fn public_data_enabled(p: Purpose) -> bool {
+    public_data_bit(p).is_some_and(|bit| PUBLIC_DATA_ENABLED.load(std::sync::atomic::Ordering::SeqCst) & bit != 0)
+}
+
 fn check_ai_selected(purpose: Purpose) -> Result<(), EgressError> {
+    if public_data_bit(purpose).is_some() && !public_data_enabled(purpose) {
+        return Err(blocked(purpose, format!("{} is not enabled in settings", purpose.as_str())));
+    }
     match purpose {
         Purpose::AiProvider(p) if selected_ai_provider() != Some(p) => {
             Err(blocked(purpose, format!("{} is not the AI provider selected in settings", p.as_str())))
@@ -904,6 +959,11 @@ pub fn status(st: &AppState) -> EgressStatus {
     if crate::control::status(&st.cfg).status == "enabled" {
         internal.push(Purpose::TeslaMateApi.as_str());
     }
+    for p in PUBLIC_DATA {
+        if public_data_enabled(p) {
+            external.extend(p.fixed_host().map(String::from));
+        }
+    }
     let ai = selected_ai_provider();
     match ai.map(Purpose::AiProvider) {
         Some(p) if p.is_external() => external.extend(p.fixed_host().map(String::from)),
@@ -1098,6 +1158,24 @@ mod tests {
         for bad in ["evil.example.com", "cloudflareaccess.com", ".cloudflareaccess.com", "x.cloudflareaccess.com.evil.example", "a/b.cloudflareaccess.com"] {
             assert!(cloudflare_jwks(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn public_data_opt_in() {
+        for p in PUBLIC_DATA {
+            set_public_data_enabled(p, false);
+            assert!(external(p).is_err(), "{} must be blocked while disabled", p.as_str());
+            set_public_data_enabled(p, true);
+            assert!(public_data_enabled(p));
+            assert_eq!(external(p).unwrap().hosts(), [p.fixed_host().unwrap()]);
+            set_public_data_enabled(p, false);
+            assert!(!public_data_enabled(p));
+        }
+        assert_eq!(Purpose::NhtsaVpic.fixed_host(), Some("vpic.nhtsa.dot.gov"));
+        assert_eq!(Purpose::NhtsaRecalls.fixed_host(), Some("api.nhtsa.gov"));
+        assert_eq!(Purpose::EiaFuel.fixed_host(), Some("api.eia.gov"));
+        assert_eq!(Purpose::EcbFx.fixed_host(), Some("www.ecb.europa.eu"));
+        assert!(internal(Purpose::EiaFuel).is_err());
     }
 
     #[test]

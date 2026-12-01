@@ -1,16 +1,20 @@
 # Integrity lock for Aperture's egress policy (docs/NETWORK.md). Do not edit by hand:
 # run scripts/check-egress-lock.sh --update and get the change reviewed by the owner.
-source-sha256 1f16e94da91bbb1ab521d5adf0a515e92a6b72ca8be315a94559768f1de82942
-fingerprint 97c0df928e8f51abe164d23895204e67a9f4397e57bacf73e88edc0f827d7400
+source-sha256 c8fcd7bb72754b22caa2ed3bb421cae7286f5aed4f5e4e217d07d70d9b0f578c
+fingerprint bdf93965e5614ec7e92e32ea6b011b8f6f3a1238abe1eddaf3424295a069e5de
 allow dcfc_tracker dcfctracker.com
 allow ai_anthropic api.anthropic.com
 allow ai_openai api.openai.com
 allow ai_gemini generativelanguage.googleapis.com
 allow cloudflare_jwks *.cloudflareaccess.com
+allow nhtsa_vpic vpic.nhtsa.dot.gov
+allow nhtsa_recalls api.nhtsa.gov
+allow eia_fuel api.eia.gov
+allow ecb_fx www.ecb.europa.eu
 proxy-file 104b627be9f98997d1654b58d7fda09060c6d05f52a741f50e0484b96570e755 egress-proxy/Cargo.lock
 proxy-file aef0f83991f865d3b9281443f97da17dd7236e82e818d325f6cfe8f51e3c73d6 egress-proxy/Cargo.toml
 proxy-file 826be684a50843f72f87980b9dad2a87d23240e2a888fdf3af9136397b03bd5c egress-proxy/Dockerfile
-proxy-file d0d12e702139c41c89a2ed64f361231ba83d13ca3bef7a77285a459617b9124f egress-proxy/allowlist.example.toml
+proxy-file d6997fec328609f0c56d806b8f051c00b72f1b1e37ecc6de227684a8630267a9 egress-proxy/allowlist.example.toml
 proxy-file aa613d88353f36e36563160118a6d627a2afb9aa7f573eb44f2a017584c59737 egress-proxy/src/config.rs
 proxy-file f83597c146724c6b3216c81d0726e57f46dd17c17af466169bcd8ac255de9027 egress-proxy/src/health.rs
 proxy-file b735c6ff5218d428c677aafd514d4967cdac544ffe4f76f2365998740c099cf1 egress-proxy/src/lib.rs
