@@ -1,17 +1,19 @@
 import { isSsoMode, session } from '@/lib/session'
 import { withBase } from '@/lib/base'
 import type { SecuritySettings, SecurityPatch,
-  ApiErrorBody, AppSettings, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
+  ApiErrorBody, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
   DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
-  TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
+  TripDetail, TripSummary, VampireDrain, GeofenceTariff, TariffPreview,
   VehicleReport, VehicleSettings, RecallList,
   ParkingHeatmap, ParkingSettings, ParkingSpot, ParkingStay, PlaceHit, RangePrediction, RangeRequestQuery,
   TeslaFleetSettings, TeslaFleetSettingsInput, TeslaFleetStatus, TeslaFleetTestResult, TeslaChargingSession, TeslaRematchResult, TeslaSessionStatus,
   DriveFsd, FsdSummary,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
+  AppSettingsPatch, LoginBody, ChargeCostPatch, TeslaSyncInput, McpClientInput, RecalcInput, GeofenceTariffInput, TariffPreviewInput,
+  InsightSettingsPatch, ParkingSettingsPatch, VehicleInput, VehicleSettingsPatch,
 } from './types'
 
 /** `/api/v1` (under the base path in the Pages demo, where MSW answers it). */
@@ -133,10 +135,10 @@ export interface RangeQuery {
 export const api = {
   health: () => request<Health>('/health'),
   me: () => request<Me>('/auth/me'),
-  login: (password: string) => request<Me>('/auth/login', { method: 'POST', body: { password } }),
+  login: (password: string) => request<Me>('/auth/login', { method: 'POST', body: { password } satisfies LoginBody }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   settings: () => request<Settings>('/settings'),
-  updateSettings: (s: Partial<AppSettings>) => request<Settings>('/settings', { method: 'PUT', body: s }),
+  updateSettings: (s: AppSettingsPatch) => request<Settings>('/settings', { method: 'PUT', body: s }),
   security: () => request<SecuritySettings>('/security'),
   updateSecurity: (p: SecurityPatch) => request<SecuritySettings>('/security', { method: 'PUT', body: p }),
   mapConfig: () => request<MapConfig>('/map/config'),
@@ -163,7 +165,7 @@ export const api = {
     request<ChargeStats>(`/cars/${id}/charges/stats`, { query: { ...q } }),
   charge: (id: number) => request<ChargeDetail>(`/charges/${id}`),
   updateChargeCost: (id: number, cost: number | null) =>
-    request<ChargeSummary>(`/charges/${id}`, { method: 'PATCH', body: { cost } }),
+    request<ChargeSummary>(`/charges/${id}`, { method: 'PATCH', body: { cost } satisfies ChargeCostPatch }),
   priceSuggestion: (id: number) => request<PriceSuggestion>(`/charges/${id}/price-suggestion`),
   priceSuggestionAction: (id: number, action: 'accept' | 'reject' | 'undo') =>
     request<PriceSuggestion>(`/charges/${id}/price-suggestion/${action}`, { method: 'POST' }),
@@ -177,7 +179,7 @@ export const api = {
   updateTeslaFleet: (body: TeslaFleetSettingsInput) => request<TeslaFleetSettings>('/integrations/tesla', { method: 'PUT', body }),
   testTeslaFleet: () => request<TeslaFleetTestResult>('/integrations/tesla/test', { method: 'POST' }),
   teslaFleetStatus: () => request<TeslaFleetStatus>('/integrations/tesla/status'),
-  syncTeslaFleet: (body: { backfill?: boolean } = {}) => request<TeslaFleetStatus>('/integrations/tesla/sync', { method: 'POST', body }),
+  syncTeslaFleet: (body: TeslaSyncInput = {}) => request<TeslaFleetStatus>('/integrations/tesla/sync', { method: 'POST', body }),
   rematchTeslaFleet: () => request<TeslaRematchResult>('/integrations/tesla/rematch', { method: 'POST' }),
   teslaSessions: (q: { status?: TeslaSessionStatus; limit?: number } = {}) =>
     request<{ items: TeslaChargingSession[] }>('/integrations/tesla/sessions', { query: { ...q } }),
@@ -199,7 +201,7 @@ export const api = {
     request<AiProposal>(`/ai/proposals/${encodeURIComponent(id)}/${action}`, { method: 'POST' }),
   aiAudit: () => request<AiAuditEntry[]>('/ai/audit'),
   mcpClients: () => request<McpClient[]>('/ai/mcp/clients'),
-  createMcpClient: (name: string) => request<McpClientCreated>('/ai/mcp/clients', { method: 'POST', body: { name } }),
+  createMcpClient: (name: string) => request<McpClientCreated>('/ai/mcp/clients', { method: 'POST', body: { name } satisfies McpClientInput }),
   revokeMcpClient: (id: string) => request<void>(`/ai/mcp/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   geofences: () => request<Geofence[]>('/geofences'),
   createGeofence: (g: GeofenceInput) => request<Geofence>('/geofences', { method: 'POST', body: g }),
@@ -207,12 +209,12 @@ export const api = {
   deleteGeofence: (id: number) => request<void>(`/geofences/${id}`, { method: 'DELETE' }),
   geofenceImpact: (g: GeofenceInput & { id?: number }, signal?: AbortSignal) =>
     request<GeofenceImpact>('/geofences/impact', { method: 'POST', body: g, signal }),
-  recalculateCosts: (id: number, body: { dry_run: boolean; only_empty: boolean; overwrite_manual?: boolean }) =>
+  recalculateCosts: (id: number, body: RecalcInput) =>
     request<RecalcResult>(`/geofences/${id}/recalculate-costs`, { method: 'POST', body }),
-  putTariff: (id: number, body: { enabled: boolean; schedule: RateSchedule }) =>
+  putTariff: (id: number, body: GeofenceTariffInput) =>
     request<GeofenceTariff>(`/geofences/${id}/tariff`, { method: 'PUT', body }),
   deleteTariff: (id: number) => request<void>(`/geofences/${id}/tariff`, { method: 'DELETE' }),
-  previewTariff: (body: { schedule: RateSchedule; from?: string; to?: string }, signal?: AbortSignal) =>
+  previewTariff: (body: TariffPreviewInput, signal?: AbortSignal) =>
     request<TariffPreview>('/tariffs/preview', { method: 'POST', body, signal }),
   heatmap: (
     id: number,
@@ -221,7 +223,7 @@ export const api = {
   ) => request<Heatmap>(`/cars/${id}/heatmap`, { query: { ...q }, signal }),
   // ---- Insights pack
   insightSettings: () => request<InsightSettings>('/insights/settings'),
-  updateInsightSettings: (s: Partial<InsightSettings>) => request<InsightSettings>('/insights/settings', { method: 'PUT', body: s }),
+  updateInsightSettings: (s: InsightSettingsPatch) => request<InsightSettings>('/insights/settings', { method: 'PUT', body: s }),
   fuel: (carId?: number) => request<FuelStatus>('/insights/fuel', { query: carId != null ? { car_id: carId } : {} }),
   updateFuel: (body: FuelInput) => request<FuelStatus>('/insights/fuel', { method: 'PUT', body }),
   syncFuel: () => request<FuelStatus>('/insights/fuel/sync', { method: 'POST' }),
@@ -240,15 +242,15 @@ export const api = {
     request<ParkingHeatmap>(`/cars/${id}/parking/heatmap`, { query: { ...q }, signal }),
   parkingSpots: (id: number, q: RangeQuery & { limit?: number }) => request<{ items: ParkingSpot[] }>(`/cars/${id}/parking/spots`, { query: { ...q } }),
   parkingSettings: () => request<ParkingSettings>('/parking/settings'),
-  updateParkingSettings: (s: Partial<ParkingSettings>) => request<ParkingSettings>('/parking/settings', { method: 'PUT', body: s }),
+  updateParkingSettings: (s: ParkingSettingsPatch) => request<ParkingSettings>('/parking/settings', { method: 'PUT', body: s }),
   notifications: () => request<NotificationSettings>('/integrations/notifications'),
   updateNotifications: (body: NotificationSettingsInput) =>
     request<NotificationSettings>('/integrations/notifications', { method: 'PUT', body }),
   testNotifications: () => request<NotificationTestResult>('/integrations/notifications/test', { method: 'POST' }),
   // ---- Vehicle profile
   vehicle: (id: number) => request<VehicleReport>(`/cars/${id}/vehicle`),
-  updateVehicle: (id: number, body: { delivery_date: string | null }) => request<VehicleReport>(`/cars/${id}/vehicle`, { method: 'PUT', body }),
+  updateVehicle: (id: number, body: VehicleInput) => request<VehicleReport>(`/cars/${id}/vehicle`, { method: 'PUT', body }),
   recalls: (id: number) => request<RecallList>(`/cars/${id}/vehicle/recalls`),
   vehicleSettings: () => request<VehicleSettings>('/vehicle/settings'),
-  updateVehicleSettings: (s: Partial<VehicleSettings>) => request<VehicleSettings>('/vehicle/settings', { method: 'PUT', body: s }),
+  updateVehicleSettings: (s: VehicleSettingsPatch) => request<VehicleSettings>('/vehicle/settings', { method: 'PUT', body: s }),
 }

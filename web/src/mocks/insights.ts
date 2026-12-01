@@ -512,7 +512,7 @@ export const makeInsightHandlers = (API = API_PATH) => [
     if (b.url !== undefined && b.clear_url) return err(400, 'bad_request', 'send either url or clear_url, not both')
     if (b.token !== undefined && b.clear_token) return err(400, 'bad_request', 'send either token or clear_token, not both')
     if (b.provider !== undefined && b.provider !== 'ntfy' && b.provider !== 'webhook') return err(400, 'bad_request', 'provider must be ntfy or webhook')
-    if (b.unplugged_below_pct !== undefined && !(b.unplugged_below_pct >= 5 && b.unplugged_below_pct <= 95)) {
+    if (b.unplugged_below_pct != null && !(b.unplugged_below_pct >= 5 && b.unplugged_below_pct <= 95)) {
       return err(400, 'bad_request', 'unplugged_below_pct must be 5..95')
     }
     if (b.url !== undefined) {
@@ -532,9 +532,9 @@ export const makeInsightHandlers = (API = API_PATH) => [
       notifyState.token = { configured: true, source: 'settings', last4: t.slice(-4) }
     }
     if (b.clear_token) notifyState.token = { configured: false, source: null, last4: null }
-    if (b.enabled !== undefined) notifyState.enabled = b.enabled
+    if (b.enabled != null) notifyState.enabled = b.enabled
     if (b.provider !== undefined) notifyState.provider = b.provider
-    if (b.unplugged_below_pct !== undefined) notifyState.unplugged_below_pct = b.unplugged_below_pct
+    if (b.unplugged_below_pct != null) notifyState.unplugged_below_pct = b.unplugged_below_pct
     if (b.events) {
       for (const [k, v] of Object.entries(b.events)) if (ALL_EVENTS.includes(k as NotifyEvent)) notifyState.events[k as NotifyEvent] = !!v
     }

@@ -407,9 +407,9 @@ export const makeFleetHandlers = (API = API_PATH) => [
     if (bad) return bad
     const b = (await json<TeslaFleetSettingsInput>(request)) ?? {}
     if (b.provider !== undefined && !FLEET_PROVIDERS.some((p) => p.id === b.provider)) return err(400, 'bad_request', 'unknown provider')
-    if (b.daily_call_cap !== undefined && !(Number.isInteger(b.daily_call_cap) && b.daily_call_cap >= 10 && b.daily_call_cap <= 5000))
+    if (b.daily_call_cap != null && !(Number.isInteger(b.daily_call_cap) && b.daily_call_cap >= 10 && b.daily_call_cap <= 5000))
       return err(400, 'bad_request', 'daily_call_cap must be 10..5000')
-    if (b.backfill_from !== undefined && b.backfill_from !== '' && !(DATE.test(b.backfill_from) && Date.parse(b.backfill_from) <= Date.now()))
+    if (b.backfill_from != null && b.backfill_from !== '' && !(DATE.test(b.backfill_from) && Date.parse(b.backfill_from) <= Date.now()))
       return err(400, 'bad_request', 'backfill_from must be a past date (YYYY-MM-DD)')
     const provider = b.provider ?? fleetSettings.provider
     if (b.token !== undefined || b.clear_token) {
@@ -423,11 +423,11 @@ export const makeFleetHandlers = (API = API_PATH) => [
       }
     }
     fleetSettings.provider = provider
-    if (b.client_id !== undefined) fleetSettings.client_id = b.client_id.trim() || null
-    if (b.import_charging !== undefined) fleetSettings.import_charging = b.import_charging
-    if (b.overwrite_manual !== undefined) fleetSettings.overwrite_manual = b.overwrite_manual
-    if (b.fsd_enabled !== undefined) fleetSettings.fsd_enabled = b.fsd_enabled
-    if (b.daily_call_cap !== undefined) fleetSettings.daily_call_cap = b.daily_call_cap
+    if (b.client_id != null) fleetSettings.client_id = b.client_id.trim() || null
+    if (b.import_charging != null) fleetSettings.import_charging = b.import_charging
+    if (b.overwrite_manual != null) fleetSettings.overwrite_manual = b.overwrite_manual
+    if (b.fsd_enabled != null) fleetSettings.fsd_enabled = b.fsd_enabled
+    if (b.daily_call_cap != null) fleetSettings.daily_call_cap = b.daily_call_cap
     if (b.backfill_from !== undefined) fleetSettings.backfill_from = b.backfill_from || null
     applyBills()
     await latency()

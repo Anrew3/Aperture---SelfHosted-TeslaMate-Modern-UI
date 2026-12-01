@@ -782,9 +782,9 @@ export const handlers = [
         dcfcSettings.key = { ...dcfcSettings.key, configured: true, source: 'settings', last4: k.slice(-4) }
       }
     }
-    if (b.enabled !== undefined) dcfcSettings.enabled = b.enabled
+    if (b.enabled != null) dcfcSettings.enabled = b.enabled
     if (b.mode !== undefined) dcfcSettings.mode = b.mode
-    if (b.use_member_rate !== undefined) dcfcSettings.use_member_rate = b.use_member_rate
+    if (b.use_member_rate != null) dcfcSettings.use_member_rate = b.use_member_rate
     await latency()
     return HttpResponse.json(dcfcView())
   }),
@@ -915,7 +915,7 @@ export const handlers = [
     const v = validateGeofence(await json<GeofenceInput>(request))
     if (v instanceof Response) return v
     const now = new Date().toISOString()
-    const g: Geofence = { ...v, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null }
+    const g: Geofence = { ...v, cost_per_unit: v.cost_per_unit ?? null, session_fee: v.session_fee ?? null, id: allocGeofenceId(), inserted_at: now, updated_at: now, stats: { charges: 0, drives_start: 0, drives_end: 0 }, tariff: null }
     geofences.push(g)
     reassign(g, 'create')
     await latency()

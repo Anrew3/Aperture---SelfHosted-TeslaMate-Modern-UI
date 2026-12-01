@@ -1,3 +1,25 @@
+import type { components, operations } from './schema'
+
+/** Generated from docs/openapi.json (`pnpm gen:api`); the types below alias it. */
+export type Schemas = components['schemas']
+
+// ---- Request bodies: always the generated contract types (the backend rejects anything else).
+export type AppSettingsPatch = Schemas['AppSettingsPatch']
+export type InsightSettingsPatch = Schemas['InsightSettingsPatch']
+export type ParkingSettingsPatch = Schemas['ParkingSettingsPatch']
+export type VehicleSettingsPatch = Schemas['VehicleSettingsPatch']
+export type ChargeCostPatch = Schemas['ChargeCostPatch']
+export type RecalcInput = Schemas['RecalcInput']
+export type GeofenceTariffInput = Schemas['GeofenceTariffInput']
+export type TariffPreviewInput = Schemas['TariffPreviewInput']
+export type McpClientInput = Schemas['McpClientInput']
+export type LoginBody = Schemas['LoginBody']
+export type VehicleInput = Schemas['VehicleInput']
+export type TeslaSyncInput = Schemas['TeslaSyncInput']
+export type ChatInput = Schemas['ChatInput']
+/** Query of `GET /cars/{id}/range`. */
+export type RangeRequestQuery = NonNullable<operations['range_predict']['parameters']['query']>
+
 // Mirrors docs/API.md exactly. Do not diverge — change the contract first.
 export type ISO = string
 
@@ -64,14 +86,7 @@ export interface EncryptionStatus {
   /** raw Tesla charging-history JSON is stored (encrypted); false without a master key */
   tesla_raw_json: boolean
 }
-export interface SecurityPatch {
-  ultra_secure?: boolean
-  internet_access?: boolean
-  vehicle_controls?: boolean
-  /** turning it off needs confirm: true; while on, only {view_only:false, confirm:true} is accepted */
-  view_only?: boolean
-  confirm?: boolean
-}
+export type SecurityPatch = Schemas['SecurityPatch']
 
 export type AuthMode = 'tailscale' | 'password' | 'none' | 'cloudflare_access' | 'pangolin' | 'proxy_header'
 
@@ -136,7 +151,7 @@ export interface DeparturePlan {
   /** "Start charging so it's ready" (off-peak charging finished by departure) */
   charge_ready: boolean
 }
-export type DeparturePlanInput = Omit<DeparturePlan, 'car_id'>
+export type DeparturePlanInput = Schemas['DeparturePlanInput']
 
 // ---- Smart charge scheduling (docs/API.md "Smart charge scheduling")
 export interface SmartChargeSettings {
@@ -148,13 +163,7 @@ export interface SmartChargeSettings {
   automation_enabled_by: string | null
   automation_enabled_at: ISO | null
 }
-export interface SmartChargePatch {
-  enabled?: boolean
-  default_power_kw?: number
-  automation?: boolean
-  paused?: boolean
-  confirm?: true
-}
+export type SmartChargePatch = Schemas['SmartChargePatch']
 export type RateKind = 'free' | 'cheap' | 'regular'
 export interface RateSpan {
   start: ISO
@@ -234,10 +243,7 @@ export type CarCommandName =
   | 'flash_lights'
   | 'set_scheduled_departure'
 export type CommandParams = Record<string, number | boolean>
-export interface CarCommandRequest {
-  confirm: true
-  params?: CommandParams
-}
+export type CarCommandRequest = Schemas['CarCommandRequest']
 export interface CommandResult {
   /** audit log id */
   id: number
@@ -485,15 +491,7 @@ export interface Geofence {
   /** time-of-use schedule, if one was ever saved */
   tariff: GeofenceTariff | null
 }
-export interface GeofenceInput {
-  name: string
-  latitude: number
-  longitude: number
-  radius: number
-  billing_type: BillingType
-  cost_per_unit: number | null
-  session_fee: number | null
-}
+export type GeofenceInput = Schemas['GeofenceInput']
 export interface GeofenceImpact {
   charges_matched: number
   drives_start_matched: number
@@ -679,14 +677,7 @@ export interface DcfcSettings {
     state_dir: string
   }
 }
-export interface DcfcSettingsInput {
-  enabled?: boolean
-  mode?: DcfcMode
-  use_member_rate?: boolean
-  /** write-only */
-  api_key?: string
-  clear_key?: true
-}
+export type DcfcSettingsInput = Schemas['DcfcSettingsInput']
 export interface DcfcTestResult {
   ok: true
   plan: string
@@ -793,11 +784,7 @@ export interface FuelStatus {
     fallback_reason: FuelFallbackReason | null
   }
 }
-export interface FuelInput {
-  /** write-only */
-  eia_api_key?: string
-  clear_eia_key?: true
-}
+export type FuelInput = Schemas['FuelInput']
 
 export interface BatteryMonth {
   month: ISO
@@ -978,18 +965,7 @@ export interface NotificationSettings {
   last_sent: ISO | null
   last_error: string | null
 }
-export interface NotificationSettingsInput {
-  enabled?: boolean
-  provider?: NotifyProvider
-  events?: Partial<Record<NotifyEvent, boolean>>
-  unplugged_below_pct?: number
-  /** write-only */
-  url?: string
-  clear_url?: true
-  /** write-only */
-  token?: string
-  clear_token?: true
-}
+export type NotificationSettingsInput = Schemas['NotificationSettingsInput']
 export interface NotificationTestResult {
   ok: true
   status: number
@@ -1044,19 +1020,7 @@ export interface AiSettings {
   state_dir: string
   usage: AiUsage
 }
-export interface AiSettingsInput {
-  enabled?: boolean
-  provider?: AiProvider
-  model?: string
-  local_url?: string
-  effort?: AiEffort
-  monthly_cap_usd?: number
-  share_precise_locations?: boolean
-  mcp_enabled?: boolean
-  /** write-only, for `provider` (else the current one) */
-  api_key?: string
-  clear_key?: true
-}
+export type AiSettingsInput = Schemas['AiSettingsInput']
 
 export interface AiConversation {
   id: string
@@ -1134,12 +1098,7 @@ export interface McpClientCreated {
   token: string
 }
 
-export interface AiChatRequest {
-  conversation_id?: string | null
-  message: string
-  car_id?: number | null
-  timezone?: string | null
-}
+export type AiChatRequest = Schemas['ChatInput']
 export type AiChatEvent =
   | { type: 'conversation'; conversation_id: string; turn_id: string }
   | { type: 'text'; delta: string }
@@ -1421,23 +1380,6 @@ export interface RangePrediction {
   notes: string[]
 }
 /** Destination: exactly one of lat+lon, geofence_id, address_id, drive_id. */
-export interface RangeRequestQuery {
-  lat?: number
-  lon?: number
-  label?: string
-  geofence_id?: number
-  address_id?: number
-  drive_id?: number
-  origin_lat?: number
-  origin_lon?: number
-  start_soc?: number
-  temp_c?: number
-  round_trip?: boolean
-  reserve_pct?: number
-  climate?: boolean
-  detour?: number
-}
-
 // ---- Parking history
 export interface ParkingStay {
   start: ISO
@@ -1533,20 +1475,7 @@ export interface TeslaFleetSettings {
   internet_access: boolean
   ultra_secure_locked: boolean
 }
-export interface TeslaFleetSettingsInput {
-  provider?: FleetProviderId
-  /** "" clears */
-  client_id?: string
-  import_charging?: boolean
-  overwrite_manual?: boolean
-  fsd_enabled?: boolean
-  daily_call_cap?: number
-  /** "" clears */
-  backfill_from?: string
-  /** write-only */
-  token?: string
-  clear_token?: true
-}
+export type TeslaFleetSettingsInput = Schemas['TeslaFleetSettingsInput']
 export interface TeslaFleetTestResult {
   ok: true
   provider: FleetProviderId

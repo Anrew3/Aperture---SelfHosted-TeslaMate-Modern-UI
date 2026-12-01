@@ -113,10 +113,10 @@ export function mockUpdateSecurity(p: SecurityPatch): { error: [number, string, 
     return { error: [409, 'ultra_secure_locked', "Ultra Secure Mode is locked by APERTURE_ULTRA_SECURE and can't be turned off from Settings"] }
   if (security.ultra_secure && p.ultra_secure === false && p.confirm !== true)
     return { error: [400, 'confirmation_required', 'turning Ultra Secure Mode off needs an explicit "confirm": true'] }
-  if (p.ultra_secure !== undefined) security.ultra_secure = p.ultra_secure
-  if (p.internet_access !== undefined) security.internet_access = p.internet_access
-  if (p.vehicle_controls !== undefined) security.vehicle_controls = p.vehicle_controls
-  if (p.view_only !== undefined) security.view_only = p.view_only
+  if (p.ultra_secure != null) security.ultra_secure = p.ultra_secure
+  if (p.internet_access != null) security.internet_access = p.internet_access
+  if (p.vehicle_controls != null) security.vehicle_controls = p.vehicle_controls
+  if (p.view_only != null) security.view_only = p.view_only
   return { ok: mockSecurity() }
 }
 

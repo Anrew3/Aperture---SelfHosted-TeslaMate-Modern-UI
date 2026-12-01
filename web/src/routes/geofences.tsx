@@ -30,8 +30,10 @@ import { ViewOnlyNote, useViewOnly } from '@/components/common/ViewOnly'
 
 export const Route = createFileRoute('/geofences')({ component: GeofencesPage })
 
-interface Draft extends GeofenceInput {
+interface Draft extends Omit<GeofenceInput, 'id' | 'cost_per_unit' | 'session_fee'> {
   id?: number
+  cost_per_unit: number | null
+  session_fee: number | null
   pricing: PricingMode
   schedule: RateSchedule
   /** the tariff as loaded (to know what saving changes) */
