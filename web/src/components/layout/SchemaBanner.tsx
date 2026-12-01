@@ -30,7 +30,7 @@ export function SchemaBanner() {
   const r = useSettings().data?.teslamate_schema
   if (r?.status !== 'mismatch') return null
   return (
-    <div role="status" className="sticky top-[52px] z-20 bg-elev px-5 py-3 text-center text-sm">
+    <div role="status" className="bg-elev px-5 py-3 text-center text-sm">
       <span className="text-fg">TeslaMate’s database has changed.</span>{' '}
       <span className="text-muted">{featureList(r.affected)} may not load until Aperture is updated.</span>{' '}
       <Link to="/settings/$section" params={{ section: 'about' }} className="inline-flex items-center gap-0.5 font-medium text-link hover:underline">

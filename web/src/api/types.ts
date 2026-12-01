@@ -23,7 +23,36 @@ export type RangeRequestQuery = NonNullable<operations['range_predict']['paramet
 // Mirrors docs/API.md exactly. Do not diverge — change the contract first.
 export type ISO = string
 
-export type Health = Schemas['Health']
+/** docs/API.md `DataSource`: TeslaMate's Postgres + MQTT (default) or a mirror of a TeslaMateApi (e.g. MyTeslaMate). */
+export type DataSource = 'teslamate' | 'teslamateapi'
+
+/**
+ * `source` is optional here until `pnpm gen:api` picks it up from the backend; read it as
+ * `health.source ?? 'teslamate'` (an older backend has no mirror mode).
+ */
+export type Health = Schemas['Health'] & { source?: DataSource }
+
+/** GET /api/v1/mirror (docs/API.md "Data source: TeslaMateApi mirror"). In "teslamate" mode only `source` is meaningful. */
+export interface MirrorStatus {
+  source: DataSource
+  /** TeslaMateApi host, e.g. "demo.api.myteslamate.com"; never the token */
+  host: string | null
+  auth: 'basic' | 'bearer' | null
+  token_last4: string | null
+  /** result of the last request; null before the first */
+  reachable: boolean | null
+  /** e.g. Ultra Secure Mode blocks an external host */
+  blocked_reason: string | null
+  syncing: boolean
+  last_sync_at: ISO | null
+  last_success_at: ISO | null
+  last_error: string | null
+  /** last successful /status poll */
+  live_polled_at: ISO | null
+  counts: { cars: number; drives: number; drives_with_path: number; charges: number; charges_with_curve: number; updates: number }
+  /** every finished drive/charge has its detail */
+  backfill_complete: boolean
+}
 
 /** docs/NETWORK.md: what Aperture may contact right now. */
 export interface EgressStatus {

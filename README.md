@@ -55,6 +55,8 @@ create the read-only DB role from [`deploy/sql/aperture-role.sql`](deploy/sql/ap
 
 Prefer fewer moving parts? [`deploy/basic/`](deploy/basic/README.md) is one container plus Tailscale, with less isolation.
 
+No TeslaMate of your own (e.g. MyTeslaMate)? Aperture can mirror a TeslaMateApi instead: [docs/MIRROR.md](docs/MIRROR.md).
+
 ## Configuration and security
 
 - **Access:** Tailscale, Pangolin or Cloudflare Tunnel; no host ports are published. See [docs/ACCESS.md](docs/ACCESS.md).

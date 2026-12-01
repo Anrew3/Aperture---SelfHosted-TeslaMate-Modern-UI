@@ -2,7 +2,7 @@ import { isSsoMode, session } from '@/lib/session'
 import { withBase } from '@/lib/base'
 import type { SecuritySettings, SecurityPatch,
   ApiErrorBody, AuthMode, Bucket, Car, CarSummary, ChargeDetail, ChargeStats, ChargeSummary, DriveDetail, DriveStats,
-  DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
+  DeparturePlan, DeparturePlanInput, SmartCharge, SmartChargePatch, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, MirrorStatus, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
@@ -174,6 +174,9 @@ export const api = {
   testDcfc: () => request<DcfcTestResult>('/integrations/dcfc/test', { method: 'POST' }),
   dcfcStatus: () => request<DcfcStatus>('/integrations/dcfc/status'),
   syncDcfc: () => request<DcfcStatus>('/integrations/dcfc/sync', { method: 'POST' }),
+  // ---- Data source: TeslaMateApi mirror. Sync: 202 MirrorStatus, 409 busy while a run is active, 404 in "teslamate" mode.
+  mirror: () => request<MirrorStatus>('/mirror'),
+  syncMirror: () => request<MirrorStatus>('/mirror/sync', { method: 'POST' }),
   // ---- Tesla Fleet connection (optional)
   teslaFleet: () => request<TeslaFleetSettings>('/integrations/tesla'),
   updateTeslaFleet: (body: TeslaFleetSettingsInput) => request<TeslaFleetSettings>('/integrations/tesla', { method: 'PUT', body }),

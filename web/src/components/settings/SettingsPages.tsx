@@ -27,6 +27,7 @@ import { ParkingSection } from './ParkingSection'
 import { PrivacySection } from './PrivacySection'
 import { VehicleSection } from './VehicleSection'
 import { TeslaFleetSection } from './TeslaFleetSection'
+import { DataSourceSection } from './DataSourceSection'
 import { AdvancedRow, BlockedPill, NavRow, SaveState, SettingsGroup, SettingsRow } from './ios'
 
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CHF', 'NOK', 'SEK', 'DKK', 'PLN', 'CAD', 'AUD', 'NZD', 'JPY', 'CNY', 'KRW', 'INR', 'BRL', 'MXN', 'ZAR']
@@ -290,6 +291,8 @@ function Page({ id, advanced }: { id: SectionId; advanced: boolean }) {
       return <PrivacySection advanced={advanced} />
     case 'remote':
       return <RemotePage />
+    case 'source':
+      return <DataSourceSection />
     case 'tesla':
       return <TeslaFleetSection part={part} />
     case 'about':
@@ -505,7 +508,13 @@ function AboutPage() {
               <span className={cn('text-[15px]', d?.status === 'ok' ? 'text-ok' : 'text-warn')}>{d ? (d.status === 'ok' ? 'All systems normal' : 'Degraded') : '—'}</span>
             </SettingsRow>
             <SettingsRow label="Database">{d ? ok(d.db) : null}</SettingsRow>
-            <SettingsRow label="MQTT">{d ? ok(d.mqtt) : null}</SettingsRow>
+            {d?.source === 'teslamateapi' ? (
+              <SettingsRow label="MQTT">
+                <span className="text-[15px] text-muted">Not used (TeslaMateApi mirror)</span>
+              </SettingsRow>
+            ) : (
+              <SettingsRow label="MQTT">{d ? ok(d.mqtt) : null}</SettingsRow>
+            )}
             <SettingsRow sid="about.schema" label="TeslaMate schema">
               <span className="font-mono text-[13px] text-muted">{d?.teslamate_schema_version ?? '—'}</span>
               {d?.teslamate_schema === 'mismatch' ? <span className="ml-2 text-[15px] text-warn">Changed</span> : null}

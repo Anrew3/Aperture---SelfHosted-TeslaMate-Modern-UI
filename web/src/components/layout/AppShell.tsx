@@ -9,6 +9,7 @@ import { CommandPalette } from './CommandPalette'
 import { AskProvider } from '@/components/ai/ask-context'
 import { AskButton, AskSheet } from '@/components/ai/AskSheet'
 import { SchemaBanner } from './SchemaBanner'
+import { MirrorBanner } from './MirrorBanner'
 import { SessionBanner } from './SessionBanner'
 import { UserMenu } from './UserMenu'
 import { UltraSecureShield } from '@/components/settings/SettingsPages'
@@ -62,8 +63,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <SessionBanner />
-      <SchemaBanner />
+      {/* One sticky stack under the top bar, so ribbons never overlap; a hairline between two. */}
+      <div data-banners className="sticky top-[52px] z-20 empty:hidden [&>*+*]:border-t [&>*+*]:border-line">
+        <SessionBanner />
+        <SchemaBanner />
+        <MirrorBanner />
+      </div>
 
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-5 pb-28 pt-8 md:pb-20 md:pt-12">{children}</main>
 
