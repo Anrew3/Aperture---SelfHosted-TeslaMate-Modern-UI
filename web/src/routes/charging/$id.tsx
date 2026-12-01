@@ -59,7 +59,7 @@ function ChargeBody({ c, units }: { c: ChargeDetail; units: Units }) {
   const option = useMemo(() => curveOption(c.samples, t), [c.samples, t])
   return (
     <>
-      <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+      <div className="grid gap-5 lg:grid-cols-[1fr_360px] lg:items-start">
         <section className="grid grid-cols-2 gap-5 md:grid-cols-3">
           <StatTile label="Energy added" icon={<BatteryCharging />} value={c.energy_added_kwh} format={(v) => num(v, 1)} unit="kWh" glow="var(--charge)" sub={c.energy_used_kwh != null ? `${fmt.kwh(c.energy_used_kwh)} drawn` : undefined} />
           <StatTile label="Charger efficiency" icon={<Percent />} value={c.charger_efficiency != null ? c.charger_efficiency * 100 : null} format={(v) => `${num(v)}%`} />

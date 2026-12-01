@@ -59,7 +59,7 @@ export function SuggestionTile({ c, currency }: { c: ChargeSummary; currency: st
       <CardHeader
         eyebrow="Recommended price"
         title={money(s?.cost ?? c.price_suggestion!.cost, DCFC_CURRENCY)}
-        subtitle={s ? `${rateLabel(s.rate, s.unit)}${s.session_fee ? ` + ${money(s.session_fee, DCFC_CURRENCY)} session fee` : ''}` : undefined}
+        subtitle={s ? `${rateLabel(s.rate, s.unit)}${s.session_fee ? ` + ${money(s.session_fee, DCFC_CURRENCY)} fee` : ''}` : undefined}
         action={<Badge tone={status === 'pending' ? 'accent' : status === 'rejected' || status === 'undone' ? 'neutral' : 'ok'}>{statusLabel(status)}</Badge>}
       />
       <CardBody className="flex flex-1 flex-col gap-4">

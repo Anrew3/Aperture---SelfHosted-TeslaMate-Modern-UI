@@ -57,7 +57,7 @@ export function DcfcSection() {
   }
 
   return (
-    <Card data-reveal>
+    <Card data-reveal data-dcfc id="dcfc">
       <CardHeader
         eyebrow="Integrations"
         title="Charging prices · DCFC Tracker"
