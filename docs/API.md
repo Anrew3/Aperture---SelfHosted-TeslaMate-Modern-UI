@@ -250,7 +250,8 @@ interface ChargeStats {
 //   1. tesla_bill present                                                  → "tesla"           source "tesla_bill"
 //   2. kind "dc" and (fast_charger_brand = "Tesla" (any case) or fast_charger_type starts with "Tesla") → "tesla"  "teslamate"
 //   3. price_suggestion present (any status) with a network                → known key, else slug  "dcfc"
-//   4. a known network's pattern in the geofence name, else the DCFC station name (never the street address;
+//   4. a known network's pattern in the geofence name, else the DCFC station name, else (DC only) TeslaMate's
+//      fast_charger_brand (never the street address;
 //      "tesla"/"supercharger" count only for DC sessions)                  → known key       "name"
 //   5. kind "dc" → "other_dc"; kind "ac" and the geofence name contains the word "home" → "home"; other AC → "other_ac"  "kind"
 // Known keys and names (patterns are case-insensitive substrings of the same words; "bp pulse"/"bppulse", "flying j"/"pilot"):

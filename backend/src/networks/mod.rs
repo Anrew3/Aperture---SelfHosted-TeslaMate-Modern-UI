@@ -149,8 +149,12 @@ pub fn classify(c: &ChargeSummary) -> Option<NetworkRef> {
             return Some(NetworkRef { key, name, source: NetworkSource::Dcfc });
         }
     }
-    // 4. A known name in the geofence name, else in the DCFC station name (never the address).
-    let names = [c.place.geofence_name.as_deref(), c.price_suggestion.as_ref().map(|s| s.station_name.as_str())];
+    // 4. A known name in the geofence name, else the DCFC station name, else TeslaMate's charger brand (never the address).
+    let names = [
+        c.place.geofence_name.as_deref(),
+        c.price_suggestion.as_ref().map(|s| s.station_name.as_str()),
+        c.fast_charger_brand.as_deref().filter(|_| dc),
+    ];
     if let Some(k) = names.into_iter().flatten().find_map(|n| match_known(n, dc)) {
         return Some(known_ref(k, NetworkSource::Name));
     }
@@ -332,6 +336,16 @@ pub(crate) mod tests {
         assert_eq!(key(&c), k("pilot_flying_j", NetworkSource::Name));
         let c = with_geofence(charge(1, Some("dc")), "BPpulse Demo");
         assert_eq!(key(&c), k("bp_pulse", NetworkSource::Name));
+        // TeslaMate's charger brand, last and DC only.
+        let mut c = charge(1, Some("dc"));
+        c.fast_charger_brand = Some("Electrify America".into());
+        assert_eq!(key(&c), k("electrify_america", NetworkSource::Name));
+        let mut c = with_geofence(charge(1, Some("dc")), "EVgo Demo Lot");
+        c.fast_charger_brand = Some("Electrify America".into());
+        assert_eq!(key(&c), k("evgo", NetworkSource::Name));
+        let mut c = charge(1, Some("dc"));
+        c.fast_charger_brand = Some("<invalid>".into());
+        assert_eq!(key(&c), k("other_dc", NetworkSource::Kind));
     }
 
     #[test]
