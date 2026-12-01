@@ -1276,3 +1276,160 @@ export interface RecallList {
   items: Recall[]
   error: string | null
 }
+
+// ---- "Can I make it?" range predictor (offline, from the user's own TeslaMate data)
+export type PlaceHitKind = 'geofence' | 'address'
+export interface PlaceHit {
+  kind: PlaceHitKind
+  id: number
+  label: string
+  latitude: number
+  longitude: number
+  visits: number
+}
+/** % SoC; p10 = pessimistic (high consumption), p90 = optimistic */
+export interface SocBand {
+  p10: number
+  p50: number
+  p90: number
+}
+export type RangeVerdict = 'yes' | 'tight' | 'charge_first' | 'stop_needed'
+export interface PastCharger {
+  name: string
+  geofence_id: number | null
+  latitude: number
+  longitude: number
+  sessions: number
+  last_used: ISO
+  max_power_kw: number | null
+  along_km: number
+  off_route_km: number
+}
+export interface RangePrediction {
+  car_id: number
+  origin: { latitude: number; longitude: number; label: string | null; source: 'live' | 'last_drive' | 'input' }
+  destination: { latitude: number; longitude: number; label: string | null }
+  route: {
+    source: 'past_drive' | 'estimate'
+    distance_km: number
+    straight_km: number
+    detour_factor: number | null
+    drive_id: number | null
+    matched_drives: number
+    reversed: boolean
+    ascent_m: number | null
+    descent_m: number | null
+    elevation_source: 'past_drive' | 'endpoints' | null
+    speed_kmh: number
+    duration_min: number
+  }
+  round_trip: boolean
+  start_soc: number
+  start_soc_source: 'live' | 'input'
+  outside_temp_c: number | null
+  temp_source: 'live' | 'input' | 'history' | null
+  reserve_pct: number
+  model: {
+    base_wh_km: number
+    speed_band_kmh: number | null
+    temp_band_c: number | null
+    base_source: 'history' | 'car_efficiency' | 'default'
+    climate_kw: number
+    climate_kwh: number
+    elevation_kwh: number
+    regen_fraction: number
+    regen_source: 'learned' | 'default'
+    mass_kg: number
+    capacity_kwh: number
+    capacity_source: 'estimate' | 'vehicle_profile' | 'default'
+    spread: [number, number]
+    samples: number
+  }
+  energy_kwh: { p10: number; p50: number; p90: number }
+  arrival: SocBand
+  return: SocBand | null
+  verdict: RangeVerdict
+  headline: string
+  min_departure_soc: number
+  chargers: PastCharger[]
+  notes: string[]
+}
+/** Destination: exactly one of lat+lon, geofence_id, address_id, drive_id. */
+export interface RangeRequestQuery {
+  lat?: number
+  lon?: number
+  label?: string
+  geofence_id?: number
+  address_id?: number
+  drive_id?: number
+  origin_lat?: number
+  origin_lon?: number
+  start_soc?: number
+  temp_c?: number
+  round_trip?: boolean
+  reserve_pct?: number
+  climate?: boolean
+  detour?: number
+}
+
+// ---- Parking history
+export interface ParkingStay {
+  start: ISO
+  end: ISO | null
+  hours: number
+  drive_id: number
+  next_drive_id: number | null
+  place: Place
+  latitude: number
+  longitude: number
+  start_soc: number | null
+  end_soc: number | null
+  soc_lost: number | null
+  charged: boolean
+  charged_kwh: number | null
+  outside_temp: number | null
+  awake_pct: number | null
+  sentry_likely: boolean | null
+}
+export interface ParkingCell {
+  h3: string
+  hours: number
+  stays: number
+}
+export interface ParkingHeatmap {
+  resolution: number
+  cells: ParkingCell[]
+  max_hours: number
+  total_hours: number
+  stays: number
+  hidden_stays: number
+  bounds: [number, number, number, number] | null
+}
+export interface ParkingSpot {
+  key: string
+  label: string
+  geofence_id: number | null
+  latitude: number
+  longitude: number
+  stays: number
+  total_hours: number
+  avg_hours: number
+  last_parked: ISO
+  soc_lost_per_day: number | null
+}
+export interface FindMyCar {
+  car_id: number
+  parked: boolean
+  state: string | null
+  latitude: number | null
+  longitude: number | null
+  place: Place | null
+  since: ISO | null
+  hours: number | null
+  battery_level: number | null
+  source: 'live' | 'last_drive'
+}
+export interface ParkingSettings {
+  hidden_geofence_ids: number[]
+  min_stay_minutes: number
+}

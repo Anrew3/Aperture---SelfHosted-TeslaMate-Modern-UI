@@ -580,6 +580,91 @@ interface RecallList {
   fetched_at: ISO | null; items: Recall[] /* newest first */; error: string | null;
 }
 
+// ---- "Can I make it?" range predictor (backend/src/range/). Offline: computed only from the user's own TeslaMate
+// data (drives, elevation of drive endpoints, charges, addresses, geofences, live state). No routing/geocoding API.
+type PlaceHitKind = "geofence" | "address";
+interface PlaceHit {
+  kind: PlaceHitKind; id: number /* geofence id | address id */; label: string;
+  latitude: number; longitude: number; visits: number /* drives of this car ending there */;
+}
+interface SocBand { p10: number; p50: number; p90: number } // % SoC; p10 = pessimistic (high consumption), p90 = optimistic
+type RangeVerdict = "yes" | "tight" | "charge_first" | "stop_needed";
+interface PastCharger {
+  name: string /* geofence name, else address */; geofence_id: number | null; latitude: number; longitude: number;
+  sessions: number; last_used: ISO; max_power_kw: number | null;
+  along_km: number /* from the origin along the straight line */; off_route_km: number;
+}
+interface RangePrediction {
+  car_id: number;
+  origin: { latitude: number; longitude: number; label: string | null; source: "live" | "last_drive" | "input" };
+  destination: { latitude: number; longitude: number; label: string | null };
+  route: {
+    source: "past_drive" | "estimate";
+    distance_km: number /* one way */; straight_km: number;
+    detour_factor: number | null /* estimate only (default 1.25) */;
+    drive_id: number | null /* best matching past drive */; matched_drives: number; reversed: boolean /* matched the return direction */;
+    ascent_m: number | null; descent_m: number | null /* one way */;
+    elevation_source: "past_drive" | "endpoints" | null /* endpoints: net Δ between known drive-endpoint elevations */;
+    speed_kmh: number /* assumed average speed */; duration_min: number /* one way */;
+  };
+  round_trip: boolean;
+  start_soc: number; start_soc_source: "live" | "input";
+  outside_temp_c: number | null; temp_source: "live" | "input" | "history" | null;
+  reserve_pct: number;
+  model: {
+    base_wh_km: number /* speed band × temperature band, climate- and elevation-adjusted */;
+    speed_band_kmh: number | null; temp_band_c: number | null;
+    base_source: "history" | "car_efficiency" | "default";
+    climate_kw: number; climate_kwh: number /* whole trip */;
+    elevation_kwh: number /* whole trip, net: ascent − regen fraction × descent */;
+    regen_fraction: number; regen_source: "learned" | "default";
+    mass_kg: number; capacity_kwh: number; capacity_source: "estimate" | "vehicle_profile" | "default" /* charging-history estimate, else the spec table */;
+    spread: [number, number] /* P10/P90 ratio of actual to predicted drive energy */; samples: number /* drives used */;
+  };
+  energy_kwh: { p10: number; p50: number; p90: number } /* whole trip (both legs when round_trip); p90 = most energy */;
+  arrival: SocBand /* at the destination */;
+  return: SocBand | null /* back at the origin (round_trip) */;
+  verdict: RangeVerdict; headline: string /* "Yes, with ~34% left" | "Charge to 80% first" | … */;
+  min_departure_soc: number /* % needed so the pessimistic case still ends ≥ reserve; may exceed 100 */;
+  chargers: PastCharger[] /* DC chargers used before near the route; only for long trips (≥ 150 km) or verdict ≠ yes; ≤ 5 */;
+  notes: string[];
+}
+
+// ---- Parking history (backend/src/parking/). Stays are derived from drives: end of a drive → start of the next.
+interface ParkingStay {
+  start: ISO /* end of the arriving drive */; end: ISO | null /* start of the next drive; null = still parked */;
+  hours: number; drive_id: number /* arriving drive */; next_drive_id: number | null;
+  place: Place; latitude: number; longitude: number;
+  start_soc: number | null; end_soc: number | null /* at the next drive's start */;
+  soc_lost: number | null /* drain: start − end + SoC added by charges during the stay */;
+  charged: boolean; charged_kwh: number | null;
+  outside_temp: number | null /* mean of the arriving and departing drives' outside_temp_avg */;
+  awake_pct: number | null /* share of the stay not asleep per TeslaMate `states` */;
+  sentry_likely: boolean | null /* heuristic: ≥ 2 h, not charging, awake ≥ 50 % (TeslaMate does not log Sentry Mode) */;
+}
+interface ParkingCell { h3: string; hours: number; stays: number }
+interface ParkingHeatmap {
+  resolution: number; cells: ParkingCell[]; max_hours: number; total_hours: number; stays: number;
+  hidden_stays: number /* left out because they are inside a hidden geofence */;
+  bounds: [number, number, number, number] | null;
+}
+interface ParkingSpot {
+  key: string /* "g:<geofence_id>" | "h:<h3 res 10>" */; label: string; geofence_id: number | null;
+  latitude: number; longitude: number; stays: number; total_hours: number; avg_hours: number; last_parked: ISO;
+  soc_lost_per_day: number | null;
+}
+interface FindMyCar {
+  car_id: number; parked: boolean /* false while driving */; state: string | null;
+  latitude: number | null; longitude: number | null; place: Place | null;
+  since: ISO | null /* parked since (end of the last drive) */; hours: number | null;
+  battery_level: number | null; source: "live" | "last_drive";
+}
+interface ParkingSettings {                // aperture.settings key `parking`
+  hidden_geofence_ids: number[];          // ≤ 50; stays inside these geofences are left out of the heat map and spots
+  min_stay_minutes: number;               // 0..240, default 5: shorter stops are not stays
+}
+// PUT body: Partial<ParkingSettings>.
+
 // ---- Notifications (opt-in egress, PLAN.md §5c)
 type NotifyEvent = "charge_complete" | "plugged_not_charging" | "unplugged_below" | "sentry_triggered" | "update_available"
   | "smart_charge_failed" /* smart-charging automation gave up (car control builds only; the UI hides it otherwise) */;
@@ -775,6 +860,14 @@ interface CommandLogEntry {
 | GET | `/api/v1/cars/:id/vehicle/recalls` | `RecallList` | `enabled: false, items: []` while `nhtsa_recalls` is off; else NHTSA by make/model/year, cached 24 h |
 | GET | `/api/v1/vehicle/settings` | `VehicleSettings` | |
 | PUT | `/api/v1/vehicle/settings` | `VehicleSettings` | body `Partial<VehicleSettings>`; updates the egress guard immediately |
+| GET | `/api/v1/cars/:id/places/search` | `PlaceHit[]` | `q` (≤ 100 chars; empty = most visited); geofences + TeslaMate `addresses` this car drove to; ≤ 10, local only |
+| GET | `/api/v1/cars/:id/range` | `RangePrediction` | destination: exactly one of `lat`+`lon` (+ optional `label`), `geofence_id`, `address_id`, `drive_id` (its end point); optional `origin_lat`+`origin_lon`, `start_soc` (1..100), `temp_c` (−40..55), `round_trip` (bool), `reserve_pct` (0..50, default 10), `climate` (bool, default true), `detour` (1.0..2.0, default 1.25) |
+| GET | `/api/v1/cars/:id/parking/stays` | `{ items: ParkingStay[] }` | `from,to` (stays overlapping the window), `limit` (default 100, ≤ 500); newest first. "Where was I parked on <date>": pass the local day as `from`/`to` |
+| GET | `/api/v1/cars/:id/parking/heatmap` | `ParkingHeatmap` | `from,to,resolution (6..11, default 9)`; hours parked per H3 cell, hidden geofences left out |
+| GET | `/api/v1/cars/:id/parking/spots` | `{ items: ParkingSpot[] }` | `from,to,limit` (default 10, ≤ 50); by total time, hidden geofences left out |
+| GET | `/api/v1/cars/:id/parking/now` | `FindMyCar` | "Find my car": live position, else the last drive's end |
+| GET | `/api/v1/parking/settings` | `ParkingSettings` | |
+| PUT | `/api/v1/parking/settings` | `ParkingSettings` | body `Partial<ParkingSettings>`; 400 on out-of-range values, 422 on unknown fields |
 | GET | `/api/v1/integrations/notifications` | `NotificationSettings` | never contains the URL path or token |
 | PUT | `/api/v1/integrations/notifications` | `NotificationSettings` | URL/token → `$APERTURE_STATE_DIR/secrets.env`; 400 `bad_request` (invalid URL) / `egress_blocked` (not on the private network), 409 `state_not_writable` / `set_via_env` |
 | POST | `/api/v1/integrations/notifications/test` | `NotificationTestResult` | sends one test message; 400 `notify_not_configured`, 502 `notify_failed` |
@@ -871,7 +964,7 @@ interface CommandLogEntry {
     `list_dcfc_suggestions`, `compare_periods`, `explain_drive_efficiency`, `get_smart_charge_plan`, and the insights `get_battery_health`,
     `get_vampire_drain`, `get_energy_breakdown`, `get_savings`, `get_cost_savings` (period `YYYY` | `YYYY-MM` |
     `last_30_days` | `all`), `list_trips`, `get_recap`, and the vehicle tools
-    `get_vehicle_profile` and `get_charging_advice` (decoded model info only, never the VIN). Proposal-only (they write
+    `get_vehicle_profile` and `get_charging_advice` (decoded model info only, never the VIN), and `can_i_make_it`. Proposal-only (they write
     nothing): `propose_charge_cost`, `propose_geofence` (create/update/delete), `propose_geofence_schedule` (set, enable
     or disable a geofence's time-of-use schedule; apply-only, not undoable), `accept_dcfc_suggestion`,
     `propose_departure_plan`, `propose_smart_charge_plan` (apply-only), and `propose_car_command`, which exists **only** in `car-control` builds with
@@ -897,6 +990,51 @@ user applies in the UI. See `integrations/claude-skill/aperture/README.md` for c
   bearer token stands in for the session cookie on `/mcp` only. `/mcp` is exempt from the `X-Aperture` CSRF header
   (a bearer token is never sent automatically by a browser) and rejects requests that carry a browser `Origin` header.
 
+- "Can I make it?" (`backend/src/range/`; pure model in `range/model.rs`, route heuristics in `range/route.rs`):
+  - Read-only, offline. Inputs: the car's drives (`DriveSummary`), the elevation of drive start/end positions, DC charges,
+    geofences, `addresses` and live state (MQTT, else the DB fallback). No routing, geocoding or weather API.
+  - Origin: `origin_lat/lon`, else the live position, else the last drive's end. Start SoC: `start_soc`, else live
+    `battery_level` (400 `no_soc` when unknown). Outside temperature: `temp_c`, else live `outside_temp`, else the median
+    `outside_temp_avg` of the last 10 drives.
+  - Route match: past drives (≥ 1 km) whose start is within `r` of the origin and end within `r` of the destination,
+    `r = clamp(5 % of the straight-line distance, 0.5, 3) km`; the reverse direction also matches (ascent/descent swapped).
+    Best = smallest summed endpoint offset, ties → newest. Distance = median of the matches; ascent/descent from the best
+    match that has them. Otherwise distance = straight line × `detour` (default 1.25), `route.source = "estimate"`, and
+    the net elevation is the difference between the drive-endpoint elevations nearest (≤ 1 km) to origin and destination.
+  - Speed: median average speed of the matches, else 35 km/h (< 10 km), 55 km/h (< 40 km), 90 km/h.
+  - Climate power (kW) at outside temperature `t`: `min(4, 0.12 × max(0, 18 − t) + 0.08 × max(0, t − 24))` while driving
+    (`climate=false` → 0).
+  - Elevation (kWh): `mass × 9.81 × ascent / 0.9 / 3.6e6` (drivetrain) minus `regen_fraction × mass × 9.81 × descent / 3.6e6`.
+    Mass by `cars.model`, else the vehicle profile's VIN model code: 3 1850, Y 2050, S 2200, X 2450, Cybertruck 3100 kg (else 2000) + 80 kg driver. `regen_fraction` is learned by least squares
+    from drives with ≥ 30 m descent (≥ 5 drives, clamped 0..0.9), else 0.6.
+  - Base Wh/km: each drive's energy is first adjusted by removing its climate (at `outside_temp_avg`) and elevation
+    energy; then speed bands (10 km/h by average speed) and temperature bands (5 °C) are distance-weighted:
+    `base = speed_band × temp_band / overall` (a band needs ≥ 10 km of drives, else the nearest band with data, else
+    overall). No usable drives: `cars.efficiency` × 1000 × 1.1, else the vehicle profile's `rated_wh_km` × 1.1, else 160 Wh/km.
+  - Energy (one leg) = `base × km / 1000 + climate_kw × hours + elevation_kwh`; a return leg swaps ascent/descent.
+    Spread: distance-weighted P10/P90 of `actual / predicted` over drives ≥ 5 km (≥ 8 drives, clamped to
+    [0.6, 1] and [1, 1.6]), else [0.9, 1.15]. SoC uses `Car.battery_capacity_kwh` (charging-history estimate), else the vehicle profile's nominal `usable_kwh`, else 75 kWh.
+  - Verdict: `yes` when the pessimistic final SoC (P10; back at the origin when round trip) is ≥ `reserve_pct`;
+    `tight` when only P50 is; `charge_first` when `min_departure_soc ≤ 100`; else `stop_needed`. Headlines:
+    "Yes, with ~N% left", "Probably, with ~N% left", "Charge to M% first" (M = min_departure_soc rounded up to 5 %),
+    "Needs a charging stop". `min_departure_soc = ceil(reserve + P90 energy / capacity × 100)`.
+  - Chargers: DC sessions grouped by geofence (else 0.005° grid), within `clamp(35 % of the distance, 20, 80)` km of the straight line from
+    origin to destination, ordered by `along_km`.
+  - Ion tool `can_i_make_it(car_id, destination, start_soc, outside_temp_c, round_trip, reserve_pct)`: destination is
+    a geofence name, part of a past address, or `"lat,lon"`; the result passes through the privacy scrubber.
+- Parking history (`backend/src/parking/`):
+  - Stays come from consecutive drives of the car (`drives` only, no `positions` scan): `start` = the drive's `end_date`,
+    `end` = the next drive's `start_date` (the last stay is open: `end: null`, hours up to now). Stays shorter than
+    `min_stay_minutes` are dropped. Location = the arriving drive's end position and `Place`.
+  - `soc_lost` = arriving end SoC − next start SoC + Σ (end − start SoC) of charges that start inside the stay.
+    `awake_pct` from `states` like Insights' vampire drain; `sentry_likely` is a heuristic only.
+  - Heat map: hours per H3 cell of the stay location (open stays count up to now). Spots group by geofence, else by the
+    H3 resolution-10 cell; label = geofence name, else the most common address.
+  - Privacy: stays whose geofence (or position inside the fence's radius) is in `hidden_geofence_ids` are left out of
+    the heat map and spots (`hidden_stays` counts them); the stay list and Find my car still show them.
+  - "Walking directions" is a link built **in the browser** (`https://maps.apple.com/?daddr=<lat>,<lon>&dirflg=w`, or
+    Google Maps `https://www.google.com/maps/dir/?api=1&destination=<lat>,<lon>&travelmode=walking`) that the user's
+    device opens in an external app. The backend never contacts either; the UI says it opens an external app.
 - Insights (PLAN.md §5c):
   - Read-only, computed in Rust from `drives`, `charging_processes`, `charges` (last sample per session via the
     `(charging_process_id, date)` index), `states` and, for a trip path only, `positions` by `drive_id` (indexed, streamed,

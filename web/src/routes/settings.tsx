@@ -20,6 +20,7 @@ import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 import { DcfcSection } from '@/components/settings/DcfcSection'
 import { CarControlSection } from '@/components/settings/CarControlSection'
 import { InsightsSection } from '@/components/settings/InsightsSection'
+import { ParkingSection } from '@/components/settings/ParkingSection'
 import { NotificationsSection } from '@/components/settings/NotificationsSection'
 import { IonSection } from '@/components/settings/IonSection'
 import { McpSection } from '@/components/settings/McpSection'
@@ -193,6 +194,7 @@ function SettingsPage() {
       <McpSection />
       <VehicleSection />
       <InsightsSection />
+      <ParkingSection />
       <NotificationsSection />
       <DcfcSection />
 

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { BatteryCharging, Car as CarIcon, ChevronRight, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
+import { BatteryCharging, Car as CarIcon, ChevronRight, MapPin, Route as RouteIcon, Wifi, WifiOff } from 'lucide-react'
 import { useCarControl, useCarSummary, useSavings } from '@/api/queries'
 import { SavingsTiles } from '@/components/insights/SavingsTiles'
 import { comparedWith } from '@/lib/fuel'
@@ -18,6 +18,7 @@ import { TimeToGoCard } from '@/components/dashboard/TimeToGo'
 import { ChargingCard, TpmsCard, VehicleStatusCard } from '@/components/dashboard/Panels'
 import { MiniMap } from '@/components/dashboard/MiniMap'
 import { ControlsTile } from '@/components/control/ControlsCard'
+import { RangeLauncher } from '@/components/range/RangeSheet'
 import { carSub } from '@/components/layout/CarSelector'
 import { dateTime, duration, fmt, money, num, placeName, relative } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, preferredRangeKm, temperature, tempLabel, type Units } from '@/lib/units'
@@ -102,6 +103,21 @@ function Dashboard() {
             ) : null}
           </div>
         )}
+      </section>
+
+      {/* Can I make it? + Find my car */}
+      <section className="grid grid-cols-1 gap-5 md:grid-cols-[1.4fr_1fr] [&>*]:min-w-0" data-reveal>
+        <RangeLauncher />
+        <Link to="/parking" className="group flex items-center gap-4 rounded-xl bg-elev px-5 py-4 transition-colors duration-[250ms] hover:bg-elev-hover" data-testid="find-my-car-link">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-fg">
+            <MapPin className="size-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[17px] font-semibold">Find my car</span>
+            <span className="block truncate text-sm text-muted">{s?.state === 'driving' ? 'Driving now' : s?.geofence ? `Parked at ${s.geofence}` : 'Where it’s parked, and parking history'}</span>
+          </span>
+          <ChevronRight className="size-4 text-subtle" />
+        </Link>
       </section>
 
       {/* Map + Time to go */}

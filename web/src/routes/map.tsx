@@ -1,13 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { H3HexagonLayer } from '@deck.gl/geo-layers'
+import { LineLayer, ScatterplotLayer } from '@deck.gl/layers'
 import type { PickingInfo } from '@deck.gl/core'
-import { Box, Check, Hexagon, ListFilter, Loader2, X } from 'lucide-react'
+import { Box, Check, Hexagon, ListFilter, Loader2, Navigation, X } from 'lucide-react'
 import { useDrivesInfinite, useHeatmap, useMapConfig, useSettings } from '@/api/queries'
-import type { HeatCell, HeatMetric } from '@/api/types'
+import type { HeatCell, HeatMetric, RangePrediction } from '@/api/types'
 import { useApp } from '@/hooks/app'
 import { gsap, useGSAP, useReducedMotion } from '@/hooks/useMotion'
 import { MapView } from '@/components/map/MapView'
+import { MapTabs } from '@/components/map/MapTabs'
+import { RAMP_CSS, ramp } from '@/components/map/ramp'
+import { RangePlanner, type RangeDest } from '@/components/range/RangePlanner'
 import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { PresetTabs } from '@/components/common/RangeControls'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -22,23 +26,6 @@ import { cn, presetRange, type RangePreset } from '@/lib/utils'
 
 export const Route = createFileRoute('/map')({ component: HeatMapPage })
 
-/** Sequential single-hue ramp (low → high): pale blue → UniFi blue → deep navy. */
-const RAMP: [number, number, number][] = [
-  [191, 219, 254],
-  [96, 165, 250],
-  [0, 111, 255],
-  [29, 78, 216],
-  [23, 37, 84],
-]
-function ramp(t: number): [number, number, number] {
-  const x = Math.max(0, Math.min(1, t)) * (RAMP.length - 1)
-  const i = Math.min(RAMP.length - 2, Math.floor(x))
-  const k = x - i
-  const a = RAMP[i]
-  const b = RAMP[i + 1]
-  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k].map(Math.round) as [number, number, number]
-}
-const RAMP_CSS = `linear-gradient(90deg, ${RAMP.map((c) => `rgb(${c.join(',')})`).join(',')})`
 
 function HeatMapPage() {
   const { carId, units } = useApp()
@@ -51,6 +38,10 @@ function HeatMapPage() {
   const [driveIds, setDriveIds] = useState<number[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [extruded, setExtruded] = useState(false)
+  // "Can I make it?" panel: a map click drops the destination.
+  const [rangeOpen, setRangeOpen] = useState(false)
+  const [rangeDest, setRangeDest] = useState<RangeDest | null>(null)
+  const [rangeResult, setRangeResult] = useState<RangePrediction | null>(null)
   const range = useMemo(() => presetRange(preset), [preset])
   const res = resolution ?? settings.data?.app.heatmap_default_resolution ?? 9
   const [debouncedRes, setDebouncedRes] = useState(res)
@@ -86,6 +77,16 @@ function HeatMapPage() {
     return vals[Math.floor(vals.length * 0.97)] || max || 1
   }, [hm, valueOf, max])
 
+  const rangeLayers = useMemo(() => {
+    if (!rangeOpen || !rangeResult) return []
+    const o: [number, number] = [rangeResult.origin.longitude, rangeResult.origin.latitude]
+    const d: [number, number] = [rangeResult.destination.longitude, rangeResult.destination.latitude]
+    return [
+      new LineLayer({ id: 'range-line', data: [{ o, d }], getSourcePosition: (x: { o: [number, number] }) => x.o, getTargetPosition: (x: { d: [number, number] }) => x.d, getColor: [0, 113, 227, 200], getWidth: 3, widthUnits: 'pixels' }),
+      new ScatterplotLayer({ id: 'range-pts', data: [o, d], getPosition: (x: [number, number]) => x, getRadius: 7, radiusUnits: 'pixels', getFillColor: (x: [number, number]) => (x === d ? [0, 113, 227, 255] : [255, 255, 255, 255]), getLineColor: [0, 113, 227, 255], lineWidthMinPixels: 3, stroked: true }),
+    ]
+  }, [rangeOpen, rangeResult])
+
   const layers = useMemo(() => {
     if (!hm) return []
     return [
@@ -108,8 +109,9 @@ function HeatMapPage() {
         material: { ambient: 0.6, diffuse: 0.5, shininess: 20 },
         updateTriggers: { getFillColor: [progress, metric, scaleMax], getElevation: [progress, metric, scaleMax] },
       }),
+      ...rangeLayers,
     ]
-  }, [hm, progress, extruded, metric, scaleMax, valueOf])
+  }, [hm, progress, extruded, metric, scaleMax, valueOf, rangeLayers])
 
   const getTooltip = useCallback(
     (info: PickingInfo) => {
@@ -131,9 +133,31 @@ function HeatMapPage() {
 
   return (
     <div ref={holder} className="space-y-8">
-      <PageHeader title="Energy Map" subtitle="Where your car spends its energy." />
+      <PageHeader
+        title="Energy Map"
+        subtitle="Where your car spends its energy."
+        actions={
+          <>
+            <MapTabs value="energy" />
+            <Button variant={rangeOpen ? 'secondary' : 'default'} onClick={() => setRangeOpen((o) => !o)} aria-pressed={rangeOpen}>
+              <Navigation /> Can I make it?
+            </Button>
+          </>
+        }
+      />
       <div className="relative h-[68vh] min-h-[460px] overflow-hidden rounded-xl bg-elev" data-reveal>
-        <MapView className="absolute inset-0" layers={layers} getTooltip={getTooltip} fitTo={hm?.bounds ?? null} pitch={extruded ? 45 : 0} fitPadding={60} showNoTilesHint={false}>
+        <MapView
+          className="absolute inset-0"
+          layers={layers}
+          getTooltip={getTooltip}
+          fitTo={hm?.bounds ?? null}
+          pitch={extruded ? 45 : 0}
+          fitPadding={60}
+          showNoTilesHint={false}
+          onClick={(e) => {
+            if (rangeOpen) setRangeDest({ kind: 'point', lat: e.lngLat.lat, lon: e.lngLat.lng, label: null })
+          }}
+        >
           {/* Controls panel */}
           <div className="absolute left-3 right-14 top-3 z-10 max-w-md space-y-3 rounded-[20px] bg-popover p-4 shadow-pop md:right-auto md:w-[380px]">
             <div className="flex items-center justify-between gap-2">
@@ -187,6 +211,19 @@ function HeatMapPage() {
             </div>
             {noTiles ? <div className="mt-1.5 text-[10px] text-subtle">No basemap configured</div> : null}
           </div>
+
+          {rangeOpen ? (
+            <div className="absolute inset-x-3 bottom-3 z-20 max-h-[70%] overflow-y-auto rounded-[20px] bg-popover p-5 shadow-pop md:inset-x-auto md:bottom-auto md:right-16 md:top-3 md:max-h-[calc(100%-1.5rem)] md:w-[400px]" data-testid="range-panel">
+              <div className="mb-4 flex items-center gap-2">
+                <Navigation className="size-4 text-accent" />
+                <div className="flex-1 text-[17px] font-semibold">Can I make it?</div>
+                <button type="button" onClick={() => setRangeOpen(false)} className="grid size-7 place-items-center rounded-full bg-sunken text-muted hover:text-fg" aria-label="Close">
+                  <X className="size-4" />
+                </button>
+              </div>
+              <RangePlanner dest={rangeDest} onDest={setRangeDest} pickOnMap onResult={setRangeResult} />
+            </div>
+          ) : null}
 
           {q.isError ? (
             <div className="absolute inset-x-3 top-1/3 z-10 mx-auto max-w-sm rounded-[20px] bg-popover shadow-pop">

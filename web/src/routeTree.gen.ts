@@ -14,6 +14,7 @@ import { Route as GeofencesRouteImport } from './routes/geofences'
 import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
+import { Route as ParkingRouteImport } from './routes/parking'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ChargingIndexRouteImport } from './routes/charging/index'
 import { Route as ChargingIdRouteImport } from './routes/charging/$id'
@@ -50,6 +51,11 @@ const LoginRoute = LoginRouteImport.update({
 const MapRoute = MapRouteImport.update({
   id: '/map',
   path: '/map',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ParkingRoute = ParkingRouteImport.update({
+  id: '/parking',
+  path: '/parking',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -119,6 +125,7 @@ export interface FileRoutesByFullPath {
   '/insights': typeof InsightsRouteWithChildren
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
+  '/parking': typeof ParkingRoute
   '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
@@ -137,6 +144,7 @@ export interface FileRoutesByTo {
   '/geofences': typeof GeofencesRoute
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
+  '/parking': typeof ParkingRoute
   '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
@@ -157,6 +165,7 @@ export interface FileRoutesById {
   '/insights': typeof InsightsRouteWithChildren
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
+  '/parking': typeof ParkingRoute
   '/settings': typeof SettingsRoute
   '/charging/$id': typeof ChargingIdRoute
   '/drives/$id': typeof DrivesIdRoute
@@ -178,6 +187,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/login'
     | '/map'
+    | '/parking'
     | '/settings'
     | '/charging/$id'
     | '/drives/$id'
@@ -196,6 +206,7 @@ export interface FileRouteTypes {
     | '/geofences'
     | '/login'
     | '/map'
+    | '/parking'
     | '/settings'
     | '/charging/$id'
     | '/drives/$id'
@@ -215,6 +226,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/login'
     | '/map'
+    | '/parking'
     | '/settings'
     | '/charging/$id'
     | '/drives/$id'
@@ -235,6 +247,7 @@ export interface RootRouteChildren {
   InsightsRoute: typeof InsightsRouteWithChildren
   LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
+  ParkingRoute: typeof ParkingRoute
   SettingsRoute: typeof SettingsRoute
   ChargingIdRoute: typeof ChargingIdRoute
   DrivesIdRoute: typeof DrivesIdRoute
@@ -277,6 +290,13 @@ declare module '@tanstack/react-router' {
       path: '/map'
       fullPath: '/map'
       preLoaderRoute: typeof MapRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/parking': {
+      id: '/parking'
+      path: '/parking'
+      fullPath: '/parking'
+      preLoaderRoute: typeof ParkingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -396,6 +416,7 @@ const rootRouteChildren: RootRouteChildren = {
   InsightsRoute: InsightsRouteWithChildren,
   LoginRoute: LoginRoute,
   MapRoute: MapRoute,
+  ParkingRoute: ParkingRoute,
   SettingsRoute: SettingsRoute,
   ChargingIdRoute: ChargingIdRoute,
   DrivesIdRoute: DrivesIdRoute,

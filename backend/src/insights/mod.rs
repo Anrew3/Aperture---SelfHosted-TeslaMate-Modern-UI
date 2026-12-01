@@ -68,7 +68,7 @@ async fn charges_in(pool: &PgPool, rk: RangeKind, car_id: i64, w: Window) -> Res
 }
 
 /// TeslaMate `states` rows overlapping `[from, to]`.
-async fn states_between(pool: &PgPool, car_id: i64, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<StateSpan>, sqlx::Error> {
+pub(crate) async fn states_between(pool: &PgPool, car_id: i64, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<StateSpan>, sqlx::Error> {
     let rows: Vec<(bool, chrono::NaiveDateTime, Option<chrono::NaiveDateTime>)> = sqlx::query_as(
         "SELECT state::text = 'asleep', start_date, end_date FROM states \
          WHERE car_id = $1 AND start_date < $3 AND (end_date IS NULL OR end_date > $2) ORDER BY start_date",

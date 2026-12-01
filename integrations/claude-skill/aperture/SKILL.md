@@ -72,8 +72,17 @@ Aperture (in the Ion chat sheet or wherever the proposal is shown).
 5. End with 2–3 concrete, practical suggestions (preconditioning while plugged in, speed, tyre pressure
    from `get_live_state`, departure plan). A departure plan can be proposed with `propose_departure_plan`.
 
+## Workflow: "Can I make it?"
+
+1. `can_i_make_it` with the destination (a geofence name, part of a past address, or `"lat,lon"`), and
+   `round_trip: true` when the owner asks about getting back.
+2. Lead with `headline`, then the arrival SoC band (`arrival.p10`–`arrival.p90`) and `min_departure_soc`.
+   Say whether the distance came from a past drive or is an estimate (`route.source`).
+3. For long trips, mention the DC chargers in `chargers` (ones the owner has used before). Everything is
+   computed offline from the owner's own history: no traffic, weather forecast or routing service.
+
 ## Other useful tools
 
 `get_live_state`, `list_cars`, `get_battery_health`, `list_trips`, `get_recap`, `get_savings`,
 `get_vehicle_profile` (model, year, specs, warranty; never the VIN) and `get_charging_advice`
-(LFP vs NCA/NMC charge limits, slow DC sessions).
+(LFP vs NCA/NMC charge limits, slow DC sessions), `can_i_make_it`.

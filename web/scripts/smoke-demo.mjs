@@ -14,7 +14,7 @@ const VIEWPORTS = [
 ]
 const ROUTES = [
   '', 'drives', 'drives/:drive', 'charging', 'charging/:charge', 'map', 'geofences',
-  'insights', 'insights/energy', 'insights/trips', 'insights/trips/:trip', 'insights/wrapped', 'insights/report', 'settings',
+  'parking', 'insights', 'insights/energy', 'insights/trips', 'insights/trips/:trip', 'insights/wrapped', 'insights/report', 'settings',
 ]
 
 function orca(args, { page } = {}) {
