@@ -7,6 +7,7 @@ import type {
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
   BatteryHealth, EnergyBreakdown, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
   TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
+  TripDetail, TripSummary, VampireDrain, VehicleReport, VehicleSettings, RecallList,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
@@ -213,4 +214,10 @@ export const api = {
   updateNotifications: (body: NotificationSettingsInput) =>
     request<NotificationSettings>('/integrations/notifications', { method: 'PUT', body }),
   testNotifications: () => request<NotificationTestResult>('/integrations/notifications/test', { method: 'POST' }),
+  // ---- Vehicle profile
+  vehicle: (id: number) => request<VehicleReport>(`/cars/${id}/vehicle`),
+  updateVehicle: (id: number, body: { delivery_date: string | null }) => request<VehicleReport>(`/cars/${id}/vehicle`, { method: 'PUT', body }),
+  recalls: (id: number) => request<RecallList>(`/cars/${id}/vehicle/recalls`),
+  vehicleSettings: () => request<VehicleSettings>('/vehicle/settings'),
+  updateVehicleSettings: (s: Partial<VehicleSettings>) => request<VehicleSettings>('/vehicle/settings', { method: 'PUT', body: s }),
 }

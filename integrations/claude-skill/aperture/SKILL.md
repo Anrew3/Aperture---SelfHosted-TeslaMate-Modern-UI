@@ -74,4 +74,6 @@ Aperture (in the Ion chat sheet or wherever the proposal is shown).
 
 ## Other useful tools
 
-`get_live_state`, `list_cars`, `get_battery_health`, `list_trips`, `get_recap`, `get_savings`.
+`get_live_state`, `list_cars`, `get_battery_health`, `list_trips`, `get_recap`, `get_savings`,
+`get_vehicle_profile` (model, year, specs, warranty; never the VIN) and `get_charging_advice`
+(LFP vs NCA/NMC charge limits, slow DC sessions).

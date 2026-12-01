@@ -46,6 +46,7 @@ export interface Car {
   name: string | null
   model: string | null
   trim_badging: string | null
+  /** masked: "***********" + the last 6 characters */
   vin: string | null
   efficiency: number | null
   exterior_color: string | null
@@ -582,6 +583,10 @@ export interface BatteryHealth {
   baseline_range_at_100_km: number | null
   current_capacity_kwh: number | null
   current_range_at_100_km: number | null
+  /** usable capacity when new, from the vehicle spec table */
+  nominal_capacity_kwh: number | null
+  /** what health_pct compares against */
+  basis: 'nominal' | 'estimate'
   health_pct: number | null
   degradation_pct: number | null
   months: BatteryMonth[]
@@ -907,3 +912,191 @@ export type AiChatEvent =
       usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }
     }
   | { type: 'error'; code: string; message: string }
+
+// ---- Vehicle profile (offline VIN decode + spec table; NHTSA opt-in)
+export type Chemistry = 'lfp' | 'nca' | 'nmc' | 'unknown'
+export type Confidence = 'exact' | 'approx'
+export interface VinCode {
+  code: string
+  /** "unknown" when not in the reviewed table */
+  label: string
+  known: boolean
+}
+export interface VinDecode {
+  valid_format: boolean
+  check_digit_ok: boolean
+  manufacturer: VinCode
+  region: string | null
+  model: VinCode
+  body: VinCode
+  restraints: VinCode
+  battery: VinCode
+  chemistry_hint: Chemistry
+  drive_unit: VinCode
+  motors: number | null
+  model_year: number | null
+  plant: VinCode
+}
+export interface Warranty {
+  years: number
+  /** null = unlimited */
+  km: number | null
+  min_retention_pct: number | null
+}
+export interface WheelSpec {
+  wheel_type: string
+  diameter_in: number | null
+  tyre_front: string | null
+  tyre_rear: string | null
+  confidence: Confidence
+}
+export interface VehicleSpec {
+  id: string
+  label: string
+  usable_kwh: number
+  chemistry: Chemistry
+  epa_range_km: number | null
+  rated_wh_km: number | null
+  peak_dc_kw: number | null
+  battery_warranty: Warranty
+  drive_unit_warranty: Warranty
+  confidence: Confidence
+  sources: string[]
+  matched_on: string[]
+}
+export interface NhtsaCheck {
+  field: 'model' | 'model_year' | 'plant'
+  offline: string | null
+  nhtsa: string | null
+  agree: boolean | null
+}
+export interface NhtsaDecode {
+  fetched_at: ISO
+  make: string | null
+  model: string | null
+  model_year: number | null
+  series: string | null
+  trim: string | null
+  body_class: string | null
+  drive_type: string | null
+  plant_city: string | null
+  plant_country: string | null
+  electrification_level: string | null
+  battery_type: string | null
+  battery_kwh: number | null
+  error_code: string | null
+  cross_check: NhtsaCheck[]
+  filled: string[]
+}
+export interface VehicleProfile {
+  car_id: number
+  name: string | null
+  vin_masked: string | null
+  model_name: string | null
+  model_year: number | null
+  factory: string | null
+  drive_unit: string | null
+  battery: string | null
+  chemistry: Chemistry
+  chemistry_source: 'vin' | 'spec' | 'nhtsa' | null
+  vehicle_class: 'sedan' | 'suv' | 'pickup' | 'roadster' | 'truck' | null
+  trim_badging: string | null
+  marketing_name: string | null
+  wheel_type: string | null
+  decode: VinDecode | null
+  spec: VehicleSpec | null
+  wheels: WheelSpec | null
+  nhtsa: NhtsaDecode | null
+}
+export interface ChargeAdvice {
+  chemistry: Chemistry
+  daily_limit_pct: number
+  weekly_full: boolean
+  headline: string
+  detail: string
+}
+export interface SlowSession {
+  charge_id: number
+  start_date: ISO
+  place_name: string | null
+  geofence_id: number | null
+  fast_charger_brand: string | null
+  start_battery_level: number | null
+  power_max_kw: number
+  ratio_pct: number
+}
+export interface ChargingCurveCheck {
+  rated_peak_kw: number | null
+  threshold_pct: number
+  min_start_soc: number
+  sessions: number
+  median_peak_kw: number | null
+  median_ratio_pct: number | null
+  slow: SlowSession[]
+  slow_count: number
+}
+export interface EfficiencyCheck {
+  rated_wh_km: number | null
+  real_wh_km: number | null
+  ratio_pct: number | null
+  distance_km: number
+}
+export interface WarrantyItem {
+  years: number
+  km: number | null
+  /** YYYY-MM-DD */
+  ends_on: string
+  days_left: number
+  km_left: number | null
+  active: boolean
+}
+export interface WarrantyStatus {
+  delivery_date: string
+  delivery_source: 'override' | 'teslamate'
+  odometer_km: number | null
+  battery: WarrantyItem
+  drive_unit: WarrantyItem
+}
+export interface VehicleSettings {
+  /** sends the VIN to vpic.nhtsa.dot.gov */
+  nhtsa_vin_decode: boolean
+  /** sends make + model + year to api.nhtsa.gov */
+  nhtsa_recalls: boolean
+}
+export interface VehicleReport {
+  profile: VehicleProfile
+  advice: ChargeAdvice
+  charging_curve: ChargingCurveCheck
+  efficiency: EfficiencyCheck
+  warranty: WarrantyStatus | null
+  battery: {
+    nominal_capacity_kwh: number | null
+    current_capacity_kwh: number | null
+    health_pct: number | null
+    degradation_pct: number | null
+    basis: 'nominal' | 'estimate'
+  }
+  delivery_override: string | null
+  settings: VehicleSettings
+  nhtsa_error: string | null
+}
+export interface Recall {
+  campaign: string
+  report_date: string | null
+  component: string | null
+  summary: string | null
+  consequence: string | null
+  remedy: string | null
+  park_it: boolean
+  park_outside: boolean
+  ota: boolean | null
+}
+export interface RecallList {
+  enabled: boolean
+  make: 'TESLA'
+  model: string | null
+  model_year: number | null
+  fetched_at: ISO | null
+  items: Recall[]
+  error: string | null
+}

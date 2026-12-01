@@ -16,6 +16,7 @@ pub struct Car {
     pub name: Option<String>,
     pub model: Option<String>,
     pub trim_badging: Option<String>,
+    /// Masked: `vehicle::vin::mask` (the full VIN is never returned).
     pub vin: Option<String>,
     pub efficiency: Option<f64>,
     pub exterior_color: Option<String>,
@@ -41,7 +42,8 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Car>, sqlx::Error> {
             name: r.try_get("name")?,
             model: r.try_get("model")?,
             trim_badging: r.try_get("trim_badging")?,
-            vin: r.try_get("vin")?,
+            // Never return the full VIN (docs/API.md).
+            vin: r.try_get::<Option<String>, _>("vin")?.map(|v| crate::vehicle::vin::mask(&v)),
             efficiency: r.try_get("efficiency")?,
             exterior_color: r.try_get("exterior_color")?,
             wheel_type: r.try_get("wheel_type")?,

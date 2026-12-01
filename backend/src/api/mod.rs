@@ -13,6 +13,7 @@ mod insights;
 mod misc;
 mod notify;
 mod stream;
+mod vehicle;
 
 use axum::{
     Json, Router,
@@ -160,6 +161,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/cars/{id}/insights/recap", get(insights::recap))
         .route("/api/v1/cars/{id}/trips", get(insights::trips))
         .route("/api/v1/trips/{id}", get(insights::trip))
+        .route("/api/v1/cars/{id}/vehicle", get(vehicle::report).put(vehicle::put))
+        .route("/api/v1/cars/{id}/vehicle/recalls", get(vehicle::recalls))
+        .route("/api/v1/vehicle/settings", get(vehicle::get_settings).put(vehicle::put_settings))
         .route("/api/v1/integrations/notifications", get(notify::get_settings).put(notify::put_settings))
         .route("/api/v1/integrations/notifications/test", post(notify::test))
         .route("/api/v1/stream", get(stream::stream));

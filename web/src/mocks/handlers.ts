@@ -12,6 +12,7 @@ import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import { mockCarControl } from './control'
 import { insightHandlers } from './insights'
+import { vehicleHandlers } from './vehicle'
 import {
   car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
   haversineKm, liveStateAt, odometerKm, priceSuggestions, refreshGeofenceStats, settings, TICK_MS,
@@ -890,5 +891,6 @@ export const handlers = [
   }),
 
   ...insightHandlers,
+  ...vehicleHandlers,
   ...aiHandlers,
 ]

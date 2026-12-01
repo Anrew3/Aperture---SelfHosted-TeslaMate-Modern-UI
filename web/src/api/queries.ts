@@ -3,7 +3,7 @@ import { session } from '@/lib/session'
 import { api, type RangeQuery } from './client'
 import type {
   AppSettings, Bucket, CarCommandName, CommandParams, DcfcSettingsInput, DeparturePlanInput, GeofenceInput, HeatMetric, InsightSettings,
-  NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule,
+  NotificationSettingsInput, Geofence, GeofenceTariff, RateSchedule, VehicleSettings,
 } from './types'
 import type { AiProposal, AiSettingsInput } from './types'
 
@@ -37,6 +37,9 @@ export const qk = {
   trips: (id: number, q: object) => ['car', id, 'trips', q] as const,
   trip: (id: number) => ['trip', id] as const,
   notifications: ['notifications'] as const,
+  vehicle: (id: number) => ['car', id, 'vehicle'] as const,
+  recalls: (id: number) => ['car', id, 'vehicle', 'recalls'] as const,
+  vehicleSettings: ['vehicle-settings'] as const,
   ai: ['ai'] as const,
   aiConversations: ['ai', 'conversations'] as const,
   aiConversation: (id: string) => ['ai', 'conversation', id] as const,
@@ -332,4 +335,32 @@ export function useCreateMcpClient() {
 export function useRevokeMcpClient() {
   const qc = useQueryClient()
   return useMutation({ mutationFn: (id: string) => api.revokeMcpClient(id), onSuccess: () => qc.invalidateQueries({ queryKey: qk.mcpClients }) })
+}
+
+// ---------------------------------------------------------------- Vehicle profile
+export const useVehicle = (id: number | undefined) =>
+  useQuery({ queryKey: qk.vehicle(id ?? 0), queryFn: () => api.vehicle(id!), enabled: id != null, staleTime: 5 * 60_000 })
+export const useRecalls = (id: number | undefined, enabled = true) =>
+  useQuery({ queryKey: qk.recalls(id ?? 0), queryFn: () => api.recalls(id!), enabled: id != null && enabled, staleTime: 30 * 60_000 })
+export const useVehicleSettings = () => useQuery({ queryKey: qk.vehicleSettings, queryFn: api.vehicleSettings })
+export function useUpdateVehicleSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (s: Partial<VehicleSettings>) => api.updateVehicleSettings(s),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.vehicleSettings, data)
+      qc.invalidateQueries({ queryKey: ['car'] })
+      qc.invalidateQueries({ queryKey: qk.health })
+    },
+  })
+}
+export function useUpdateVehicle(id: number | undefined) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (delivery_date: string | null) => api.updateVehicle(id!, { delivery_date }),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.vehicle(id ?? 0), data)
+      qc.invalidateQueries({ queryKey: qk.battery(id ?? 0) })
+    },
+  })
 }

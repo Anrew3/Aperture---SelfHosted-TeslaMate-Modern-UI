@@ -22,6 +22,7 @@ import { Route as DrivesIdRouteImport } from './routes/drives/$id'
 import { Route as InsightsIndexRouteImport } from './routes/insights/index'
 import { Route as InsightsEnergyRouteImport } from './routes/insights/energy'
 import { Route as InsightsReportRouteImport } from './routes/insights/report'
+import { Route as InsightsVehicleRouteImport } from './routes/insights/vehicle'
 import { Route as InsightsWrappedRouteImport } from './routes/insights/wrapped'
 import { Route as InsightsTripsIndexRouteImport } from './routes/insights/trips/index'
 import { Route as InsightsTripsIdRouteImport } from './routes/insights/trips/$id'
@@ -91,6 +92,11 @@ const InsightsReportRoute = InsightsReportRouteImport.update({
   path: '/report',
   getParentRoute: () => InsightsRoute,
 } as any)
+const InsightsVehicleRoute = InsightsVehicleRouteImport.update({
+  id: '/vehicle',
+  path: '/vehicle',
+  getParentRoute: () => InsightsRoute,
+} as any)
 const InsightsWrappedRoute = InsightsWrappedRouteImport.update({
   id: '/wrapped',
   path: '/wrapped',
@@ -118,6 +124,7 @@ export interface FileRoutesByFullPath {
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
   '/insights/report': typeof InsightsReportRoute
+  '/insights/vehicle': typeof InsightsVehicleRoute
   '/insights/wrapped': typeof InsightsWrappedRoute
   '/charging/': typeof ChargingIndexRoute
   '/drives/': typeof DrivesIndexRoute
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
   '/insights/report': typeof InsightsReportRoute
+  '/insights/vehicle': typeof InsightsVehicleRoute
   '/insights/wrapped': typeof InsightsWrappedRoute
   '/charging': typeof ChargingIndexRoute
   '/drives': typeof DrivesIndexRoute
@@ -154,6 +162,7 @@ export interface FileRoutesById {
   '/drives/$id': typeof DrivesIdRoute
   '/insights/energy': typeof InsightsEnergyRoute
   '/insights/report': typeof InsightsReportRoute
+  '/insights/vehicle': typeof InsightsVehicleRoute
   '/insights/wrapped': typeof InsightsWrappedRoute
   '/charging/': typeof ChargingIndexRoute
   '/drives/': typeof DrivesIndexRoute
@@ -174,6 +183,7 @@ export interface FileRouteTypes {
     | '/drives/$id'
     | '/insights/energy'
     | '/insights/report'
+    | '/insights/vehicle'
     | '/insights/wrapped'
     | '/charging/'
     | '/drives/'
@@ -191,6 +201,7 @@ export interface FileRouteTypes {
     | '/drives/$id'
     | '/insights/energy'
     | '/insights/report'
+    | '/insights/vehicle'
     | '/insights/wrapped'
     | '/charging'
     | '/drives'
@@ -209,6 +220,7 @@ export interface FileRouteTypes {
     | '/drives/$id'
     | '/insights/energy'
     | '/insights/report'
+    | '/insights/vehicle'
     | '/insights/wrapped'
     | '/charging/'
     | '/drives/'
@@ -323,6 +335,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InsightsReportRouteImport
       parentRoute: typeof InsightsRoute
     }
+    '/insights/vehicle': {
+      id: '/insights/vehicle'
+      path: '/vehicle'
+      fullPath: '/insights/vehicle'
+      preLoaderRoute: typeof InsightsVehicleRouteImport
+      parentRoute: typeof InsightsRoute
+    }
     '/insights/wrapped': {
       id: '/insights/wrapped'
       path: '/wrapped'
@@ -350,6 +369,7 @@ declare module '@tanstack/react-router' {
 interface InsightsRouteChildren {
   InsightsEnergyRoute: typeof InsightsEnergyRoute
   InsightsReportRoute: typeof InsightsReportRoute
+  InsightsVehicleRoute: typeof InsightsVehicleRoute
   InsightsWrappedRoute: typeof InsightsWrappedRoute
   InsightsIndexRoute: typeof InsightsIndexRoute
   InsightsTripsIdRoute: typeof InsightsTripsIdRoute
@@ -359,6 +379,7 @@ interface InsightsRouteChildren {
 const InsightsRouteChildren: InsightsRouteChildren = {
   InsightsEnergyRoute: InsightsEnergyRoute,
   InsightsReportRoute: InsightsReportRoute,
+  InsightsVehicleRoute: InsightsVehicleRoute,
   InsightsWrappedRoute: InsightsWrappedRoute,
   InsightsIndexRoute: InsightsIndexRoute,
   InsightsTripsIdRoute: InsightsTripsIdRoute,

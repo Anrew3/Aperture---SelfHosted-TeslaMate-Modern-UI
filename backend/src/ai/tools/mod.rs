@@ -49,6 +49,7 @@ mod insights;
 mod propose;
 mod read;
 mod schedules;
+mod vehicle;
 
 pub use propose::{geofence_fields, plan_fields};
 
@@ -204,6 +205,9 @@ impl Registry {
         for t in insights::all() {
             r.register(t);
         }
+        for t in vehicle::all() {
+            r.register(t);
+        }
         for t in propose::all() {
             r.register(t);
         }
@@ -342,6 +346,7 @@ mod tests {
             "propose_charge_cost", "propose_departure_plan", "propose_geofence", "search_charges", "search_drives",
             "get_battery_health", "get_vampire_drain", "get_energy_breakdown", "get_savings", "list_trips", "get_recap",
             "get_geofence_schedules", "propose_geofence_schedule",
+            "get_vehicle_profile", "get_charging_advice",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }
