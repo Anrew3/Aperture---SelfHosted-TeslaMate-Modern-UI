@@ -1,0 +1,75 @@
+name: ci
+# Builds and tests everything on every PR and push to main: backend (default read-only
+# build and the car-control build, with integration tests against a throwaway Postgres),
+# and the web app (typecheck, lint, unit tests, production + demo builds).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend (${{ matrix.features || 'default' }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        features: ["", "car-control"]
+    env:
+      CARGO_TERM_COLOR: always
+      FEATURES: ${{ matrix.features }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+          key: ${{ matrix.features }}
+      - name: Start throwaway Postgres with fixtures
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          export PGBIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
+          scripts/test-db.sh up | tee /tmp/db.env
+          grep '^TEST_DATABASE_URL=' /tmp/db.env >> "$GITHUB_ENV"
+      - name: Clippy
+        working-directory: backend
+        run: cargo clippy --locked --all-targets ${FEATURES:+--features "$FEATURES"} -- -D warnings
+      - name: Tests
+        working-directory: backend
+        run: cargo test --locked ${FEATURES:+--features "$FEATURES"}
+      - name: Stop Postgres
+        if: always()
+        working-directory: backend
+        run: PGBIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" scripts/test-db.sh down
+
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm build:demo
