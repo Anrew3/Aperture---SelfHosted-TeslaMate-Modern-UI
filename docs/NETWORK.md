@@ -105,3 +105,11 @@ enforce the policy even against a modified or compromised container, use the har
 
 The proxy's source and example allowlist are covered by `security/egress.lock` (`proxy-file` lines), and its
 example allowlist must stay a subset of the allowlist in `egress.rs`; `scripts/check-egress-lock.sh` checks both.
+
+## Ultra Secure Mode
+`APERTURE_ULTRA_SECURE=on` puts Aperture in **Ultra Secure Mode** for the life of the process:
+- **No internet access.** Every external purpose is blocked (DCFC Tracker, AI providers, NHTSA, EIA, ECB). The one exception is Cloudflare Access signing keys in `cloudflare_access` mode, because without them nobody could sign in.
+- **No vehicle controls.** Car control is disabled before any TeslaMateApi variable is read, whatever `APERTURE_CAR_CONTROL` says and whichever image you run.
+- **It can't be turned off from Settings.** `/api/v1/health` reports `egress.internet_access=false` and `egress.ultra_secure_locked=true`, and the startup log says so.
+
+Internal services (TeslaMate DB/MQTT, ntfy, a local AI model) keep working. Without the env var, Settings can switch internet access off at runtime (`egress::set_internet_access`).

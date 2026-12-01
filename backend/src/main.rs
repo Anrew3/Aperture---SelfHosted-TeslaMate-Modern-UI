@@ -17,6 +17,10 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cfg = Config::from_env()?;
+    // Ultra Secure Mode (APERTURE_ULTRA_SECURE=on): internet off and locked, controls off.
+    if aperture::egress::init_ultra_secure_from_env() {
+        tracing::warn!("Ultra Secure Mode is on (APERTURE_ULTRA_SECURE): no vehicle controls, no internet access");
+    }
     // Refuse to start if the compiled-in allowlist does not match the build fingerprint.
     let fingerprint = aperture::egress::verify_fingerprint()?;
     tracing::info!("egress policy fingerprint: {fingerprint}");

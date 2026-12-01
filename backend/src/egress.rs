@@ -273,7 +273,63 @@ pub fn public_data_enabled(p: Purpose) -> bool {
     public_data_bit(p).is_some_and(|bit| PUBLIC_DATA_ENABLED.load(std::sync::atomic::Ordering::SeqCst) & bit != 0)
 }
 
+// ------------------------------------------------ Ultra Secure Mode
+
+/// Internet access for external purposes (true until Ultra Secure Mode turns it off).
+static INTERNET_ACCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Set when `APERTURE_ULTRA_SECURE=on`: internet access is forced off and can't be re-enabled
+/// from settings for the life of the process.
+static ULTRA_SECURE_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Reads `APERTURE_ULTRA_SECURE` once at startup. `on`/`1`/`true` forces Ultra Secure Mode:
+/// internet access off and locked. Returns whether the lock is active.
+pub fn init_ultra_secure_from_env() -> bool {
+    let on = std::env::var("APERTURE_ULTRA_SECURE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if on {
+        ULTRA_SECURE_LOCKED.store(true, std::sync::atomic::Ordering::SeqCst);
+        INTERNET_ACCESS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    on
+}
+
+/// Turns internet access for external purposes on or off (the settings switch). Ignored
+/// (stays off) while Ultra Secure Mode is locked by the environment. Returns the new state.
+pub fn set_internet_access(enabled: bool) -> bool {
+    if ULTRA_SECURE_LOCKED.load(std::sync::atomic::Ordering::SeqCst) {
+        INTERNET_ACCESS.store(false, std::sync::atomic::Ordering::SeqCst);
+        return false;
+    }
+    INTERNET_ACCESS.store(enabled, std::sync::atomic::Ordering::SeqCst);
+    enabled
+}
+
+/// Whether external purposes may currently reach the internet.
+pub fn internet_access() -> bool {
+    INTERNET_ACCESS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether Ultra Secure Mode is forced by `APERTURE_ULTRA_SECURE`.
+pub fn ultra_secure_locked() -> bool {
+    ULTRA_SECURE_LOCKED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Cloudflare Access signing keys stay reachable when internet access is off: without
+/// them nobody can sign in in `cloudflare_access` mode. Everything else external is blocked.
+fn check_internet_access(purpose: Purpose) -> Result<(), EgressError> {
+    internet_check(purpose, internet_access())
+}
+
+fn internet_check(purpose: Purpose, internet: bool) -> Result<(), EgressError> {
+    if purpose.is_external() && purpose != Purpose::CloudflareJwks && !internet {
+        return Err(blocked(purpose, "internet access is off (Ultra Secure Mode)".to_string()));
+    }
+    Ok(())
+}
+
 fn check_ai_selected(purpose: Purpose) -> Result<(), EgressError> {
+    check_internet_access(purpose)?;
     if public_data_bit(purpose).is_some() && !public_data_enabled(purpose) {
         return Err(blocked(purpose, format!("{} is not enabled in settings", purpose.as_str())));
     }
@@ -936,6 +992,11 @@ pub struct EgressStatus {
     pub ai_provider: Option<&'static str>,
     /// The selected AI provider's host (`local` for the internal provider).
     pub ai_host: Option<&'static str>,
+    /// False while Ultra Secure Mode has internet access off (only Cloudflare Access
+    /// signing keys remain reachable, in that auth mode).
+    pub internet_access: bool,
+    /// True when `APERTURE_ULTRA_SECURE` forces the mode (can't be turned off in settings).
+    pub ultra_secure_locked: bool,
     /// Build fingerprint of the egress policy (compare with the release notes).
     pub fingerprint: &'static str,
 }
@@ -943,7 +1004,8 @@ pub struct EgressStatus {
 /// Active purposes: each one is listed only while its feature is enabled/configured.
 pub fn status(st: &AppState) -> EgressStatus {
     let mut external: Vec<String> = Vec::new();
-    if crate::dcfc::resolve_key(&st.cfg, &st.secrets).is_some() {
+    let net = internet_access();
+    if net && crate::dcfc::resolve_key(&st.cfg, &st.secrets).is_some() {
         external.extend(Purpose::DcfcTracker.fixed_host().map(String::from));
     }
     if let Some(cf) = &st.cf {
@@ -960,13 +1022,17 @@ pub fn status(st: &AppState) -> EgressStatus {
         internal.push(Purpose::TeslaMateApi.as_str());
     }
     for p in PUBLIC_DATA {
-        if public_data_enabled(p) {
+        if net && public_data_enabled(p) {
             external.extend(p.fixed_host().map(String::from));
         }
     }
     let ai = selected_ai_provider();
     match ai.map(Purpose::AiProvider) {
-        Some(p) if p.is_external() => external.extend(p.fixed_host().map(String::from)),
+        Some(p) if p.is_external() => {
+            if net {
+                external.extend(p.fixed_host().map(String::from));
+            }
+        }
         Some(p) => internal.push(p.as_str()),
         None => {}
     }
@@ -978,6 +1044,8 @@ pub fn status(st: &AppState) -> EgressStatus {
         ai_provider: ai.map(AiProvider::as_str),
         ai_host: ai.map(|p| p.host().unwrap_or("local")),
         fingerprint: BUILD_FINGERPRINT,
+        internet_access: net,
+        ultra_secure_locked: ultra_secure_locked(),
     }
 }
 
@@ -986,7 +1054,9 @@ pub fn log_startup(st: &AppState) {
     let s = status(st);
     let proxy = if settings().proxy.is_some() { " proxy=on" } else { "" };
     tracing::info!(
-        "egress: external=[{}] internal=[{}] ai={} tailnet={}{proxy}",
+        "egress: internet={}{} external=[{}] internal=[{}] ai={} tailnet={}{proxy}",
+        if s.internet_access { "on" } else { "off" },
+        if s.ultra_secure_locked { "(ultra-secure, locked)" } else { "" },
         s.external.join(","),
         s.internal.join(","),
         s.ai_host.unwrap_or("none"),
@@ -1157,6 +1227,19 @@ mod tests {
         assert_eq!(cloudflare_jwks("Your-Team.cloudflareaccess.com").unwrap().hosts(), ["your-team.cloudflareaccess.com"]);
         for bad in ["evil.example.com", "cloudflareaccess.com", ".cloudflareaccess.com", "x.cloudflareaccess.com.evil.example", "a/b.cloudflareaccess.com"] {
             assert!(cloudflare_jwks(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ultra_secure_blocks_external() {
+        // Pure check (the global switch is process-wide and other tests run in parallel).
+        for p in [Purpose::DcfcTracker, Purpose::EcbFx, Purpose::NhtsaVpic, Purpose::AiProvider(AiProvider::Anthropic)] {
+            assert!(internet_check(p, false).is_err(), "{} blocked", p.as_str());
+            assert!(internet_check(p, true).is_ok());
+        }
+        assert!(internet_check(Purpose::CloudflareJwks, false).is_ok(), "sign-in keys stay reachable");
+        for p in [Purpose::Notifications, Purpose::TeslaMateApi, Purpose::AiProvider(AiProvider::Local)] {
+            assert!(internet_check(p, false).is_ok(), "internal {} unaffected", p.as_str());
         }
     }
 
