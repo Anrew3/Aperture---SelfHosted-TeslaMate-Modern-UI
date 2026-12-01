@@ -186,8 +186,7 @@ pub struct SyncBody {
     request_body(content = Option<SyncBody>, content_type = "application/json"),
     responses((status = 202, description = "Started", body = fleet::Status))
 )]
-pub async fn sync(State(st): State<AppState>, body: axum::body::Bytes) -> ApiResult<impl IntoResponse> {
-    let b: SyncBody = super::optional_json(&body)?;
+pub async fn sync(State(st): State<AppState>, super::ApiOptionalJson(b): super::ApiOptionalJson<SyncBody>) -> ApiResult<impl IntoResponse> {
     let restart = b.backfill.unwrap_or(false);
     let s = FleetSettings::load(&st.kv).await;
     if !fleet::configured(&st, &s) {

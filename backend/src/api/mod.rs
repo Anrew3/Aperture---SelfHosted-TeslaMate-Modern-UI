@@ -110,6 +110,12 @@ fn invalid(r: garde::Report) -> AppError {
 
 /// An optional JSON body (empty = `T::default()`), with the same rules as [`ApiJson`]
 /// (the content type is checked by [`guard::content_type_guard`]).
+///
+/// Safe to deserialize (CodeQL `rust/unsafe-deserialization` is a false positive here):
+/// `body` is the `Bytes` extractor's output, so it is already capped by the router-wide
+/// 64 KiB `DefaultBodyLimit` (413 above it; see `tests/contract.rs`). `T` is a plain
+/// typed serde struct with `deny_unknown_fields` (no type tags, no trait objects, no code
+/// paths chosen by the input), and the result is then checked by `garde` before use.
 pub fn optional_json<T>(body: &[u8]) -> Result<T, AppError>
 where
     T: DeserializeOwned + Default + garde::Validate<Context = ()>,
@@ -120,6 +126,24 @@ where
     let v: T = serde_json::from_slice(body).map_err(|e| AppError::invalid_request(body_error(&e.to_string())))?;
     v.validate().map_err(invalid)?;
     Ok(v)
+}
+
+/// Extractor for an optional JSON body: reads the bytes under the same [`BODY_LIMIT`]
+/// (uniform 413 `payload_too_large`) and parses them with [`optional_json`].
+pub struct ApiOptionalJson<T>(pub T);
+
+impl<S: Send + Sync, T> FromRequest<S> for ApiOptionalJson<T>
+where
+    T: DeserializeOwned + Default + garde::Validate<Context = ()>,
+{
+    type Rejection = AppError;
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let body = axum::body::Bytes::from_request(req, state).await.map_err(|e| match e.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", "request body is too large"),
+            _ => AppError::invalid_request("request body could not be read"),
+        })?;
+        optional_json(&body).map(ApiOptionalJson)
+    }
 }
 
 /// Query extractor with the same rules as [`ApiJson`].

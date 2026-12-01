@@ -140,6 +140,9 @@ impl Accumulator {
             }
             "content_block_start" => {
                 let i = v["index"].as_u64().unwrap_or(0) as usize;
+                if i >= super::MAX_STREAM_BLOCKS {
+                    return Err(StreamError::Malformed("content block index out of range".into()));
+                }
                 let mut block = v["content_block"].clone();
                 let mut delta = None;
                 match block["type"].as_str() {

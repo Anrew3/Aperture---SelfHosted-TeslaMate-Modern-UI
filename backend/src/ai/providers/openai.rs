@@ -150,6 +150,9 @@ impl Accumulator {
             }
             "response.output_item.done" => {
                 let i = v["output_index"].as_u64().unwrap_or(self.items.len() as u64) as usize;
+                if i >= super::MAX_STREAM_BLOCKS {
+                    return Err(ApiError::Unavailable("malformed stream".into()));
+                }
                 self.set_item(i, v["item"].clone());
             }
             "response.completed" | "response.incomplete" | "response.failed" => {

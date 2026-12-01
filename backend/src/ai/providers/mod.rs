@@ -179,6 +179,10 @@ pub enum Delta {
     Fallback,
 }
 
+/// Upper bound on content-block / output-item indices accepted from a provider stream,
+/// so a hostile or broken upstream cannot make us allocate by index.
+pub const MAX_STREAM_BLOCKS: usize = 256;
+
 /// A finished assistant message in canonical form.
 #[derive(Debug, Clone, Default)]
 pub struct Final {

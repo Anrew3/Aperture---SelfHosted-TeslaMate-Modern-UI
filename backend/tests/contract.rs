@@ -282,6 +282,10 @@ async fn content_type_and_body_limit() {
     let big = format!(r#"{{"theme":"{}"}}"#, "x".repeat(aperture::api::BODY_LIMIT + 1));
     let (s, v) = send(&app, req(&Method::PUT, "/api/v1/settings", true, Some(&big))).await;
     assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::PAYLOAD_TOO_LARGE, Some("payload_too_large")));
+    // The optional-JSON routes (`optional_json`) read their `Bytes` under the same limit.
+    let big = format!(r#"{{"backfill":true,"x":"{}"}}"#, "x".repeat(65 * 1024));
+    let (s, v) = send(&app, req(&Method::POST, "/api/v1/integrations/tesla/sync", true, Some(&big))).await;
+    assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::PAYLOAD_TOO_LARGE, Some("payload_too_large")));
     // Bodiless POSTs still work.
     let (s, v) = send(&app, req(&Method::POST, "/api/v1/insights/fuel/sync", true, None)).await;
     assert_eq!(s, StatusCode::ACCEPTED, "{v}");
