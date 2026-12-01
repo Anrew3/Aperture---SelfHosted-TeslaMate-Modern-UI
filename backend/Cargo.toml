@@ -2,6 +2,8 @@
 name = "aperture"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"
@@ -51,11 +53,12 @@ car-control = []
 http-body-util = "0.1.5"
 rmcp = { version = "=3.11.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 # Test-only: generates throwaway RSA keys to sign Cloudflare Access test tokens.
-rsa = { version = "0.9", features = ["getrandom"] }
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+getrandom = { version = "0.4.3", features = ["sys_rng"] }
 tower = { version = "0.5", features = ["util"] }
 
 # RSA key generation is very slow unoptimised.
-[profile.dev.package.num-bigint-dig]
+[profile.dev.package.crypto-bigint]
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3

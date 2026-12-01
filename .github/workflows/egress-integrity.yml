@@ -6,7 +6,7 @@ jobs:
   egress-integrity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Fails when backend/src/egress.rs or its allowlist differs from security/egress.lock.
       - name: Check egress lock
         run: bash scripts/check-egress-lock.sh

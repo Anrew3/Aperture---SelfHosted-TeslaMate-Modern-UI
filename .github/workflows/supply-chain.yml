@@ -1,0 +1,33 @@
+name: supply-chain
+# Rust dependency policy: cargo-deny checks every Rust workspace against its deny.toml
+# (RustSec advisories, i.e. what `cargo audit` reports; licences; bans; crates.io-only sources).
+# Also runs weekly so a newly published advisory shows up without a code change.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-deny:
+    name: cargo-deny (${{ matrix.workspace }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [backend, egress-proxy]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: ${{ matrix.workspace }}/Cargo.toml
+          command: check
+          arguments: --all-features
+          rust-version: stable

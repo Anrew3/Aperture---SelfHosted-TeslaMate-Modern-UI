@@ -1,2 +1,11 @@
 minimumReleaseAgeExclude:
   - tailwind-merge@3.7.2
+
+# `pnpm audit --prod --audit-level=high` runs in CI (web job). Exceptions live here, one GHSA
+# per entry with the reason and when to remove it; see SECURITY.md ("Dependency policy").
+auditConfig:
+  ignoreGhsas:
+    # image-size ICNS infinite loop. Reached only through texture-compressor, a Node-only
+    # build helper of @loaders.gl/textures that the browser bundle never imports, and we
+    # never parse untrusted ICNS files. Remove when @loaders.gl ships image-size >= 2.0.3.
+    - GHSA-w3rx-r6r6-pgpr

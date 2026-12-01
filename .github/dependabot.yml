@@ -1,0 +1,52 @@
+# Weekly, grouped dependency updates: at most one PR per ecosystem/directory per week for
+# minor + patch bumps; major bumps arrive as their own PRs. A 7-day cooldown skips releases
+# younger than a week (same idea as pnpm's minimumReleaseAge). Security updates are not
+# delayed or grouped. GitHub Actions stay pinned by commit SHA; Dependabot bumps SHA + comment.
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directories: ["/backend", "/egress-proxy"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(cargo)"
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm   # pnpm (web/pnpm-lock.yaml)
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(web)"
+    groups:
+      web-prod-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+      web-dev-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns: ["*"]

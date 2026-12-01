@@ -1,6 +1,7 @@
 name: release
 # Builds multi-arch images natively (amd64 + arm64), pushes them to GHCR by digest,
-# merges them into tagged manifests, signs every manifest with cosign (keyless, GitHub OIDC)
+# merges them into tagged manifests, signs every manifest with cosign (keyless, GitHub OIDC),
+# attests SLSA build provenance for each manifest (actions/attest-build-provenance)
 # and publishes a GitHub release that lists the digests and the egress policy fingerprint.
 on:
   push:
@@ -31,18 +32,18 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify egress integrity lock
         run: scripts/check-egress-lock.sh
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.file }}
@@ -55,7 +56,7 @@ jobs:
         run: |
           mkdir -p /tmp/digests
           echo "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.image.name }}-${{ matrix.platform.arch }}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.image.name }}-${{ matrix.platform.arch }}
           path: /tmp/digests/*
@@ -67,21 +68,23 @@ jobs:
     permissions:
       contents: write   # create the GitHub release
       packages: write   # push manifests and signatures
-      id-token: write   # keyless cosign signing
+      id-token: write   # keyless cosign signing and attestation certificates
+      attestations: write        # SLSA build provenance attestations
+      artifact-metadata: write   # attestation storage records
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
           pattern: digest-*
           merge-multiple: true
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - name: Merge, tag and sign manifests
         id: manifests
         env:
@@ -101,7 +104,28 @@ jobs:
             digest=$(docker buildx imagetools inspect "$repo:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
             cosign sign --yes "$repo@$digest"
             echo "| \`$repo:$VERSION\` | \`$digest\` |" >> /tmp/release-digests.md
+            echo "${name//-/_}=$digest" >> "$GITHUB_OUTPUT"
           done
+      # SLSA build provenance for each multi-arch manifest, signed via Sigstore and stored both in
+      # GitHub's attestation API and next to the image in GHCR. Verify with `gh attestation verify`.
+      - name: Attest provenance (aperture)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/aperture
+          subject-digest: ${{ steps.manifests.outputs.aperture }}
+          push-to-registry: true
+      - name: Attest provenance (aperture-car-control)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/aperture-car-control
+          subject-digest: ${{ steps.manifests.outputs.aperture_car_control }}
+          push-to-registry: true
+      - name: Attest provenance (aperture-egress)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/aperture-egress
+          subject-digest: ${{ steps.manifests.outputs.aperture_egress }}
+          push-to-registry: true
       - name: Create GitHub release
         if: github.ref_type == 'tag'
         env:
@@ -131,6 +155,12 @@ jobs:
             echo "cosign verify ghcr.io/apertureev/aperture:$VERSION \\"
             echo "  --certificate-identity-regexp '^https://github.com/ApertureEV/aperture/.github/workflows/release.yml@refs/tags/v' \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            echo
+            echo "SLSA build provenance (GitHub artifact attestation):"
+            echo
+            echo '```sh'
+            echo "gh attestation verify oci://ghcr.io/apertureev/aperture:$VERSION --repo ApertureEV/aperture"
             echo '```'
           } > /tmp/notes.md
           gh release create "$GITHUB_REF_NAME" --title "Aperture $VERSION" --notes-file /tmp/notes.md --verify-tag

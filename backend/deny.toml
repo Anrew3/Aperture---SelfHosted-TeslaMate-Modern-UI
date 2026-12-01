@@ -1,0 +1,72 @@
+# cargo-deny policy (https://embarkstudios.github.io/cargo-deny/). CI runs `cargo deny check`
+# for this workspace (.github/workflows/supply-chain.yml); run it locally from this directory.
+# Every ignore or exception below carries a comment saying why and when it can go.
+
+[graph]
+# Check the graph for the targets we ship (Linux images) and develop on.
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# RustSec advisory DB, the same data `cargo audit` uses. Vulnerabilities always fail;
+# unmaintained and unsound notices fail too, and so do yanked versions.
+db-urls = ["https://github.com/rustsec/advisory-db"]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+  # chrono / chrono-tz were declared unmaintained (chronotope/chrono#1768). Not a
+  # vulnerability: there is no known flaw, only no future fixes. chrono is used across the
+  # backend and also comes in through sqlx and rmcp, so it cannot be dropped on our side alone.
+  # Remove once we migrate to jiff (or `time`) and sqlx/rmcp no longer pull chrono.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no known flaw; remove after moving to jiff" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained; no known flaw; remove after moving to jiff" },
+]
+
+[licenses]
+# Permissive licences compatible with shipping this MIT-licensed project.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0", # webpki-roots (Mozilla CA bundle data)
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+  # MPL-2.0 is file-level copyleft; linking the unmodified crate is fine for an MIT project.
+  # Pulled in by dirs-sys (sqlx -> etcetera / shellexpand -> dirs).
+  { allow = ["MPL-2.0"], crate = "option-ext" },
+]
+
+[licenses.private]
+# Our own crates are `publish = false` and MIT (see /LICENSE).
+ignore = true
+
+[bans]
+# Duplicate versions are reported but do not fail: they come from upstream crates moving at
+# different speeds (syn 2/3, windows-sys, reqwest 0.12/0.13 via rmcp, tower-http via rmcp).
+# Dependabot's grouped cargo PRs remove them as upstream catches up.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+# crates.io only: no git dependencies and no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

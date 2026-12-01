@@ -1,0 +1,47 @@
+# cargo-deny policy (https://embarkstudios.github.io/cargo-deny/). CI runs `cargo deny check`
+# for this workspace (.github/workflows/supply-chain.yml); run it locally from this directory.
+# The proxy is deliberately tiny, so this policy is strict: duplicates fail too.
+# Every ignore or exception below carries a comment saying why and when it can go.
+
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# RustSec advisory DB, the same data `cargo audit` uses.
+db-urls = ["https://github.com/rustsec/advisory-db"]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licences compatible with shipping this MIT-licensed project.
+# Only what the graph uses today; widening it is a reviewed change (CODEOWNERS).
+allow = [
+  "Apache-2.0",
+  "MIT",
+  "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Our own crate is `publish = false` and MIT.
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+# crates.io only: no git dependencies and no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
