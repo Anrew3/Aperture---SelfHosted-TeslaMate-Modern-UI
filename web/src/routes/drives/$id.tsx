@@ -14,7 +14,8 @@ import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatTile } from '@/components/dashboard/StatTile'
 import { MapView, boundsOf } from '@/components/map/MapView'
 import { powerColor } from '@/components/map/routeColors'
-import { EChart, axis, xaxis, baseOption, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { EChart, axis, xaxis, baseOption, lineSeries, tooltipCard, useChartTheme, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { compactNumber, tooltipBase } from '@/components/charts/theme'
 import { dateTime, duration, fmt, num, placeName } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, speed, speedLabel, type Units } from '@/lib/units'
 import { FSD_LEGEND, FSD_NOTE, fsdDistance, fsdRuns, pctLabel } from '@/lib/fleet'
@@ -262,55 +263,52 @@ function RouteMap({ d, fsd }: { d: DriveDetail; fsd: DriveFsd | null }) {
 
 function chartsOption(path: PathPoint[], u: Units, t: ChartTheme): EChartOption {
   const base = baseOption(t)
-  const grids = [0, 1, 2, 3].map((i) => ({ left: 48, right: 16, top: 16 + i * 128, height: 96 }))
+  const grids = [0, 1, 2, 3].map((i) => ({ left: 44, right: 12, top: 22 + i * 128, height: 92 }))
   const xs = path.map((p) => p[2])
-  const mk = (i: number, name: string, unit: string) => ({
+  const mk = (i: number, name: string) => ({
     type: 'value',
     gridIndex: i,
     name,
     nameLocation: 'end',
-    nameGap: 6,
-    nameTextStyle: { color: t.subtle, fontSize: 10, align: 'left' },
+    nameGap: 8,
     scale: true,
-    splitNumber: 3,
-    ...axis(t, { axisLabel: { color: t.subtle, fontSize: 10, formatter: `{value}` } }),
-    unit,
+    ...axis(t, { splitNumber: 2, nameTextStyle: { color: t.subtle, fontSize: 11, align: 'right', padding: [0, 6, 0, 0] }, axisLabel: { color: t.subtle, fontSize: 11, margin: 8, formatter: (v: number) => compactNumber(v) } }),
   })
-  const line = (i: number, data: (number | null)[], color: string) => ({
-    type: 'line',
-    xAxisIndex: i,
-    yAxisIndex: i,
-    showSymbol: false,
-    sampling: 'lttb',
-    data: data.map((v, k) => [xs[k], v]),
-    lineStyle: { color, width: 2, cap: 'round', join: 'round' },
-    itemStyle: { color },
-  })
+  // Nulls stay null so a gap in the telemetry breaks the line instead of plunging to 0.
+  const pts = (data: (number | null)[]) => data.map((v, k) => [xs[k], v])
+  const line = (i: number, data: (number | null)[], color: string, area = false) => lineSeries(t, { color, data: pts(data), xAxisIndex: i, yAxisIndex: i, area, sample: true, width: 2 })
+  const labels = ['Speed', 'Power', 'Regen', 'Elevation', 'Battery']
+  const unitsL = [speedLabel(u.length), 'kW', 'kW', 'm', '%']
+  const colors = [t.accent, t.fg, t.regen, t.muted, t.muted]
   return {
     ...base,
     legend: { show: false },
     grid: grids,
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     tooltip: {
-      ...(base.tooltip as object),
+      ...tooltipBase(t),
       trigger: 'axis',
       formatter: (ps: { axisValue: number; seriesIndex: number; value: [number, number | null] }[]) => {
         const time = new Date(ps[0]?.axisValue ?? 0).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-        const labels = [`Speed`, `Power`, `Regen`, `Elevation`, `Battery`]
-        const unitsL = [speedLabel(u.length), 'kW', 'kW', 'm', '%']
         const rows = ps
-          .filter((p) => p.value[1] != null)
-          .map((p) => `${labels[p.seriesIndex]}: <b>${num(p.value[1])}</b> ${unitsL[p.seriesIndex]}`)
-        return `<div style="font-size:11px;opacity:.7">${time}</div>${rows.join('<br/>')}`
+          .filter((p) => p.value[1] != null && !(p.seriesIndex === 2 && p.value[1] === 0) && !(p.seriesIndex === 1 && p.value[1] === 0 && ps.some((q) => q.seriesIndex === 2 && (q.value[1] ?? 0) < 0)))
+          .sort((a, b) => a.seriesIndex - b.seriesIndex)
+          .map((p) => ({ label: labels[p.seriesIndex], value: num(p.value[1]), unit: unitsL[p.seriesIndex], color: colors[p.seriesIndex] }))
+        return tooltipCard(t, time, rows)
       },
     },
     dataZoom: [{ type: 'inside', xAxisIndex: [0, 1, 2, 3] }],
-    xAxis: grids.map((_, i) => ({ type: 'time', gridIndex: i, ...xaxis(t, { splitLine: { show: false }, axisLabel: { show: i === 3, color: t.subtle, fontSize: 10 } }) })),
-    yAxis: [mk(0, speedLabel(u.length), ''), mk(1, 'kW', ''), mk(2, 'm', ''), { ...mk(3, '%', ''), scale: false, min: (v: { min: number }) => Math.max(0, Math.floor(v.min / 10) * 10), max: (v: { max: number }) => Math.min(100, Math.ceil(v.max / 10) * 10) }].map(({ unit: _u, ...y }) => y),
+    xAxis: grids.map((_, i) => ({ type: 'time', gridIndex: i, ...xaxis(t, { axisLabel: { show: i === 3, color: t.subtle, fontSize: 11, margin: 10, hideOverlap: true } }) })),
+    yAxis: [
+      mk(0, speedLabel(u.length)),
+      mk(1, 'kW'),
+      mk(2, 'm'),
+      { ...mk(3, '%'), scale: false, min: (v: { min: number }) => Math.max(0, Math.floor(v.min / 10) * 10), max: (v: { max: number }) => Math.min(100, Math.ceil(v.max / 10) * 10) },
+    ],
     series: [
-      line(0, path.map((p) => (p[3] != null ? Math.round(speed(p[3], u.length)) : null)), t.accent),
-      line(1, path.map((p) => (p[4] != null && p[4] >= 0 ? p[4] : 0)), t.fg),
-      line(1, path.map((p) => (p[4] != null && p[4] < 0 ? p[4] : 0)), t.regen),
+      line(0, path.map((p) => (p[3] != null ? +speed(p[3], u.length).toFixed(1) : null)), t.accent, true),
+      line(1, path.map((p) => (p[4] == null ? null : p[4] >= 0 ? p[4] : 0)), t.fg),
+      line(1, path.map((p) => (p[4] == null ? null : p[4] < 0 ? p[4] : 0)), t.regen),
       line(2, path.map((p) => p[5]), t.muted),
       line(3, path.map((p) => p[6]), t.muted),
     ],

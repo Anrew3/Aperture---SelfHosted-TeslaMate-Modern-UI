@@ -8,7 +8,8 @@ import { Card, CardBody } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/states'
 import { SpecBlock, StatTile } from '@/components/dashboard/StatTile'
 import { ChartCard } from '@/components/charts/ChartCard'
-import { EChart, axis, baseOption, useChartTheme, xaxis, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { EChart, axis, avgMarkLine, baseOption, lineSeries, tooltipCard, useChartTheme, xaxis, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
+import { tooltipBase } from '@/components/charts/theme'
 import { num, shortDate } from '@/lib/format'
 import { distance, distanceLabel, type Units } from '@/lib/units'
 
@@ -102,32 +103,26 @@ function batteryOption(b: BatteryHealth, t: ChartTheme): EChartOption {
   return {
     ...base,
     legend: { ...(base.legend as object), data: ['Charge', 'Monthly median'] },
-    grid: { left: 8, right: 16, top: 24, bottom: 36, containLabel: true },
-    tooltip: { ...(base.tooltip as object), trigger: 'item', valueFormatter: (v: number) => `${num(v, 1)} kWh` },
+    grid: { left: 4, right: 12, top: 28, bottom: 36, containLabel: true },
+    tooltip: {
+      ...tooltipBase(t),
+      trigger: 'item',
+      formatter: (p: { seriesName: string; value: [number, number] }) =>
+        tooltipCard(t, p.seriesName === 'Charge' ? new Date(p.value[0]).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : `${new Date(p.value[0]).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })} median`, [{ value: num(p.value[1], 1), unit: 'kWh' }], b.baseline_capacity_kwh ? `${num((p.value[1] / b.baseline_capacity_kwh) * 100, 1)}% of new` : null),
+    },
     xAxis: { type: 'time', ...xaxis(t) },
-    yAxis: { type: 'value', scale: true, name: 'kWh', nameTextStyle: { color: t.subtle, fontSize: 10 }, ...axis(t) },
+    yAxis: { type: 'value', scale: true, name: 'kWh', ...axis(t, { splitNumber: 2 }) },
     series: [
-      { name: 'Charge', type: 'scatter', symbolSize: 5, data: b.points, itemStyle: { color: t.grid, opacity: 0.9 } },
-      {
+      { name: 'Charge', type: 'scatter', symbolSize: 5, data: b.points, itemStyle: { color: t.series[2], opacity: 0.9 }, emphasis: { scale: 1.6, itemStyle: { color: t.subtle } } },
+      lineSeries(t, {
         name: 'Monthly median',
-        type: 'line',
-        smooth: 0.3,
-        symbol: 'circle',
-        symbolSize: 6,
+        color: t.accent,
+        width: 2.5,
+        area: true,
+        dots: b.months.length <= 2,
         data: b.months.map((m) => [Date.parse(m.month) + 14 * 86_400_000, m.capacity_kwh]),
-        lineStyle: { color: t.accent, width: 2.5, cap: 'round', join: 'round' },
-        itemStyle: { color: t.accent },
-        markLine:
-          b.baseline_capacity_kwh != null
-            ? {
-                silent: true,
-                symbol: 'none',
-                lineStyle: { color: t.subtle, type: 'dashed', width: 1 },
-                label: { color: t.subtle, formatter: 'new', fontSize: 11, position: 'insideEndTop' },
-                data: [{ yAxis: b.baseline_capacity_kwh }],
-              }
-            : undefined,
-      },
+        extra: { markLine: avgMarkLine(t, b.baseline_capacity_kwh, 'new') },
+      }),
     ],
   }
 }
