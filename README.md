@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-white.svg">
+    <img src="brand/lockup.svg" alt="Aperture" height="64">
+  </picture>
+</p>
+
 # Aperture
 
 A modern, self-hosted UI for [TeslaMate](https://github.com/teslamate-org/teslamate).

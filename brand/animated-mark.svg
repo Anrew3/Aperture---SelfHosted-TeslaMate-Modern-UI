@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Aperture"><title>Aperture</title><style>
+svg{color:#000}
+@media (prefers-color-scheme:dark){svg{color:#fff}}
+.arc{stroke-dasharray:1 1;animation:arc 1.1s cubic-bezier(.65,0,.35,1) both}
+.particle{transform-origin:32px 32px;animation:spin 1.1s cubic-bezier(.65,0,.35,1) both}
+.orb{transform-origin:32px 32px;animation:pop .7s cubic-bezier(.34,1.56,.64,1) .75s both}
+@keyframes arc{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes spin{from{transform:rotate(-300deg)}to{transform:none}}
+@keyframes pop{from{transform:scale(0)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.arc,.particle,.orb{animation:none}}
+</style><path class="arc" d="M54.22 26.05A23 23 0 1 1 37.95 9.78" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" pathLength="1"/><circle class="particle" cx="48.26" cy="15.74" r="4.6" fill="currentColor"/><circle class="orb" cx="32" cy="32" r="9.5" fill="currentColor"/></svg>
