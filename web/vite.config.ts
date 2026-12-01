@@ -79,7 +79,7 @@ function dropMockWorker(): Plugin {
 /**
  * Demo build only: ship the MSW worker, a 404.html SPA fallback (GitHub Pages serves it for
  * deep links such as /aperture/drives/112), .nojekyll, a manifest scoped to the base, and the
- * demo-only favicon (the Ion mark, kept under dist/demo/ so the normal build never ships it).
+ * demo-only favicon (brand/favicon.svg, the Ion mark, under dist/demo/ so the normal build never ships it).
  */
 function demoPages(): Plugin {
   const dist = (f: string) => fileURLToPath(new URL(`./dist/${f}`, import.meta.url))
@@ -91,7 +91,7 @@ function demoPages(): Plugin {
     },
     closeBundle() {
       mkdirSync(dist('demo'), { recursive: true })
-      copyFileSync(fileURLToPath(new URL('./src/demo/favicon.svg', import.meta.url)), dist('demo/favicon.svg'))
+      copyFileSync(fileURLToPath(new URL('../brand/favicon.svg', import.meta.url)), dist('demo/favicon.svg'))
       const require = createRequire(import.meta.url)
       copyFileSync(require.resolve('msw/mockServiceWorker.js'), dist('mockServiceWorker.js'))
       copyFileSync(dist('index.html'), dist('404.html'))

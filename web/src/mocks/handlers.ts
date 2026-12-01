@@ -563,6 +563,7 @@ export const handlers = [
 
   sse<{ state: LiveEvent }>(`${API}/stream`, ({ client, request }) => {
     const send = () => {
+      if (request.signal.aborted) return stop()
       try {
         client.send({ event: 'state', data: { type: 'state', car_id: car.id, state: liveStateAt() } })
       } catch {

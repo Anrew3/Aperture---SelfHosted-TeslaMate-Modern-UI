@@ -23,12 +23,12 @@ function OutLink({ href, children }: { href: string; children: ReactNode }) {
   )
 }
 
-/** The Ion mark (arc, particle, core orb), drawn in the current text colour with an accent particle. */
+/** The Aperture mark (brand/mark.svg: arc, particle, core orb) in the current text colour. */
 function DemoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden>
       <path d="M54.22 26.05 A23 23 0 1 1 37.95 9.78" fill="none" stroke="currentColor" strokeWidth="6.5" strokeLinecap="round" />
-      <circle cx="48.26" cy="15.74" r="4.6" className="fill-accent" />
+      <circle cx="48.26" cy="15.74" r="4.6" fill="currentColor" />
       <circle cx="32" cy="32" r="9.5" fill="currentColor" />
     </svg>
   )

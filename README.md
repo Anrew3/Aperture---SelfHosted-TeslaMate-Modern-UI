@@ -5,6 +5,10 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://apertureev.github.io/aperture/"><img alt="Live demo" src="https://img.shields.io/badge/Live_demo-try_it_in_your_browser-0071e3"></a>
+</p>
+
 # Aperture
 
 A modern, self-hosted UI for [TeslaMate](https://github.com/teslamate-org/teslamate).
@@ -17,6 +21,9 @@ over Tailscale.
 - **Drive statistics**: efficiency vs temperature and speed, and route detail with speed, power and elevation
 - **Energy heat map**: H3 hexagons showing where the most energy was used, for all drives or the ones you pick
 - **Geofence editor**: draw and resize geofences, set pricing, preview the impact, and recalculate past costs
+
+**[Try the live demo](https://apertureev.github.io/aperture/)**: the whole app running in your browser on sample data
+(a demo car in San Francisco). Nothing leaves your browser, and a reload starts it over.
 
 See [PLAN.md](PLAN.md) for the architecture and [docs/API.md](docs/API.md) for the API contract.
 

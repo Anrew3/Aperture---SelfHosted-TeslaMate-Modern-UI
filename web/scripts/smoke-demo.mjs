@@ -52,7 +52,12 @@ async function settle(page) {
   } catch {
     /* reported below */
   }
-  await sleep(1800) // data fetches (mock latency 150-400 ms), charts and maps
+  // A background tab may not paint on its own; screenshots force frames so view transitions,
+  // rAF-driven reveals and charts advance (data fetches take 150-400 ms in the mocks).
+  for (let i = 0; i < 8; i++) {
+    orca(['screenshot'], { page })
+    await sleep(250)
+  }
 }
 
 /** First detail link of a list page, e.g. /aperture/drives/112 → '112'. */
@@ -86,15 +91,30 @@ try {
       orca(['goto', '--url', url], { page })
       orca(['viewport', '--width', String(vp.width), '--height', String(vp.height), ...(vp.mobile ? ['--mobile', '--scale', '3'] : [])], { page })
       await settle(page)
-      const s = js(
-        page,
-        `JSON.stringify({ path: location.pathname, w: innerWidth, sw: document.documentElement.scrollWidth, banner: !!document.querySelector('[data-demo-banner]'), notFound: document.body.innerText.includes('Page not found'), title: document.querySelector('h1')?.textContent ?? null })`,
-      )
+      const probe = () =>
+        js(
+          page,
+          `JSON.stringify({ path: location.pathname, w: innerWidth, sw: document.documentElement.scrollWidth, banner: !!document.querySelector('[data-demo-banner]'), notFound: document.body.innerText.includes('Page not found'), title: document.querySelector('h1')?.textContent ?? null })`,
+        )
+      let s = probe()
+      // Charts size themselves after the viewport switch; re-measure once before calling it overflow.
+      if (vp.name === 'phone' && Math.max(s.sw, s.w) > vp.width) {
+        await settle(page)
+        s = probe()
+      }
       const errs = consoleErrors(page, m)
       const problems = []
       if (!s.banner) problems.push('no demo banner')
       if (s.notFound) problems.push('not found')
-      if (vp.name === 'phone' && s.sw > s.w) problems.push(`horizontal overflow ${s.sw}px > ${s.w}px`)
+      // On a mobile viewport, wide content grows the layout viewport (innerWidth) instead of scrolling.
+      const wide = Math.max(s.sw, s.w)
+      if (vp.name === 'phone' && wide > vp.width) {
+        const culprits = js(
+          page,
+          `JSON.stringify([...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > ${vp.width + 1} && r.width > 0 && ![...e.children].some((c) => c.getBoundingClientRect().right > ${vp.width + 1}) }).slice(0, 3).map((e) => e.tagName.toLowerCase() + '.' + String(e.className).split(' ').slice(0, 4).join('.') + ' "' + (e.textContent || '').trim().slice(0, 24) + '"'))`,
+        )
+        problems.push(`horizontal overflow ${wide}px > ${vp.width}px (${culprits.join(', ')})`)
+      }
       for (const e of errs) problems.push(`console: ${String(e.text).slice(0, 200)}`)
       console.log(`${problems.length ? 'FAIL' : 'ok  '} ${vp.name.padEnd(7)} /${path.padEnd(22)} ${s.title ?? ''}${problems.length ? `  ← ${problems.join('; ')}` : ''}`)
       if (problems.length) failures.push(`${vp.name} /${path}: ${problems.join('; ')}`)
