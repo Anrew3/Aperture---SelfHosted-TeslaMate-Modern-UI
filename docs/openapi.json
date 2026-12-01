@@ -9676,10 +9676,10 @@
               "schema": {
                 "oneOf": [
                   {
-                    "type": "null"
+                    "$ref": "#/components/schemas/TeslaSyncInput"
                   },
                   {
-                    "$ref": "#/components/schemas/TeslaSyncInput"
+                    "type": "null"
                   }
                 ]
               }
@@ -10368,10 +10368,10 @@
           "source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/KeySource"
               },
               {
-                "$ref": "#/components/schemas/KeySource"
+                "type": "null"
               }
             ]
           },
@@ -10487,10 +10487,10 @@
           "applied_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -10630,10 +10630,10 @@
           "provider": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/AiProviderId"
               },
               {
-                "$ref": "#/components/schemas/AiProviderId"
+                "type": "null"
               }
             ]
           },
@@ -10656,10 +10656,10 @@
           "effort": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Effort"
               },
               {
-                "$ref": "#/components/schemas/Effort"
+                "type": "null"
               }
             ]
           },
@@ -10820,10 +10820,10 @@
           "last_command": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LastCommand"
               },
               {
-                "$ref": "#/components/schemas/LastCommand"
+                "type": "null"
               }
             ]
           },
@@ -10835,10 +10835,10 @@
           "retry_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           }
@@ -11260,20 +11260,20 @@
           "last_drive": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/DriveSummary"
               },
               {
-                "$ref": "#/components/schemas/DriveSummary"
+                "type": "null"
               }
             ]
           },
           "last_charge": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ChargeSummary"
               },
               {
-                "$ref": "#/components/schemas/ChargeSummary"
+                "type": "null"
               }
             ]
           }
@@ -11392,11 +11392,11 @@
               "cost_breakdown": {
                 "oneOf": [
                   {
-                    "type": "null"
-                  },
-                  {
                     "$ref": "#/components/schemas/SessionCost",
                     "description": "Per-segment cost when the session's geofence has an enabled schedule."
+                  },
+                  {
+                    "type": "null"
                   }
                 ]
               }
@@ -11466,10 +11466,10 @@
           "end_date": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -11582,22 +11582,22 @@
           "price_suggestion": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/SuggestionBrief",
                 "description": "DCFC Tracker price suggestion, if one exists for this session."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "tesla_bill": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/BillBrief",
                 "description": "The Tesla-billed session matched to this charge (Tesla Fleet connection), if any."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -11954,10 +11954,10 @@
           "class_id": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ClassId"
               },
               {
-                "$ref": "#/components/schemas/ClassId"
+                "type": "null"
               }
             ]
           },
@@ -12100,10 +12100,10 @@
           "source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/KeySource"
               },
               {
-                "$ref": "#/components/schemas/KeySource"
+                "type": "null"
               }
             ]
           },
@@ -12173,10 +12173,10 @@
           "mode": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Mode"
               },
               {
-                "$ref": "#/components/schemas/Mode"
+                "type": "null"
               }
             ]
           },
@@ -12234,10 +12234,10 @@
           "last_result": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/RunResult"
               },
               {
-                "$ref": "#/components/schemas/RunResult"
+                "type": "null"
               }
             ]
           },
@@ -12254,10 +12254,10 @@
           "quota": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Quota"
               },
               {
-                "$ref": "#/components/schemas/Quota"
+                "type": "null"
               }
             ]
           }
@@ -12598,10 +12598,10 @@
           "end_date": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -12803,10 +12803,10 @@
           "latest": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/DayRate"
               },
               {
-                "$ref": "#/components/schemas/DayRate"
+                "type": "null"
               }
             ]
           }
@@ -13026,10 +13026,10 @@
           "latest": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WeekPrice"
               },
               {
-                "$ref": "#/components/schemas/WeekPrice"
+                "type": "null"
               }
             ]
           }
@@ -13078,20 +13078,20 @@
           "from": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "to": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -13147,11 +13147,11 @@
           "auth_mode": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AuthMode",
                 "description": "Present on every 401: how the UI should recover."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -13335,10 +13335,10 @@
           "last_sample_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -13349,10 +13349,10 @@
           "history_synced_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -13384,20 +13384,20 @@
           "from": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "to": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -13407,20 +13407,20 @@
           "first_sample": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "last_sample": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -13501,10 +13501,10 @@
           "source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/KeySource"
               },
               {
-                "$ref": "#/components/schemas/KeySource"
+                "type": "null"
               }
             ]
           },
@@ -13538,10 +13538,10 @@
           "vehicle": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ComparisonVehicle"
               },
               {
-                "$ref": "#/components/schemas/ComparisonVehicle"
+                "type": "null"
               }
             ]
           },
@@ -13596,10 +13596,10 @@
           "area": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/EiaArea"
               },
               {
-                "$ref": "#/components/schemas/EiaArea"
+                "type": "null"
               }
             ]
           },
@@ -13621,10 +13621,10 @@
           "fx": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FxUsed"
               },
               {
-                "$ref": "#/components/schemas/FxUsed"
+                "type": "null"
               }
             ]
           }
@@ -13744,11 +13744,11 @@
           "tariff": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GeofenceTariff",
                 "description": "Time-of-use schedule, if one was ever saved (see `crate::tariff`)."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -13918,20 +13918,20 @@
           "enabled_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "saved_flat": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FlatTariff"
               },
               {
-                "$ref": "#/components/schemas/FlatTariff"
+                "type": "null"
               }
             ]
           }
@@ -14229,10 +14229,10 @@
           "vehicle_class": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ClassId"
               },
               {
-                "$ref": "#/components/schemas/ClassId"
+                "type": "null"
               }
             ]
           },
@@ -14298,20 +14298,20 @@
           "vehicle_mode": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/VehicleMode"
               },
               {
-                "$ref": "#/components/schemas/VehicleMode"
+                "type": "null"
               }
             ]
           },
           "vehicle_class": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ClassId"
               },
               {
-                "$ref": "#/components/schemas/ClassId"
+                "type": "null"
               }
             ]
           },
@@ -14327,20 +14327,20 @@
           "fuel_grade": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/GradeChoice"
               },
               {
-                "$ref": "#/components/schemas/GradeChoice"
+                "type": "null"
               }
             ]
           },
           "fuel_price_source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/PriceSource"
               },
               {
-                "$ref": "#/components/schemas/PriceSource"
+                "type": "null"
               }
             ]
           },
@@ -14362,10 +14362,10 @@
           "eia_area": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/EiaArea"
               },
               {
-                "$ref": "#/components/schemas/EiaArea"
+                "type": "null"
               }
             ]
           },
@@ -14479,10 +14479,10 @@
                 "end": {
                   "oneOf": [
                     {
-                      "type": "null"
+                      "$ref": "#/components/schemas/Iso"
                     },
                     {
-                      "$ref": "#/components/schemas/Iso"
+                      "type": "null"
                     }
                   ]
                 },
@@ -14715,10 +14715,10 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -14737,10 +14737,10 @@
           "since": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -14942,10 +14942,10 @@
           "scheduled_charging_start_time": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -15153,20 +15153,20 @@
           "last_used_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "revoked_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           }
@@ -15429,10 +15429,10 @@
           "last_sent": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -15456,20 +15456,20 @@
           "provider": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Provider"
               },
               {
-                "$ref": "#/components/schemas/Provider"
+                "type": "null"
               }
             ]
           },
           "events": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/EventTogglesPatch"
               },
               {
-                "$ref": "#/components/schemas/EventTogglesPatch"
+                "type": "null"
               }
             ]
           },
@@ -15531,10 +15531,10 @@
           "source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/KeySource"
               },
               {
-                "$ref": "#/components/schemas/KeySource"
+                "type": "null"
               }
             ]
           },
@@ -15581,10 +15581,10 @@
           "source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/KeySource"
               },
               {
-                "$ref": "#/components/schemas/KeySource"
+                "type": "null"
               }
             ]
           },
@@ -15670,10 +15670,10 @@
                 "end_date": {
                   "oneOf": [
                     {
-                      "type": "null"
+                      "$ref": "#/components/schemas/Iso"
                     },
                     {
-                      "$ref": "#/components/schemas/Iso"
+                      "type": "null"
                     }
                   ]
                 },
@@ -15786,22 +15786,22 @@
                 "price_suggestion": {
                   "oneOf": [
                     {
-                      "type": "null"
-                    },
-                    {
                       "$ref": "#/components/schemas/SuggestionBrief",
                       "description": "DCFC Tracker price suggestion, if one exists for this session."
+                    },
+                    {
+                      "type": "null"
                     }
                   ]
                 },
                 "tesla_bill": {
                   "oneOf": [
                     {
-                      "type": "null"
-                    },
-                    {
                       "$ref": "#/components/schemas/BillBrief",
                       "description": "The Tesla-billed session matched to this charge (Tesla Fleet connection), if any."
+                    },
+                    {
+                      "type": "null"
                     }
                   ]
                 }
@@ -15848,10 +15848,10 @@
                 "end_date": {
                   "oneOf": [
                     {
-                      "type": "null"
+                      "$ref": "#/components/schemas/Iso"
                     },
                     {
-                      "$ref": "#/components/schemas/Iso"
+                      "type": "null"
                     }
                   ]
                 },
@@ -16176,10 +16176,10 @@
           "end": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -16528,10 +16528,10 @@
           "price_captured_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -16545,10 +16545,10 @@
           "converted": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FxConverted"
               },
               {
-                "$ref": "#/components/schemas/FxConverted"
+                "type": "null"
               }
             ]
           },
@@ -16834,10 +16834,10 @@
           "return": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SocBand"
               },
               {
-                "$ref": "#/components/schemas/SocBand"
+                "type": "null"
               }
             ]
           },
@@ -17219,10 +17219,10 @@
           "fetched_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -17360,30 +17360,30 @@
           "longest_trip": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/TripSummary"
               },
               {
-                "$ref": "#/components/schemas/TripSummary"
+                "type": "null"
               }
             ]
           },
           "longest_drive": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/DriveSummary"
               },
               {
-                "$ref": "#/components/schemas/DriveSummary"
+                "type": "null"
               }
             ]
           },
           "most_efficient_drive": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/DriveSummary"
               },
               {
-                "$ref": "#/components/schemas/DriveSummary"
+                "type": "null"
               }
             ]
           },
@@ -17559,20 +17559,20 @@
           "from": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "to": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -17923,10 +17923,10 @@
           "plan": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SmartChargePlan"
               },
               {
-                "$ref": "#/components/schemas/SmartChargePlan"
+                "type": "null"
               }
             ]
           },
@@ -18076,20 +18076,20 @@
           "start_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "ready_at": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -18238,10 +18238,10 @@
           "converted": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FxConverted"
               },
               {
-                "$ref": "#/components/schemas/FxConverted"
+                "type": "null"
               }
             ]
           }
@@ -18403,10 +18403,10 @@
           "end": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -18559,10 +18559,10 @@
           "provider": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/TeslaProviderId"
               },
               {
-                "$ref": "#/components/schemas/TeslaProviderId"
+                "type": "null"
               }
             ]
           },
@@ -18658,20 +18658,20 @@
           "last_sync": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
           "last_result": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SyncResult"
               },
               {
-                "$ref": "#/components/schemas/SyncResult"
+                "type": "null"
               }
             ]
           },
@@ -18687,10 +18687,10 @@
           "synced_through": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -18707,10 +18707,10 @@
           "retry_after": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/Iso"
               },
               {
-                "$ref": "#/components/schemas/Iso"
+                "type": "null"
               }
             ]
           },
@@ -18854,10 +18854,10 @@
           "source": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/KeySource"
               },
               {
-                "$ref": "#/components/schemas/KeySource"
+                "type": "null"
               }
             ]
           },
@@ -19428,40 +19428,40 @@
           "decode": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/VinDecode"
               },
               {
-                "$ref": "#/components/schemas/VinDecode"
+                "type": "null"
               }
             ]
           },
           "spec": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/VehicleSpec"
               },
               {
-                "$ref": "#/components/schemas/VehicleSpec"
+                "type": "null"
               }
             ]
           },
           "wheels": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WheelSpec"
               },
               {
-                "$ref": "#/components/schemas/WheelSpec"
+                "type": "null"
               }
             ]
           },
           "nhtsa": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/NhtsaDecode"
               },
               {
-                "$ref": "#/components/schemas/NhtsaDecode"
+                "type": "null"
               }
             ]
           }
@@ -19494,10 +19494,10 @@
           "warranty": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/WarrantyStatus"
               },
               {
-                "$ref": "#/components/schemas/WarrantyStatus"
+                "type": "null"
               }
             ]
           },

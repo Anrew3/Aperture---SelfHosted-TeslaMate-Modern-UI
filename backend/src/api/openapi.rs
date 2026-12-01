@@ -132,9 +132,9 @@ authenticate at the proxy instead.",
                 let public = op.security.as_ref().is_some_and(|s| s.iter().all(|r| *r == SecurityRequirement::default()));
                 let write = method != "get";
                 if write {
-                    let has = op.parameters.as_ref().is_some_and(|ps| ps.iter().any(|p| p.name == "X-Aperture"));
+                    let has = op.parameters.as_ref().is_some_and(|ps| ps.iter().any(|p| matches!(p, RefOr::T(p) if p.name == "X-Aperture")));
                     if !has {
-                        op.parameters.get_or_insert_with(Vec::new).push(csrf_header());
+                        op.parameters.get_or_insert_with(Vec::new).push(RefOr::T(csrf_header()));
                     }
                 }
                 if !public {
