@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # ---- 3. Runtime ----------------------------------------------------------
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=api /aperture /usr/local/bin/aperture
-# Writable state (secrets.env for keys entered in Settings), owned by the app user.
+# Writable state (secrets.age: keys entered in Settings, age-encrypted), owned by the app user.
 COPY --from=api --chown=nonroot:nonroot /state-empty /data/state
 USER nonroot:nonroot
 ENV APERTURE_BIND=127.0.0.1:8080 \

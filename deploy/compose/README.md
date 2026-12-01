@@ -45,6 +45,9 @@ TeslaMate keeps running as its own compose project. Aperture is a second project
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
 cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
 mkdir -p state tiles && sudo chown 65532:65532 state
+# Master key for encryption at rest (docs/SECRETS.md). Back it up separately from state/.
+mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
+chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
 $EDITOR .env allowlist.toml           # set APERTURE_VERSION, passwords; trim the allowlist (below)
 
 # 2. Start Aperture with ONE access overlay (this also creates aperture_internal)

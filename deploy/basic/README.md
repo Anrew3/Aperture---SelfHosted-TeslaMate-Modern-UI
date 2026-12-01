@@ -25,6 +25,9 @@ way in.
 ```sh
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/basic
 cp .env.example .env && mkdir -p state tiles && sudo chown 65532:65532 state
+# Master key for encryption at rest (docs/SECRETS.md); back it up separately from state/
+mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
+chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
 $EDITOR .env          # APERTURE_VERSION, APERTURE_DB_PASS, TS_AUTHKEY, TESLAMATE_NETWORK (docker network ls)
 # In your TeslaMate folder, once: create Aperture's least-privilege DB role
 #   docker compose exec -T database psql -U teslamate teslamate -v pw="'<APERTURE_DB_PASSWORD>'" < /path/to/aperture/deploy/sql/aperture-role.sql
@@ -32,4 +35,4 @@ docker compose up -d
 ```
 
 Open `https://aperture.<your-tailnet>.ts.net`. To move to the default later, `docker compose down` here and follow
-[`../compose/README.md`](../compose/README.md); the `state` folder can be moved across as is.
+[`../compose/README.md`](../compose/README.md); the `state` and `secrets` folders can be moved across as is.

@@ -39,7 +39,8 @@ Tailscale, Pangolin or Cloudflare reaches only the web UI, after you sign in. No
 ```sh
 git clone https://github.com/ApertureEV/aperture.git && cd aperture/deploy/compose
 cp .env.example .env && cp ../../egress-proxy/allowlist.example.toml allowlist.toml
-mkdir -p state tiles && sudo chown 65532:65532 state && $EDITOR .env allowlist.toml
+mkdir -p state tiles secrets && sudo chown 65532:65532 state && $EDITOR .env allowlist.toml
+docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key && chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
 docker compose -f compose.yml -f compose.tailscale.yml up -d     # or compose.pangolin.yml / compose.cloudflare.yml
 ```
 
@@ -52,19 +53,25 @@ run `docker compose up -d`. Full steps, allowlist trimming and the lockdown chec
   file each; see [`docs/ACCESS.md`](docs/ACCESS.md).
 - **Basic install:** [`deploy/basic/`](deploy/basic/README.md) is a single container plus a Tailscale sidecar with
   no egress proxy. It is **less isolated**: only the in-code guard limits what Aperture contacts.
-- **Security:** [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) (what is protected, from whom, and what isn't) and
-  [`docs/NETWORK.md`](docs/NETWORK.md) (the egress policy).
+- **Security:** [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) (what is protected, from whom, and what isn't),
+  [`docs/NETWORK.md`](docs/NETWORK.md) (the egress policy) and [`docs/SECRETS.md`](docs/SECRETS.md) (keys, `_FILE`
+  variables and encryption at rest).
+- **Master key:** `secrets/master.key` (above) encrypts the keys you save in Settings, Ion history and stored Tesla
+  charging data. Back it up **separately** from `state/`; if it is lost, re-enter your keys. Rotate it with
+  `aperture rekey` ([docs/SECRETS.md](docs/SECRETS.md#rotating-the-master-key)). Without it Aperture still runs, but
+  keys can only come from environment variables or `_FILE`.
 
 ### Charging prices from DCFC Tracker (optional)
 When a DC fast-charging session has no price from TeslaMate or a geofence, Aperture can look up the station's price
 with the [DCFC Tracker API](https://dcfctracker.com/developers) (Pro plan, bring your own key) and either suggest it
 for you to confirm or apply it automatically. Only the backend contacts `dcfctracker.com`, and only once a key is set.
 
-- **Key in Settings (no extra setup):** paste it under Settings → Charging prices. It is written to
-  `$APERTURE_STATE_DIR/secrets.env` (default `/data/state`, mounted from `deploy/compose/state`) with mode 0600 and
-  loaded immediately. **This folder holds secrets:** it is gitignored; back it up privately. The container user
+- **Key in Settings (needs the master key):** paste it under Settings → Charging prices. It is written encrypted
+  to `$APERTURE_STATE_DIR/secrets.age` (default `/data/state`, mounted from `deploy/compose/state`) with mode 0600
+  and loaded immediately. **This folder holds secrets:** it is gitignored; back it up privately. The container user
   (uid 65532) must be able to write it: `mkdir -p state && sudo chown 65532:65532 state`.
-- **Key via environment:** `APERTURE_DCFC_API_KEY=dcfc_…` takes precedence and is shown read-only in Settings.
+- **Key via environment:** `APERTURE_DCFC_API_KEY_FILE=/run/secrets/<name>` (preferred) or
+  `APERTURE_DCFC_API_KEY=dcfc_…` takes precedence and is shown read-only in Settings.
 - The key is never stored in the database, never returned by the API and never logged.
 
 ### Car control through TeslaMateApi (optional, off by default)
