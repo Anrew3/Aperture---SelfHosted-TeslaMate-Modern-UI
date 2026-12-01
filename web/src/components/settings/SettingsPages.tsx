@@ -12,6 +12,7 @@ import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { Select } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { ErrorState } from '@/components/ui/states'
+import { ViewOnlyFieldset, ViewOnlyNote, useViewOnly } from '@/components/common/ViewOnly'
 import { money } from '@/lib/format'
 import { canSignOut, signOut, ssoProviderName } from '@/lib/session'
 import { ROOT_GROUPS, hasAdvanced, searchSettings, section, sectionPath, trail, type SectionDef, type SectionId } from '@/lib/settingsNav'
@@ -218,8 +219,12 @@ function RootList() {
 
 // ------------------------------------------------------------------ detail pages
 
+/** Pages that handle View-only mode themselves (sign-out stays available; Privacy has the switch). */
+const VIEW_ONLY_FREE: ReadonlySet<SectionId> = new Set<SectionId>(['account', 'privacy', 'about'])
+
 export function SettingsDetail({ id, advanced = false, hl }: { id: string; advanced?: boolean; hl?: string }) {
   const s = section(id)
+  const viewOnly = useViewOnly()
   useHighlight(hl)
   if (!s || (advanced && !hasAdvanced(s.id)))
     return (
@@ -237,7 +242,15 @@ export function SettingsDetail({ id, advanced = false, hl }: { id: string; advan
   return (
     <Reveal className="mx-auto max-w-2xl space-y-7" data-settings-page={s.id} data-advanced={advanced ? '' : undefined} deps={[id, advanced]}>
       <PageTitle id={s.id} advanced={advanced} />
-      <Page id={s.id} advanced={advanced} />
+      {viewOnly && !VIEW_ONLY_FREE.has(s.id) ? <ViewOnlyNote className="px-4" /> : null}
+      {/* View-only mode: every control on the page is disabled (Privacy keeps its own View-only switch actionable). */}
+      {VIEW_ONLY_FREE.has(s.id) ? (
+        <Page id={s.id} advanced={advanced} />
+      ) : (
+        <ViewOnlyFieldset className="space-y-7">
+          <Page id={s.id} advanced={advanced} />
+        </ViewOnlyFieldset>
+      )}
       {!advanced && hasAdvanced(s.id) ? <AdvancedRow section={s.id} detail={advancedDetail(s)} /> : null}
     </Reveal>
   )
@@ -380,6 +393,7 @@ function GeneralPage() {
 
 function GeneralAdvanced() {
   const s = useSettings()
+  const viewOnly = useViewOnly()
   const update = useUpdateSettings()
   const [resLocal, setRes] = useState<number | null>(null)
   const res = resLocal ?? s.data?.app.heatmap_default_resolution ?? null
@@ -405,6 +419,7 @@ function GeneralAdvanced() {
               value={[res ?? 9]}
               onValueChange={([v]) => setRes(v)}
               onValueCommit={([v]) => update.mutate({ heatmap_default_resolution: v })}
+              disabled={viewOnly}
               aria-label="Default heat-map resolution"
             />
             <span className="w-5 font-mono text-sm tabular">{res ?? '—'}</span>

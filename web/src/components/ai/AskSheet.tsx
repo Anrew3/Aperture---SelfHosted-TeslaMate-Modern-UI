@@ -13,6 +13,7 @@ import { IonMark, type IonState } from './IonMark'
 import { MessageText } from './MessageText'
 import { ProposalCard } from './ProposalCard'
 import { useAsk } from './ask-context'
+import { ViewOnlyNote, useViewOnly } from '@/components/common/ViewOnly'
 
 export const SUGGESTED_PROMPTS = [
   'What did charging cost me last month?',
@@ -36,12 +37,14 @@ export function AssistantBubble({
   busyId,
   errors,
   onAction,
+  readOnly = false,
 }: {
   turn: ChatTurn
   currency: string
   busyId: string | null
   errors: Record<string, string>
   onAction: (p: AiProposal, a: 'apply' | 'dismiss' | 'undo') => void
+  readOnly?: boolean
 }) {
   return (
     <div className="space-y-2.5" data-turn="assistant">
@@ -54,7 +57,7 @@ export function AssistantBubble({
       ) : null}
       {turn.text ? <MessageText text={turn.text} /> : turn.streaming && !turn.tools.length ? <div className="text-sm text-subtle">Thinking…</div> : null}
       {turn.proposals.map((p) => (
-        <ProposalCard key={p.id} proposal={p} currency={currency} busy={busyId === p.id} error={errors[p.id] ?? null} onAction={(a) => onAction(p, a)} />
+        <ProposalCard key={p.id} proposal={p} currency={currency} busy={busyId === p.id} error={errors[p.id] ?? null} onAction={(a) => onAction(p, a)} readOnly={readOnly} />
       ))}
       {turn.notices.map((n, i) => (
         <div key={i} className="text-xs text-subtle">
@@ -87,6 +90,8 @@ export function AskSheet() {
   // Only while the sheet is open: is Ion history saved (needs the encryption master key)?
   const security = useQuery({ queryKey: qk.security, queryFn: api.security, staleTime: 30_000, enabled: open })
   const noHistory = security.data?.encryption?.ion_history === false
+  // View-only mode: the backend refuses POST /ai/chat and proposal actions, so the composer is replaced by a note.
+  const viewOnly = useViewOnly()
 
   const s = settings.data
   const provider = s?.providers.find((p) => p.id === s.provider)
@@ -101,7 +106,7 @@ export function AskSheet() {
   const send = useCallback(
     async (text: string) => {
       const message = text.trim()
-      if (!message || streaming) return
+      if (!message || streaming || viewOnly) return
       setInput('')
       const userTurn: ChatTurn = { ...newAssistantTurn(`u${Date.now()}`), role: 'user', text: message, streaming: false }
       const id = `a${Date.now()}`
@@ -135,7 +140,7 @@ export function AskSheet() {
         void settings.refetch()
       }
     },
-    [carId, conversationId, settings, streaming],
+    [carId, conversationId, settings, streaming, viewOnly],
   )
 
   // A prompt handed over by the ⌘K palette / suggested chips.
@@ -207,13 +212,13 @@ export function AskSheet() {
                 <IonMark size={48} />
                 <div className="mt-4 text-[24px] font-semibold leading-tight tracking-[-0.02em]">Hi, I’m Ion <Flash className="inline-block size-[22px] -translate-y-px align-baseline text-accent" aria-hidden /></div>
                 <p className="mt-1 text-[15px] text-muted">Ask about your drives, charging and costs. I can propose fixes; you approve them.</p>
-                <div className="mt-5 flex flex-col items-start gap-2">
+                {viewOnly ? null : <div className="mt-5 flex flex-col items-start gap-2">
                   {SUGGESTED_PROMPTS.map((p) => (
                     <button key={p} type="button" onClick={() => void send(p)} className="rounded-full bg-elev px-3.5 py-2 text-left text-sm hover:bg-elev-hover" data-suggested>
                       {p}
                     </button>
                   ))}
-                </div>
+                </div>}
               </div>
             ) : (
               turns.map((t) =>
@@ -222,12 +227,17 @@ export function AskSheet() {
                     <div className="max-w-[85%] rounded-[18px] rounded-br-[6px] bg-accent px-3.5 py-2 text-[15px] text-accent-fg">{t.text}</div>
                   </div>
                 ) : (
-                  <AssistantBubble key={t.id} turn={t} currency={units.currency} busyId={busyId} errors={errors} onAction={onAction} />
+                  <AssistantBubble key={t.id} turn={t} currency={units.currency} busyId={busyId} errors={errors} onAction={onAction} readOnly={viewOnly} />
                 ),
               )
             )}
           </div>
 
+          {viewOnly ? (
+            <div className="border-t border-line px-5 py-4" data-ion-view-only>
+              <ViewOnlyNote>Chat is off in view-only mode.</ViewOnlyNote>
+            </div>
+          ) : (
           <form
             className="border-t border-line p-3"
             onSubmit={(e) => {
@@ -274,6 +284,7 @@ export function AskSheet() {
               </div>
             ) : null}
           </form>
+          )}
         </D.Content>
       </D.Portal>
     </D.Root>

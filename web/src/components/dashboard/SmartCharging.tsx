@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { useCommandFlow } from '@/components/control/CommandSheet'
+import { useViewOnly } from '@/components/common/ViewOnly'
 import { money } from '@/lib/format'
 import { useNow } from '@/hooks/useNow'
 import {
@@ -74,7 +75,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'ok
 }
 
 /** Persistent indicator while automation is switched on, with the "Pause automation" kill control. */
-export function SmartChargeIndicator({ data, onPause, busy }: { data: SmartCharge; onPause: (paused: boolean) => void; busy?: boolean }) {
+export function SmartChargeIndicator({ data, onPause, busy, readOnly = false }: { data: SmartCharge; onPause: (paused: boolean) => void; busy?: boolean; readOnly?: boolean }) {
   if (!showIndicator(data)) return null
   const a = data.automation
   const paused = data.settings.paused
@@ -96,7 +97,7 @@ export function SmartChargeIndicator({ data, onPause, busy }: { data: SmartCharg
         <div className="font-medium">{paused ? 'Automatic charging paused' : a.state === 'failed' ? 'Automatic charging stopped' : 'Automatic charging on'}</div>
         <div className="truncate text-xs text-muted">{paused ? 'No commands are sent until you resume' : automationLine(a, data.plan)}</div>
       </div>
-      <Button size="sm" variant="secondary" className="shrink-0" disabled={busy} onClick={() => onPause(!paused)} aria-label={paused ? 'Resume automation' : 'Pause automation'} data-pause>
+      {readOnly ? null : <Button size="sm" variant="secondary" className="shrink-0" disabled={busy} onClick={() => onPause(!paused)} aria-label={paused ? 'Resume automation' : 'Pause automation'} data-pause>
         {paused ? <Play /> : <Pause />}
         {paused ? 'Resume' : (
           <>
@@ -104,7 +105,7 @@ export function SmartChargeIndicator({ data, onPause, busy }: { data: SmartCharg
             <span className="hidden sm:inline">Pause automation</span>
           </>
         )}
-      </Button>
+      </Button>}
     </div>
   )
 }
@@ -293,6 +294,7 @@ export function SmartChargingSection({ carId, carName }: { carId: number | undef
 export function SmartChargeBanner({ carId }: { carId: number | undefined }) {
   const q = useSmartCharge(carId)
   const upd = useUpdateSmartCharge(carId)
+  const viewOnly = useViewOnly()
   if (!q.data) return null
-  return <SmartChargeIndicator data={q.data} busy={upd.isPending} onPause={(paused) => upd.mutate({ paused })} />
+  return <SmartChargeIndicator data={q.data} busy={upd.isPending} onPause={(paused) => upd.mutate({ paused })} readOnly={viewOnly} />
 }

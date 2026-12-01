@@ -11,6 +11,8 @@ const base: SecuritySettings = {
   car_control: 'enabled',
   car_control_reason: null,
   encryption: { at_rest: true, master_key: 'present', scheme: 'age', plaintext_pending: false, ion_history: true, tesla_raw_json: true },
+  view_only: false,
+  view_only_locked: false,
 }
 const on: SecuritySettings = { ...base, ultra_secure: true, effective: { internet: false, vehicle_controls: false } }
 const locked: SecuritySettings = { ...on, locked: true }

@@ -10,6 +10,8 @@ import {
 } from '@/lib/ultraSecure'
 import { encryptionView } from '@/lib/secrets'
 import type { EncryptionStatus } from '@/api/types'
+import { CONFIRM_VIEW_ONLY_OFF, VIEW_ONLY_CONFIRM_TEXT, VIEW_ONLY_DESCRIPTION, VIEW_ONLY_LOCKED_NOTE, toggleViewOnly, viewOnlyView } from '@/lib/viewOnly'
+import { ViewOnlyFieldset } from '@/components/common/ViewOnly'
 import { CarControlCard } from './CarControlSection'
 import { IconTile, LoadingRows, SettingsGroup, SettingsRow } from './ios'
 
@@ -124,9 +126,59 @@ export function PrivacySection({ advanced = false }: { advanced?: boolean }) {
   if (advanced) return <PrivacyAdvanced />
   return (
     <>
-      <UltraSecureGroup />
-      <EncryptionGroup />
-      <PrivacyGroup />
+      <ViewOnlyGroup />
+      {/* While View-only is on, the backend accepts only turning it off; everything else is read-only. */}
+      <ViewOnlyFieldset className="space-y-7">
+        <UltraSecureGroup />
+        <EncryptionGroup />
+        <PrivacyGroup />
+      </ViewOnlyFieldset>
+    </>
+  )
+}
+
+/** View-only mode: on is instant, off asks to confirm, APERTURE_VIEW_ONLY locks it on. */
+export function ViewOnlyGroup() {
+  const q = useSecurity()
+  const update = useUpdateSecurity()
+  const [confirming, setConfirming] = useState(false)
+  const s = q.data
+  const v = viewOnlyView(s)
+  const onToggle = (want: boolean) => {
+    const a = toggleViewOnly(s, want)
+    if (a.kind === 'put') update.mutate(a.patch)
+    else if (a.kind === 'confirm') setConfirming(true)
+  }
+  if (q.isError || !s) return null
+  return (
+    <>
+      <SettingsGroup
+        data-view-only-group
+        data-state={v.locked ? 'locked' : v.checked ? 'on' : 'off'}
+        footer={
+          v.locked ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-fg" data-view-only-locked-note>
+              <Lock className="size-3.5" /> {VIEW_ONLY_LOCKED_NOTE}
+            </span>
+          ) : (
+            'Turning it on takes effect at once. Turning it off asks you to confirm.'
+          )
+        }
+      >
+        <SettingsRow sid="privacy.viewonly" label="View-only mode" hint={VIEW_ONLY_DESCRIPTION}>
+          <Switch aria-label="View-only mode" checked={v.checked} disabled={v.disabled || update.isPending} onCheckedChange={onToggle} />
+        </SettingsRow>
+        {update.isError ? <div className="px-4 py-2 text-xs text-danger">{(update.error as Error).message}</div> : null}
+      </SettingsGroup>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Turn off View-only mode?"
+        description={VIEW_ONLY_CONFIRM_TEXT}
+        confirmLabel="Turn Off"
+        destructive
+        onConfirm={() => update.mutate(CONFIRM_VIEW_ONLY_OFF)}
+      />
     </>
   )
 }
@@ -217,6 +269,9 @@ function PrivacyAdvanced() {
           </>
         }
       >
+        <SettingsRow sid="privacy.vin" label="VIN masking" hint="The API only ever returns the last 6 characters of your VIN. The full VIN never leaves the server, except to NHTSA if you turn on VIN decode.">
+          <span className="font-mono text-sm text-muted">***********000000</span>
+        </SettingsRow>
         <SettingsRow sid="privacy.fingerprint" label="Egress fingerprint" stack hint={<span className="break-all font-mono text-[12px]">{e?.fingerprint ?? '—'}</span>} />
         <SettingsRow
           sid="privacy.egress"

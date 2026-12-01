@@ -61,6 +61,8 @@ export const settings: Settings = {
   car_control: 'disabled',
   car_control_reason: 'disabled by environment',
   car_commands: [],
+  // Overridden per request by the mock View-only switch (mockViewOnly()).
+  view_only: false,
 }
 
 export const geofences: Geofence[] = []

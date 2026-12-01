@@ -43,6 +43,10 @@ export interface SecuritySettings {
   /** as configured at startup (compile time + env), ignoring the runtime block */
   car_control: CarControlStatus
   car_control_reason: CarControlReason | null
+  /** effective View-only mode: the stored switch, or forced by APERTURE_VIEW_ONLY */
+  view_only: boolean
+  /** APERTURE_VIEW_ONLY=on: View-only can't be turned off (PUT /security is not registered) */
+  view_only_locked: boolean
   /** read-only; docs/API.md "Secrets & encryption" */
   encryption: EncryptionStatus
 }
@@ -64,6 +68,8 @@ export interface SecurityPatch {
   ultra_secure?: boolean
   internet_access?: boolean
   vehicle_controls?: boolean
+  /** turning it off needs confirm: true; while on, only {view_only:false, confirm:true} is accepted */
+  view_only?: boolean
   confirm?: boolean
 }
 
@@ -88,6 +94,8 @@ export interface Settings {
   car_control_reason: CarControlReason | null
   /** allowlisted commands; [] when disabled */
   car_commands: CarCommandName[]
+  /** View-only mode (Settings or APERTURE_VIEW_ONLY): every mutating endpoint answers 403 view_only */
+  view_only: boolean
   app: AppSettings
 }
 export interface AppSettings {

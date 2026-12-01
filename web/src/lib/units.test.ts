@@ -37,6 +37,7 @@ describe('units', () => {
       car_control: 'disabled',
       car_control_reason: 'disabled by environment',
       car_commands: [],
+      view_only: false,
     })
     expect(u).toEqual({ length: 'mi', temp: 'F', preferredRange: 'ideal', currency: 'EUR' })
   })

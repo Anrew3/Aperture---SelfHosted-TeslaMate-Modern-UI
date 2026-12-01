@@ -10,11 +10,14 @@ import { Switch } from '@/components/ui/switch'
 import { AMPS_MAX, AMPS_MIN, CHARGE_LIMIT_MAX, CHARGE_LIMIT_MIN, type PendingCommand } from '@/lib/carControl'
 import { fmt } from '@/lib/format'
 import { useCommandFlow } from './CommandSheet'
+import { useViewOnly } from '@/components/common/ViewOnly'
 
 /** Overview tile; renders nothing unless car control is enabled on the server. */
 export function ControlsTile({ state, carId, carName }: { state: LiveState | undefined; carId: number | undefined; carName?: string }) {
   const cc = useCarControl()
-  if (!cc.enabled || carId == null) return null
+  // View-only mode: no command can be sent, so the tile is not shown.
+  const viewOnly = useViewOnly()
+  if (!cc.enabled || carId == null || viewOnly) return null
   return <ControlsCard commands={cc.commands} state={state} carId={carId} carName={carName} />
 }
 

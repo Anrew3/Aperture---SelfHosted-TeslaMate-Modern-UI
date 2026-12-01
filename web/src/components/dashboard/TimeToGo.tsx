@@ -15,6 +15,7 @@ import { preferredRangeKm, type Units } from '@/lib/units'
 import { cn } from '@/lib/utils'
 import { CountdownRing } from './CountdownRing'
 import { useCommandFlow } from '@/components/control/CommandSheet'
+import { EditOnly, ViewOnlyFieldset, useViewOnly } from '@/components/common/ViewOnly'
 import { departureCommandParams, departureNeedsSync } from '@/lib/carControl'
 import { SmartChargeBanner, SmartChargingSection } from './SmartCharging'
 
@@ -192,6 +193,8 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
   const cc = useCarControl()
   const canDepart = cc.enabled && cc.commands.includes('set_scheduled_departure')
   const departure = useCommandFlow(car?.id, car?.name ?? undefined)
+  // View-only mode: the plan is shown, its controls are disabled and there is nothing to save.
+  const viewOnly = useViewOnly()
 
   const plan = draft ?? q.data
   const r = useMemo(() => (plan ? readiness(plan, state, car?.battery_capacity_kwh, new Date(now)) : null), [plan, state, car?.battery_capacity_kwh, now])
@@ -244,6 +247,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
 
       <Timeline now={now} readyAt={r.readyAt} departure={r.departure} />
 
+      <ViewOnlyFieldset className="space-y-4">
       <div className="grid gap-4 rounded-lg bg-inset p-4 sm:grid-cols-2">
         <div className="flex items-center justify-between gap-3 sm:col-span-2">
           <label htmlFor="dep-enabled" className="text-sm font-medium">
@@ -293,7 +297,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
           </div>
           {plan.target_soc != null ? (
             <div className="flex items-center gap-3">
-              <Slider value={[plan.target_soc]} min={10} max={100} step={1} onValueChange={([v]) => update({ target_soc: v })} />
+              <Slider value={[plan.target_soc]} min={10} max={100} step={1} disabled={viewOnly} onValueChange={([v]) => update({ target_soc: v })} />
               <span className="w-12 text-right font-mono text-sm tabular">{plan.target_soc}%</span>
             </div>
           ) : null}
@@ -320,6 +324,7 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
           <span className="text-xs text-subtle">
             {plan.days.length ? '' : 'Next occurrence only · '}Capacity {car?.battery_capacity_kwh ? fmt.kwh(car.battery_capacity_kwh, 0) : 'unknown'} · {fmt.dist(state ? preferredRangeKm(state, units.preferredRange) : null, units)} now
           </span>
+          <EditOnly>
           <Button
             size="md"
             disabled={!dirty || save.isPending}
@@ -342,10 +347,12 @@ function DeparturePlanner({ state, car, units }: { state: LiveState | undefined;
           >
             {save.isPending ? 'Saving…' : dirty ? 'Save plan' : 'Saved'}
           </Button>
+          </EditOnly>
         </div>
         {save.isError ? <div className="text-xs text-danger sm:col-span-2">{(save.error as Error).message}</div> : null}
       </div>
       <SmartChargingSection carId={car?.id} carName={car?.name ?? undefined} />
+      </ViewOnlyFieldset>
       {departure.sheet}
     </div>
   )

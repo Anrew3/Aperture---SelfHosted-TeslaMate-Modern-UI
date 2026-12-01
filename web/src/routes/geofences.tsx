@@ -26,6 +26,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { money, num, shortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { ViewOnlyNote, useViewOnly } from '@/components/common/ViewOnly'
 
 export const Route = createFileRoute('/geofences')({ component: GeofencesPage })
 
@@ -84,7 +85,10 @@ function GeofencesPage() {
   const q = useGeofences()
   const { units } = useApp()
   const mapRef = useRef<MapHandle>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draftState, setDraft] = useState<Draft | null>(null)
+  // View-only mode: places can be looked at, never edited (no editor, no impact preview, no saves).
+  const viewOnly = useViewOnly()
+  const draft = viewOnly ? null : draftState
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [recalcFor, setRecalcFor] = useState<RecalcTarget | null>(null)
   const save = useSaveGeofence()
@@ -244,6 +248,9 @@ function GeofencesPage() {
         title="Geofences"
         subtitle="Name places and set what charging there costs."
         actions={
+          viewOnly ? (
+            <ViewOnlyNote>View-only: places can't be edited</ViewOnlyNote>
+          ) : (
           <Button
             onClick={() => {
               const c = mapRef.current?.map?.getCenter()
@@ -252,6 +259,7 @@ function GeofencesPage() {
           >
             <Plus /> New geofence
           </Button>
+          )
         }
       />
       <div className="grid gap-5 lg:grid-cols-[420px_1fr]">
@@ -280,7 +288,7 @@ function GeofencesPage() {
             ) : q.isError ? (
               <ErrorState error={q.error} onRetry={() => q.refetch()} />
             ) : !fences.length ? (
-              <EmptyState icon={<MapPin />} title="No geofences yet" hint="Click anywhere on the map to add one." />
+              <EmptyState icon={<MapPin />} title="No geofences yet" hint={viewOnly ? undefined : 'Click anywhere on the map to add one.'} />
             ) : (
               <ul className="space-y-0.5 p-2">
                 {fences.map((g) => (
@@ -316,7 +324,7 @@ function GeofencesPage() {
               if (!draftRef.current) startNew(e.lngLat.lng, e.lngLat.lat)
             }}
           >
-            {!draft ? (
+            {viewOnly ? null : !draft ? (
               <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-2 whitespace-nowrap rounded-full bg-popover px-3 py-1.5 text-[13px] text-muted shadow-pop">
                 <CursorPointer className="size-3.5" /> Click the map to add a geofence
               </div>

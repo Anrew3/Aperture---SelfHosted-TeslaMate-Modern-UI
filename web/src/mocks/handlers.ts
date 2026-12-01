@@ -10,7 +10,7 @@ import type {
 import { hoursByRate, validateSchedule } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
-import { mockCarControl, mockCarControlConfigured, mockControlsBlock, mockSecurity, mockUpdateSecurity } from './control'
+import { mockCarControl, mockCarControlConfigured, mockControlsBlock, mockSecurity, mockUpdateSecurity, mockViewOnly, mockViewOnlyBlock } from './control'
 import { defaultSmartSettings, mockSmartCharge, smartSettings } from './smartCharge'
 import { insightHandlers, insightSettings, notifyState } from './insights'
 import { vehicleHandlers, vehicleSettings } from './vehicle'
@@ -483,6 +483,9 @@ export const handlers = [
     if (exp === 'network') return HttpResponse.error()
     if (exp === '401') return err(401, 'unauthorized', 'Session expired')
     if (mockAuthMode() === 'password' && !passwordSession.signedIn() && path !== `${API}/auth/logout`) return err(401, 'unauthorized', 'Sign in required')
+    // View-only mode: mutating requests are refused before any handler runs (as the backend's router guard).
+    const vo = mockViewOnlyBlock(request.method, path, API)
+    if (vo) return err(...vo)
   }),
   http.get(`${API}/health`, async () => {
     await latency()
@@ -519,7 +522,7 @@ export const handlers = [
   }),
   http.get(`${API}/settings`, async () => {
     await latency()
-    return HttpResponse.json({ ...settings, ...mockCarControl() })
+    return HttpResponse.json({ ...settings, ...mockCarControl(), view_only: mockViewOnly() })
   }),
   http.put(`${API}/settings`, async ({ request }) => {
     const bad = csrf(request)
@@ -531,7 +534,7 @@ export const handlers = [
     if (b.theme !== undefined && !['system', 'dark', 'light'].includes(b.theme)) return err(400, 'validation', 'invalid theme')
     Object.assign(settings.app, b)
     await latency()
-    return HttpResponse.json({ ...settings, ...mockCarControl() })
+    return HttpResponse.json({ ...settings, ...mockCarControl(), view_only: mockViewOnly() })
   }),
   http.get(`${API}/map/config`, async () => {
     // Pages demo: static Austin + central Texas extracts next to the app (added by the demo workflow).

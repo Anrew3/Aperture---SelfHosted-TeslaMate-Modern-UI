@@ -177,9 +177,10 @@ export const SECTIONS: SectionDef[] = [
     id: 'privacy',
     title: 'Privacy & Security',
     icon: 'shield',
-    summary: 'Ultra Secure Mode, internet access, vehicle controls, encryption',
-    keywords: ['security', 'privacy', 'offline', 'egress', 'lockdown'],
+    summary: 'View-only, Ultra Secure Mode, internet access, vehicle controls, encryption',
+    keywords: ['security', 'privacy', 'offline', 'egress', 'lockdown', 'read-only'],
     rows: [
+      { id: 'viewonly', label: 'View-only mode', keywords: ['read-only', 'readonly', 'lock', 'display only'] },
       { id: 'ultra', label: 'Ultra Secure Mode', keywords: ['offline', 'lockdown', 'airplane'] },
       { id: 'internet', label: 'Internet Access', keywords: ['egress', 'offline', 'network'] },
       { id: 'controls', label: 'Vehicle Controls', keywords: ['commands', 'car control', 'teslamateapi'] },
