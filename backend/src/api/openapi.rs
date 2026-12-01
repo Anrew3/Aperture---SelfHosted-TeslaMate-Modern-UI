@@ -131,6 +131,12 @@ authenticate at the proxy instead.",
                 let Some(op) = op.as_mut() else { continue };
                 let public = op.security.as_ref().is_some_and(|s| s.iter().all(|r| *r == SecurityRequirement::default()));
                 let write = method != "get";
+                // Unique operation ids (`<tag>_<handler>`), e.g. `ai_get_settings`.
+                if let (Some(tag), Some(id)) = (op.tags.as_ref().and_then(|t| t.first()), op.operation_id.as_ref())
+                    && !id.starts_with(&format!("{tag}_"))
+                {
+                    op.operation_id = Some(format!("{tag}_{id}"));
+                }
                 if write {
                     let has = op.parameters.as_ref().is_some_and(|ps| ps.iter().any(|p| matches!(p, RefOr::T(p) if p.name == "X-Aperture")));
                     if !has {

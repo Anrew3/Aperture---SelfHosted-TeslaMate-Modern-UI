@@ -310,7 +310,7 @@ async fn key_handling() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!((v["mode"].as_str(), v["effective_mode"].as_str(), v["use_member_rate"].as_bool()), (Some("auto"), Some("auto"), Some(true)));
     let (s, _, _) = call(&a2, Method::PUT, "/api/v1/integrations/dcfc", Some(json!({"mode": "sometimes"}))).await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     call(&a2, Method::PUT, "/api/v1/settings", Some(json!({"currency": "EUR"}))).await;
     let (_, v, _) = call(&a2, Method::GET, "/api/v1/integrations/dcfc", None).await;
     assert_eq!((v["effective_mode"].as_str(), v["auto_available"].as_bool()), (Some("suggest"), Some(false)));

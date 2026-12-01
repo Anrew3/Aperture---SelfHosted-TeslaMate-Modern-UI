@@ -72,6 +72,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      # src/api/schema.d.ts must match docs/openapi.json (the backend's `contract` test
+      # checks that docs/openapi.json matches the code).
+      - name: Generated API types are current
+        run: pnpm check:api
       # Known high/critical advisories in production dependencies fail the build. Exceptions:
       # `auditConfig.ignoreGhsas` in web/pnpm-workspace.yaml, each with a reason (SECURITY.md).
       - name: Audit production dependencies
@@ -97,3 +101,69 @@ jobs:
       - run: mkdir -p dist/tiles && cp .basemap/basemap.pmtiles dist/tiles/basemap.pmtiles
       - name: Smoke-test the demo
         run: SMOKE_REQUIRE_BASEMAP=1 pnpm smoke:demo
+
+  # OWASP ZAP API scan of a running backend (against the throwaway test database), driven by
+  # the generated contract (docs/openapi.json, served by debug builds only). Rules and
+  # justified ignores: .zap/rules.tsv. High-risk findings (injection, XSS, traversal, SSRF, …)
+  # fail the job; warnings are reported in the artifact.
+  zap:
+    name: zap (OWASP API scan)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          key: zap
+      - name: Start throwaway Postgres with fixtures
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          export PGBIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
+          scripts/test-db.sh up | tee /tmp/db.env
+          grep '^TEST_DATABASE_URL=' /tmp/db.env >> "$GITHUB_ENV"
+      - name: Build (debug build, serves /api/v1/openapi.json)
+        working-directory: backend
+        run: cargo build --locked
+      # APERTURE_AUTH=none is only accepted on a loopback bind. Rate limits are off so the
+      # scanner reaches the handlers instead of 429s (they are covered by tests/contract.rs).
+      - name: Start Aperture on 127.0.0.1:8080
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/state"
+          APERTURE_AUTH=none APERTURE_BIND=127.0.0.1:8080 DATABASE_URL="$TEST_DATABASE_URL" \
+            APERTURE_STATE_DIR="$RUNNER_TEMP/state" APERTURE_TILES_DIR="$RUNNER_TEMP/tiles" APERTURE_RATE_LIMIT=off \
+            nohup target/debug/aperture > "$RUNNER_TEMP/aperture.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/aperture.pid"
+          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:8080/api/v1/health >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/aperture.log"; exit 1
+      - name: ZAP API scan
+        uses: zaproxy/action-api-scan@5158fe4d9d8fcc75ea204db81317cce7f9e5453d # v0.10.0
+        env:
+          # The CSRF header every mutating request needs, so the scan reaches the handlers.
+          ZAP_AUTH_HEADER: X-Aperture
+          ZAP_AUTH_HEADER_VALUE: "1"
+        with:
+          target: http://127.0.0.1:8080/api/v1/openapi.json
+          format: openapi
+          rules_file_name: .zap/rules.tsv
+          # -I: warnings are reported, only FAIL rules (high risk) fail the job.
+          cmd_options: -I
+          fail_action: true
+          allow_issue_writing: false
+          artifact_name: zap-api-scan
+      - name: Stop Aperture and Postgres
+        if: always()
+        working-directory: backend
+        run: |
+          kill "$(cat "$RUNNER_TEMP/aperture.pid")" 2>/dev/null || true
+          PGBIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" scripts/test-db.sh down

@@ -15,7 +15,7 @@
           "commands"
         ],
         "summary": "Send one allowlisted command to the car (after the user confirmed it).",
-        "operationId": "execute",
+        "operationId": "commands_execute",
         "parameters": [
           {
             "name": "id",
@@ -176,7 +176,7 @@
           "commands"
         ],
         "summary": "The command audit log, newest first.",
-        "operationId": "log",
+        "operationId": "commands_log",
         "parameters": [
           {
             "name": "limit",
@@ -279,7 +279,7 @@
           "system"
         ],
         "summary": "Liveness and dependency status (no auth).",
-        "operationId": "health",
+        "operationId": "system_health",
         "responses": {
           "200": {
             "description": "Health",
@@ -333,7 +333,7 @@
           "auth"
         ],
         "summary": "Sign in (password mode only); sets the session cookie.",
-        "operationId": "login",
+        "operationId": "auth_login",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -451,7 +451,7 @@
           "auth"
         ],
         "summary": "Who is signed in (no auth: answers 401 with `auth_mode` when nobody is).",
-        "operationId": "me",
+        "operationId": "auth_me",
         "responses": {
           "200": {
             "description": "The current user",
@@ -515,7 +515,7 @@
           "auth"
         ],
         "summary": "Sign out (clears the session cookie in password mode).",
-        "operationId": "logout",
+        "operationId": "auth_logout",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -606,7 +606,7 @@
           "settings"
         ],
         "summary": "TeslaMate settings, app settings and car-control status.",
-        "operationId": "get_settings",
+        "operationId": "settings_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -670,7 +670,7 @@
           "settings"
         ],
         "summary": "Change app settings (currency, heatmap resolution, theme).",
-        "operationId": "put_settings",
+        "operationId": "settings_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -791,7 +791,7 @@
           "settings"
         ],
         "summary": "Privacy & Security: Ultra Secure Mode, Internet Access, Vehicle Controls, View-only mode.",
-        "operationId": "get_security",
+        "operationId": "settings_get_security",
         "responses": {
           "200": {
             "description": "Security settings",
@@ -855,7 +855,7 @@
           "settings"
         ],
         "summary": "Change Privacy & Security switches. Loosening (Ultra Secure or View-only off) needs\n`confirm: true`; while View-only mode is on, turning it off is the only change accepted.\nNot registered when `APERTURE_VIEW_ONLY` locks View-only mode.",
-        "operationId": "put_security",
+        "operationId": "settings_put_security",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -986,7 +986,7 @@
           "system"
         ],
         "summary": "The offline basemap, if one is installed.",
-        "operationId": "map_config",
+        "operationId": "system_map_config",
         "responses": {
           "200": {
             "description": "Map config",
@@ -1052,7 +1052,7 @@
           "cars"
         ],
         "summary": "All cars in TeslaMate.",
-        "operationId": "list",
+        "operationId": "cars_list",
         "responses": {
           "200": {
             "description": "Cars",
@@ -1121,7 +1121,7 @@
           "cars"
         ],
         "summary": "The car's live state (MQTT, else the latest database row).",
-        "operationId": "state",
+        "operationId": "cars_state",
         "parameters": [
           {
             "name": "id",
@@ -1210,7 +1210,7 @@
           "cars"
         ],
         "summary": "Lifetime totals for the overview.",
-        "operationId": "summary",
+        "operationId": "cars_summary",
         "parameters": [
           {
             "name": "id",
@@ -1299,7 +1299,7 @@
           "cars"
         ],
         "summary": "The departure plan (\"Time to go\").",
-        "operationId": "get_departure",
+        "operationId": "cars_get_departure",
         "parameters": [
           {
             "name": "id",
@@ -1376,7 +1376,7 @@
           "cars"
         ],
         "summary": "Save the departure plan (sends nothing to the car).",
-        "operationId": "put_departure",
+        "operationId": "cars_put_departure",
         "parameters": [
           {
             "name": "id",
@@ -1508,7 +1508,7 @@
           "cars"
         ],
         "summary": "Smart charge scheduling: settings, plan and status.",
-        "operationId": "get_smart_charge",
+        "operationId": "cars_get_smart_charge",
         "parameters": [
           {
             "name": "id",
@@ -1585,7 +1585,7 @@
           "cars"
         ],
         "summary": "Change smart charge settings (automation needs `confirm: true`).",
-        "operationId": "put_smart_charge",
+        "operationId": "cars_put_smart_charge",
         "parameters": [
           {
             "name": "id",
@@ -1717,7 +1717,7 @@
           "drives"
         ],
         "summary": "Drives of a car, newest first.",
-        "operationId": "list",
+        "operationId": "drives_list",
         "parameters": [
           {
             "name": "id",
@@ -1851,7 +1851,7 @@
           "drives"
         ],
         "summary": "Drive totals and per-bucket series.",
-        "operationId": "stats",
+        "operationId": "drives_stats",
         "parameters": [
           {
             "name": "id",
@@ -1976,7 +1976,7 @@
           "drives"
         ],
         "summary": "One drive with its GPS path.",
-        "operationId": "detail",
+        "operationId": "drives_detail",
         "parameters": [
           {
             "name": "id",
@@ -2065,7 +2065,7 @@
           "charges"
         ],
         "summary": "Charging sessions of a car, newest first.",
-        "operationId": "list",
+        "operationId": "charges_list",
         "parameters": [
           {
             "name": "id",
@@ -2209,7 +2209,7 @@
           "charges"
         ],
         "summary": "Charging totals and per-bucket series.",
-        "operationId": "stats",
+        "operationId": "charges_stats",
         "parameters": [
           {
             "name": "id",
@@ -2347,7 +2347,7 @@
           "charges"
         ],
         "summary": "One charging session with its samples and cost breakdown.",
-        "operationId": "detail",
+        "operationId": "charges_detail",
         "parameters": [
           {
             "name": "id",
@@ -2434,7 +2434,7 @@
           "charges"
         ],
         "summary": "Set (or clear) a session's cost by hand.",
-        "operationId": "patch",
+        "operationId": "charges_patch",
         "parameters": [
           {
             "name": "id",
@@ -2576,7 +2576,7 @@
           "dcfc"
         ],
         "summary": "The price suggestion for one charging session.",
-        "operationId": "get_suggestion",
+        "operationId": "dcfc_get_suggestion",
         "parameters": [
           {
             "name": "id",
@@ -2665,7 +2665,7 @@
           "dcfc"
         ],
         "summary": "Accept (apply the suggested cost).",
-        "operationId": "accept",
+        "operationId": "dcfc_accept",
         "parameters": [
           {
             "name": "id",
@@ -2807,7 +2807,7 @@
           "dcfc"
         ],
         "summary": "Reject.",
-        "operationId": "reject",
+        "operationId": "dcfc_reject",
         "parameters": [
           {
             "name": "id",
@@ -2949,7 +2949,7 @@
           "dcfc"
         ],
         "summary": "Undo an accept or reject.",
-        "operationId": "undo",
+        "operationId": "dcfc_undo",
         "parameters": [
           {
             "name": "id",
@@ -3091,7 +3091,7 @@
           "dcfc"
         ],
         "summary": "DCFC Tracker settings. The key is never returned (only `last4`).",
-        "operationId": "get_settings",
+        "operationId": "dcfc_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -3155,7 +3155,7 @@
           "dcfc"
         ],
         "summary": "Change DCFC Tracker settings; save or clear the API key (write-only).",
-        "operationId": "put_settings",
+        "operationId": "dcfc_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -3286,7 +3286,7 @@
           "dcfc"
         ],
         "summary": "Validates the configured key with `GET /usage` (not counted against the quota).",
-        "operationId": "test",
+        "operationId": "dcfc_test",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -3407,7 +3407,7 @@
           "dcfc"
         ],
         "summary": "Background sync status.",
-        "operationId": "status",
+        "operationId": "dcfc_status",
         "responses": {
           "200": {
             "description": "Status",
@@ -3473,7 +3473,7 @@
           "dcfc"
         ],
         "summary": "Starts a run now (in the background) and returns 202 with the status.",
-        "operationId": "sync",
+        "operationId": "dcfc_sync",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -3584,7 +3584,7 @@
           "ai"
         ],
         "summary": "Ion settings, providers and this month's usage. Keys are never returned.",
-        "operationId": "get_settings",
+        "operationId": "ai_get_settings",
         "responses": {
           "200": {
             "description": "Ion settings",
@@ -3648,7 +3648,7 @@
           "ai"
         ],
         "summary": "Change Ion settings; save or clear a provider key (write-only).",
-        "operationId": "put_settings",
+        "operationId": "ai_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -3779,7 +3779,7 @@
           "ai"
         ],
         "summary": "Ask Ion. Answers as `text/event-stream` (events `start`, `delta`, `tool`, `proposal`,\n`done`, `error`; see docs/API.md \"Ion\").",
-        "operationId": "chat",
+        "operationId": "ai_chat",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -3900,7 +3900,7 @@
           "ai"
         ],
         "summary": "Recent Ion conversations.",
-        "operationId": "list_conversations",
+        "operationId": "ai_list_conversations",
         "responses": {
           "200": {
             "description": "Conversations",
@@ -3969,7 +3969,7 @@
           "ai"
         ],
         "summary": "One conversation with its messages.",
-        "operationId": "get_conversation",
+        "operationId": "ai_get_conversation",
         "parameters": [
           {
             "name": "id",
@@ -4055,7 +4055,7 @@
           "ai"
         ],
         "summary": "Delete a conversation.",
-        "operationId": "delete_conversation",
+        "operationId": "ai_delete_conversation",
         "parameters": [
           {
             "name": "id",
@@ -4179,7 +4179,7 @@
           "ai"
         ],
         "summary": "Change proposals (newest first).",
-        "operationId": "list_proposals",
+        "operationId": "ai_list_proposals",
         "parameters": [
           {
             "name": "status",
@@ -4277,7 +4277,7 @@
           "ai"
         ],
         "summary": "Apply a proposal.",
-        "operationId": "apply_proposal",
+        "operationId": "ai_apply_proposal",
         "parameters": [
           {
             "name": "id",
@@ -4418,7 +4418,7 @@
           "ai"
         ],
         "summary": "Dismiss a proposal.",
-        "operationId": "dismiss_proposal",
+        "operationId": "ai_dismiss_proposal",
         "parameters": [
           {
             "name": "id",
@@ -4559,7 +4559,7 @@
           "ai"
         ],
         "summary": "Undo a proposal.",
-        "operationId": "undo_proposal",
+        "operationId": "ai_undo_proposal",
         "parameters": [
           {
             "name": "id",
@@ -4700,7 +4700,7 @@
           "ai"
         ],
         "summary": "The AI audit log (tool calls, applies, undos), newest first.",
-        "operationId": "audit",
+        "operationId": "ai_audit",
         "responses": {
           "200": {
             "description": "Audit entries",
@@ -4769,7 +4769,7 @@
           "ai"
         ],
         "summary": "MCP clients (tokens are never returned after creation).",
-        "operationId": "list_clients",
+        "operationId": "ai_list_clients",
         "responses": {
           "200": {
             "description": "Clients",
@@ -4836,7 +4836,7 @@
           "ai"
         ],
         "summary": "Create an MCP client; the token is shown once.",
-        "operationId": "create_client",
+        "operationId": "ai_create_client",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -4957,7 +4957,7 @@
           "ai"
         ],
         "summary": "Revoke an MCP client.",
-        "operationId": "revoke_client",
+        "operationId": "ai_revoke_client",
         "parameters": [
           {
             "name": "id",
@@ -5081,7 +5081,7 @@
           "geofences"
         ],
         "summary": "All geofences with usage stats and tariffs.",
-        "operationId": "list",
+        "operationId": "geofences_list",
         "responses": {
           "200": {
             "description": "Geofences",
@@ -5148,7 +5148,7 @@
           "geofences"
         ],
         "summary": "Create a geofence (in TeslaMate's table).",
-        "operationId": "create",
+        "operationId": "geofences_create",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -5269,7 +5269,7 @@
           "geofences"
         ],
         "summary": "What a geofence (draft) would match: charges and drive ends. Changes nothing.",
-        "operationId": "impact",
+        "operationId": "geofences_impact",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -5390,7 +5390,7 @@
           "geofences"
         ],
         "summary": "Update a geofence.",
-        "operationId": "update",
+        "operationId": "geofences_update",
         "parameters": [
           {
             "name": "id",
@@ -5530,7 +5530,7 @@
           "geofences"
         ],
         "summary": "Delete a geofence.",
-        "operationId": "delete",
+        "operationId": "geofences_delete",
         "parameters": [
           {
             "name": "id",
@@ -5655,7 +5655,7 @@
           "geofences"
         ],
         "summary": "Recalculate session costs in a geofence from its pricing.",
-        "operationId": "recalculate",
+        "operationId": "geofences_recalculate",
         "parameters": [
           {
             "name": "id",
@@ -5797,7 +5797,7 @@
           "geofences"
         ],
         "summary": "The geofence's time-of-use schedule.",
-        "operationId": "get_tariff",
+        "operationId": "geofences_get_tariff",
         "parameters": [
           {
             "name": "id",
@@ -5884,7 +5884,7 @@
           "geofences"
         ],
         "summary": "Save the geofence's time-of-use schedule.",
-        "operationId": "put_tariff",
+        "operationId": "geofences_put_tariff",
         "parameters": [
           {
             "name": "id",
@@ -6024,7 +6024,7 @@
           "geofences"
         ],
         "summary": "Delete the geofence's schedule.",
-        "operationId": "delete_tariff",
+        "operationId": "geofences_delete_tariff",
         "parameters": [
           {
             "name": "id",
@@ -6149,7 +6149,7 @@
           "geofences"
         ],
         "summary": "Preview a schedule: segments and hours per rate. Changes nothing.",
-        "operationId": "preview_tariff",
+        "operationId": "geofences_preview_tariff",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -6270,7 +6270,7 @@
           "drives"
         ],
         "summary": "H3 energy / efficiency heatmap of a car's drives.",
-        "operationId": "heatmap",
+        "operationId": "drives_heatmap",
         "parameters": [
           {
             "name": "id",
@@ -6406,7 +6406,7 @@
           "insights"
         ],
         "summary": "Insights settings (trip detection, CO₂, the comparison car, fuel prices).",
-        "operationId": "get_settings",
+        "operationId": "insights_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -6470,7 +6470,7 @@
           "insights"
         ],
         "summary": "Change insights settings.",
-        "operationId": "put_settings",
+        "operationId": "insights_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -6591,7 +6591,7 @@
           "insights"
         ],
         "summary": "Fuel price status (EIA / ECB, opt-in) and the price in use.",
-        "operationId": "get_fuel",
+        "operationId": "insights_get_fuel",
         "parameters": [
           {
             "name": "car_id",
@@ -6668,7 +6668,7 @@
           "insights"
         ],
         "summary": "Save or clear the EIA API key.",
-        "operationId": "put_fuel",
+        "operationId": "insights_put_fuel",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -6799,7 +6799,7 @@
           "insights"
         ],
         "summary": "Fetches now in the background (ignores the once-a-day limit).\nFetch fuel prices now (in the background).",
-        "operationId": "sync_fuel",
+        "operationId": "insights_sync_fuel",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -6910,7 +6910,7 @@
           "insights"
         ],
         "summary": "Battery health (capacity trend, degradation).",
-        "operationId": "battery",
+        "operationId": "insights_battery",
         "parameters": [
           {
             "name": "id",
@@ -6989,7 +6989,7 @@
           "insights"
         ],
         "summary": "Vampire drain while parked.",
-        "operationId": "vampire",
+        "operationId": "insights_vampire",
         "parameters": [
           {
             "name": "id",
@@ -7090,7 +7090,7 @@
           "insights"
         ],
         "summary": "Where the energy went (driving, parked, climate).",
-        "operationId": "energy",
+        "operationId": "insights_energy",
         "parameters": [
           {
             "name": "id",
@@ -7191,7 +7191,7 @@
           "insights"
         ],
         "summary": "Savings against the comparison car.",
-        "operationId": "savings",
+        "operationId": "insights_savings",
         "parameters": [
           {
             "name": "id",
@@ -7292,7 +7292,7 @@
           "insights"
         ],
         "summary": "A year or month in review.",
-        "operationId": "recap",
+        "operationId": "insights_recap",
         "parameters": [
           {
             "name": "id",
@@ -7391,7 +7391,7 @@
           "insights"
         ],
         "summary": "Trips (drives joined into journeys).",
-        "operationId": "trips",
+        "operationId": "insights_trips",
         "parameters": [
           {
             "name": "id",
@@ -7492,7 +7492,7 @@
           "insights"
         ],
         "summary": "One trip, by the id of its first drive.",
-        "operationId": "trip",
+        "operationId": "insights_trip",
         "parameters": [
           {
             "name": "id",
@@ -7581,7 +7581,7 @@
           "vehicle"
         ],
         "summary": "The vehicle profile (decoded VIN, specs, age, warranty).",
-        "operationId": "report",
+        "operationId": "vehicle_report",
         "parameters": [
           {
             "name": "id",
@@ -7668,7 +7668,7 @@
           "vehicle"
         ],
         "summary": "Override the delivery date.",
-        "operationId": "put",
+        "operationId": "vehicle_put",
         "parameters": [
           {
             "name": "id",
@@ -7810,7 +7810,7 @@
           "vehicle"
         ],
         "summary": "Open recalls (NHTSA, opt-in).",
-        "operationId": "recalls",
+        "operationId": "vehicle_recalls",
         "parameters": [
           {
             "name": "id",
@@ -7899,7 +7899,7 @@
           "vehicle"
         ],
         "summary": "Vehicle profile settings (NHTSA lookups, opt-in).",
-        "operationId": "get_settings",
+        "operationId": "vehicle_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -7963,7 +7963,7 @@
           "vehicle"
         ],
         "summary": "Change vehicle profile settings.",
-        "operationId": "put_settings",
+        "operationId": "vehicle_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -8084,7 +8084,7 @@
           "range"
         ],
         "summary": "Search the car's own places (geofences, addresses, drive destinations).",
-        "operationId": "places",
+        "operationId": "range_places",
         "parameters": [
           {
             "name": "id",
@@ -8176,7 +8176,7 @@
           "range"
         ],
         "summary": "\"Can I make it?\": predicted arrival state of charge for one destination.",
-        "operationId": "predict",
+        "operationId": "range_predict",
         "parameters": [
           {
             "name": "id",
@@ -8403,7 +8403,7 @@
           "parking"
         ],
         "summary": "Parking stays (where and how long the car was parked), newest first.",
-        "operationId": "stays",
+        "operationId": "parking_stays",
         "parameters": [
           {
             "name": "id",
@@ -8526,7 +8526,7 @@
           "parking"
         ],
         "summary": "H3 heatmap of parked time.",
-        "operationId": "heatmap",
+        "operationId": "parking_heatmap",
         "parameters": [
           {
             "name": "id",
@@ -8649,7 +8649,7 @@
           "parking"
         ],
         "summary": "The most-used parking spots.",
-        "operationId": "spots",
+        "operationId": "parking_spots",
         "parameters": [
           {
             "name": "id",
@@ -8772,7 +8772,7 @@
           "parking"
         ],
         "summary": "Parking history settings.",
-        "operationId": "get_settings",
+        "operationId": "parking_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -8836,7 +8836,7 @@
           "parking"
         ],
         "summary": "Change parking history settings.",
-        "operationId": "put_settings",
+        "operationId": "parking_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -8957,7 +8957,7 @@
           "notifications"
         ],
         "summary": "Notification settings. The URL and token are never returned (host / last4 only).",
-        "operationId": "get_settings",
+        "operationId": "notifications_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -9021,7 +9021,7 @@
           "notifications"
         ],
         "summary": "Change notification settings; save or clear the URL and token (write-only).",
-        "operationId": "put_settings",
+        "operationId": "notifications_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -9152,7 +9152,7 @@
           "notifications"
         ],
         "summary": "Sends one test message to the configured target (works while disabled, so it can be tried first).",
-        "operationId": "test",
+        "operationId": "notifications_test",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -9273,7 +9273,7 @@
           "tesla"
         ],
         "summary": "Tesla connection settings. Tokens are never returned (only `last4`).",
-        "operationId": "get_settings",
+        "operationId": "tesla_get_settings",
         "responses": {
           "200": {
             "description": "Settings",
@@ -9337,7 +9337,7 @@
           "tesla"
         ],
         "summary": "Change Tesla connection settings; save or clear the token (write-only).",
-        "operationId": "put_settings",
+        "operationId": "tesla_put_settings",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -9468,7 +9468,7 @@
           "tesla"
         ],
         "summary": "Check the token against the selected provider.",
-        "operationId": "test",
+        "operationId": "tesla_test",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -9589,7 +9589,7 @@
           "tesla"
         ],
         "summary": "Background sync status.",
-        "operationId": "status",
+        "operationId": "tesla_status",
         "responses": {
           "200": {
             "description": "Status",
@@ -9655,7 +9655,7 @@
           "tesla"
         ],
         "summary": "Starts a run now (charging history + FSD history) in the background; 202 with the status.\nThe body is optional.",
-        "operationId": "sync",
+        "operationId": "tesla_sync",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -9782,7 +9782,7 @@
           "tesla"
         ],
         "summary": "Re-match imported sessions to TeslaMate charges.",
-        "operationId": "rematch",
+        "operationId": "tesla_rematch",
         "parameters": [
           {
             "name": "X-Aperture",
@@ -9893,7 +9893,7 @@
           "tesla"
         ],
         "summary": "Imported Tesla charging sessions, newest first.",
-        "operationId": "sessions",
+        "operationId": "tesla_sessions",
         "parameters": [
           {
             "name": "status",
@@ -9991,7 +9991,7 @@
           "tesla"
         ],
         "summary": "FSD miles of one drive.",
-        "operationId": "drive_fsd",
+        "operationId": "tesla_drive_fsd",
         "parameters": [
           {
             "name": "id",
@@ -10080,7 +10080,7 @@
           "tesla"
         ],
         "summary": "FSD miles over a period.",
-        "operationId": "insights_fsd",
+        "operationId": "tesla_insights_fsd",
         "parameters": [
           {
             "name": "id",
@@ -10192,7 +10192,7 @@
         ],
         "summary": "`event: state` with a full `LiveEvent` snapshot; initial snapshots for all\nknown cars are sent on connect. Keep-alive comments every 15 s (Cloudflare\nends idle responses after ~100–125 s).",
         "description": "Proxy-friendly: `Cache-Control: no-cache` and `X-Accel-Buffering: no` stop\nintermediaries (nginx-style proxies, Cloudflare) from buffering, and the\ncompression layer skips `text/event-stream`.",
-        "operationId": "stream",
+        "operationId": "stream_stream",
         "responses": {
           "200": {
             "description": "Server-sent events: `event: state` with a `LiveEvent` JSON body",

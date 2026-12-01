@@ -152,7 +152,7 @@ async fn read_endpoints() {
     assert_eq!(g["items"].as_array().unwrap().len(), 2);
     let (s, e) = call(&app, Method::GET, "/api/v1/cars/1/drives?limit=501", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert_eq!(e["error"]["code"], "bad_request");
+    assert_eq!(e["error"]["code"], "invalid_request");
     let (s, _) = call(&app, Method::GET, "/api/v1/cars/1/drives?from=yesterday", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 

@@ -100,6 +100,18 @@ fn openapi_spec_is_current() {
 }
 
 #[test]
+fn operation_ids_are_unique() {
+    let spec = serde_json::to_value(aperture::api::openapi()).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        for (m, op) in item.as_object().unwrap() {
+            let id = op["operationId"].as_str().unwrap_or_else(|| panic!("{m} {path}: no operationId"));
+            assert!(seen.insert(id.to_string()), "{m} {path}: duplicate operationId {id}");
+        }
+    }
+}
+
+#[test]
 fn every_request_body_is_a_named_strict_schema() {
     let spec = serde_json::to_value(aperture::api::openapi()).unwrap();
     let schemas = &spec["components"]["schemas"];

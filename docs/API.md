@@ -1,13 +1,31 @@
 # Aperture API v1 — contract
 
-The single source of truth for `backend/` and `web/`. Change it here first.
+The human overview of the API between `backend/` and `web/`. Change it here first, then in code.
+
+**Machine contract: [`docs/openapi.json`](openapi.json)** (OpenAPI 3.1). It is generated from the backend's route
+annotations (`utoipa`; every route is registered through `utoipa_axum::routes!`, so router and spec cannot drift) and
+checked in CI: `cargo test --test contract` fails while it is stale (regenerate with
+`APERTURE_UPDATE_OPENAPI=1 cargo test --test contract openapi_spec_is_current`). The web types in
+`web/src/api/schema.d.ts` are generated from it with `openapi-typescript` (`pnpm gen:api`; CI runs `pnpm check:api`).
+Debug builds also serve it at `GET /api/v1/openapi.json`; release builds do not, and there is no Swagger UI.
 
 ## Conventions
 - Base path `/api/v1`. JSON, `snake_case` keys. Timestamps are ISO-8601 UTC strings (`"2026-11-30T14:00:00Z"`).
 - **All units are metric** (km, km/h, °C, kWh, kW, Wh/km, bar). The client converts for display.
 - Money is a plain number in the configured currency (`AppSettings.currency`). Unknown cost → `null`.
 - Errors: HTTP 4xx/5xx with body `{ "error": { "code": string, "message": string, "auth_mode"?: AuthMode } }`
-  (`auth_mode` is present on every 401).
+  (`auth_mode` is present on every 401). Messages never contain internals (SQL, parser positions, echoed values).
+- **Strict input.** Every body and query is checked against the contract before a handler runs: unknown fields are
+  rejected (`deny_unknown_fields`), every field has bounds (`garde`: ranges, lengths, enums, ISO timestamps, lat/lon,
+  money ≥ 0, ids ≥ 1), path ids are positive integers (or `[A-Za-z0-9_-]{1,64}` keys). Any failure, and any semantic
+  validation error, is 400 `invalid_request` (formerly `bad_request`).
+- Bodies are JSON only: a mutating request with a body needs `Content-Type: application/json` (else 415
+  `unsupported_media_type`); bodies over 64 KiB → 413 `payload_too_large`. Bodiless POSTs (sync, accept, …) need no body.
+- Rate limits (per client: the socket peer, or the first untrusted `X-Forwarded-For` hop behind a trusted proxy):
+  every `/api` and `/mcp` request `APERTURE_RATE_LIMIT_PER_MIN` (default 600) with bursts of
+  `APERTURE_RATE_LIMIT_BURST` (120); login, Ion chat and car commands also `APERTURE_RATE_LIMIT_STRICT_PER_MIN` (10)
+  with bursts of `APERTURE_RATE_LIMIT_STRICT_BURST` (10). Over the limit → 429 `rate_limited` with `Retry-After`.
+  `APERTURE_RATE_LIMIT=off` turns both off.
 - Pagination: `?limit=` (default 50, max 500) and `?cursor=` (opaque). Response `{ items, next_cursor: string|null }`.
 - Date filters: `?from=` / `?to=` (ISO-8601, both optional, inclusive/exclusive).
 - Mutating requests (`POST/PUT/PATCH/DELETE`) must send header `X-Aperture: 1` (CSRF guard); otherwise 403.
@@ -52,6 +70,7 @@ interface Settings {
   app: AppSettings;
   car_control: CarControlStatus; car_control_reason: CarControlReason | null;
   car_commands: CarCommandName[] /* allowlisted commands; [] when disabled */;
+  view_only: boolean /* View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls */;
 }
 interface AppSettings { currency: string /* ISO 4217, default "USD" */; heatmap_default_resolution: number /* 6..11, default 9 */; theme: "system" | "dark" | "light" /* default "light" */ }
 
@@ -858,6 +877,8 @@ interface SecuritySettings {
   };
   car_control: CarControlStatus /* as configured at startup (compile time + env), ignoring the runtime block */;
   car_control_reason: CarControlReason | null /* configured reason; null when configured enabled */;
+  view_only: boolean        /* View-only mode in effect: the stored switch, or forced by APERTURE_VIEW_ONLY */;
+  view_only_locked: boolean /* APERTURE_VIEW_ONLY=on: can't be turned off; PUT /security does not exist */;
   encryption: EncryptionStatus /* read-only; see "Secrets & encryption" below */;
 }
 interface EncryptionStatus {
@@ -868,7 +889,10 @@ interface EncryptionStatus {
   ion_history: boolean        /* Ion conversations are stored (encrypted); false without a master key (kept in memory only) */;
   tesla_raw_json: boolean     /* raw Tesla charging-history JSON is stored (encrypted); false without a master key (skipped) */;
 }
-// PUT body: { ultra_secure?: boolean; internet_access?: boolean; vehicle_controls?: boolean; confirm?: boolean }
+// PUT body: { ultra_secure?: boolean; internet_access?: boolean; vehicle_controls?: boolean; view_only?: boolean;
+//             confirm?: boolean }
+//   view_only true → false needs confirm: true. While view_only is on, { view_only: false, confirm: true } is the only
+//   accepted body (anything else → 403 view_only).
 //   ultra_secure true → false needs confirm: true (400 confirmation_required).
 //   While locked, ultra_secure: false, internet_access: true or vehicle_controls: true → 409 ultra_secure_locked.
 
@@ -876,7 +900,7 @@ interface EncryptionStatus {
 type CarControlStatus = "enabled" | "disabled";
 // "Ultra Secure Mode": APERTURE_ULTRA_SECURE=on, or Ultra Secure Mode switched on in Settings → Privacy & Security;
 // "turned off in Settings": the Vehicle Controls switch is off. Both runtime blocks report car_commands: [].
-type CarControlReason = "disabled by environment" | "not compiled in" | "Ultra Secure Mode" | "turned off in Settings";
+type CarControlReason = "disabled by environment" | "not compiled in" | "Ultra Secure Mode" | "turned off in Settings" | "View-only mode";
 type CarCommandName =
   | "wake_up" | "charge_start" | "charge_stop" | "set_charge_limit" | "set_charging_amps"
   | "charge_port_door_open" | "charge_port_door_close" | "auto_conditioning_start" | "auto_conditioning_stop"
@@ -1408,6 +1432,20 @@ vehicle_controls}`), applied at startup and on every change:
   `SecuritySettings.locked = true`, `ultra_secure = true`, and loosening anything returns 409 `ultra_secure_locked`.
 - **UI:** turning Ultra Secure on is instant; turning it off opens a confirmation sheet (`confirm: true`). Sections whose
   feature is blocked show "Blocked by Ultra Secure Mode", and the top bar shows a shield while the mode is on.
+
+## View-only mode
+
+"The main page only displays data." Settings → Privacy & Security → View-only mode, or `APERTURE_VIEW_ONLY=on`.
+- **Env lock (`APERTURE_VIEW_ONLY=on`):** no mutating route is registered at all (404/405), including
+  `PUT /security`, car commands and every sync/test/apply. Only `POST /auth/login` and `/auth/logout` remain.
+  `SecuritySettings.view_only_locked = true`; it can't be turned off without restarting with the variable unset.
+- **From Settings:** stored in `security.view_only`. Every `POST/PUT/PATCH/DELETE` answers 403 `view_only` (checked
+  before the handler), except login/logout and `PUT /security` with `{ "view_only": false, "confirm": true }`.
+  Ion chat is a POST and is off too (it writes conversations and proposals).
+- Vehicle controls are blocked at run time while on (`car_control_reason: "View-only mode"`), so smart-charging
+  automation and applied proposals send nothing either.
+- `Settings.view_only` tells the UI to hide every edit control and show a "View-only" pill.
+- `tests/contract.rs` enumerates every route from `docs/openapi.json` and proves both behaviours.
 
 ## Auth & SSO proxies
 

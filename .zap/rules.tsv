@@ -1,0 +1,37 @@
+10035	IGNORE	(Strict-Transport-Security Header Not Set) The CI scan talks plain HTTP to 127.0.0.1. In production TLS ends at the auth proxy (Tailscale Serve / Cloudflare / Pangolin), which sets HSTS; Aperture itself never serves TLS (docs/SECURITY-ASVS.md V9).
+10049	IGNORE	(Storable and Cacheable Content) Informational. Every /api response is Cache-Control: no-store; static assets are content-hashed and meant to be cached.
+10055	IGNORE	(CSP: style-src unsafe-inline) Known and accepted: MapLibre GL and Radix set inline styles at run time. script-src stays 'self' only (no inline scripts, no eval); frame-ancestors 'none'.
+10104	IGNORE	(User Agent Fuzzer) Informational: responses do not vary by User-Agent.
+100000	IGNORE	(A Client Error response code was returned by the server) Expected: strict validation answers 400 invalid_request, 401, 403 csrf/view_only, 404 and 415 to the scanner's malformed requests.
+10063	WARN	(Permissions Policy Header Not Set) Gap tracked in docs/SECURITY-ASVS.md (V14 TODO).
+90004	WARN	(Insufficient Site Isolation Against Spectre) COOP is set; COEP/CORP tracked in docs/SECURITY-ASVS.md (V14 TODO).
+0	FAIL	(Directory Browsing)
+6	FAIL	(Path Traversal)
+7	FAIL	(Remote File Inclusion)
+10045	FAIL	(Source Code Disclosure - /WEB-INF Folder)
+20018	FAIL	(Remote Code Execution - CVE-2012-1823)
+30001	FAIL	(Buffer Overflow)
+30002	FAIL	(Format String Error)
+40003	FAIL	(CRLF Injection)
+40009	FAIL	(Server Side Include)
+40012	FAIL	(Cross Site Scripting (Reflected))
+40014	FAIL	(Cross Site Scripting (Persistent))
+40016	FAIL	(Cross Site Scripting (Persistent) - Prime)
+40017	FAIL	(Cross Site Scripting (Persistent) - Spider)
+40018	FAIL	(SQL Injection)
+40019	FAIL	(SQL Injection - MySQL)
+40020	FAIL	(SQL Injection - Hypersonic SQL)
+40021	FAIL	(SQL Injection - Oracle)
+40022	FAIL	(SQL Injection - PostgreSQL)
+40024	FAIL	(SQL Injection - SQLite)
+40027	FAIL	(SQL Injection - MsSQL)
+40043	FAIL	(Log4Shell)
+40045	FAIL	(Spring4Shell)
+40046	FAIL	(Server Side Request Forgery)
+90019	FAIL	(Server Side Code Injection)
+90020	FAIL	(Remote OS Command Injection)
+90021	FAIL	(XPath Injection)
+90023	FAIL	(XML External Entity Attack)
+90035	FAIL	(Server Side Template Injection)
+90036	FAIL	(Server Side Template Injection (Blind))
+90037	FAIL	(Remote OS Command Injection (Time Based))

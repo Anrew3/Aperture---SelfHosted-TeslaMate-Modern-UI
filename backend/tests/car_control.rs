@@ -276,10 +276,15 @@ mod enabled {
         let (s, v, _) = call(&app, Method::POST, "/api/v1/cars/1/commands/charge_start", Some(json!({"confirm": true})), false).await;
         assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("csrf")));
         // Missing / non-true confirm.
-        for body in [json!({}), json!({"confirm": false}), json!({"confirm": "true"}), json!({"confirm": 1})] {
+        for body in [json!({}), json!({"confirm": false})] {
             let (s, v, _) = cmd(&app, 1, "charge_start", body.clone()).await;
             assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
             assert_eq!(v["error"]["code"], "confirmation_required");
+        }
+        // Not a boolean: refused by the contract before anything else.
+        for body in [json!({"confirm": "true"}), json!({"confirm": 1}), json!({"confirm": true, "params": {"percent": "80"}})] {
+            let (s, v, _) = cmd(&app, 1, "charge_start", body.clone()).await;
+            assert_eq!((s, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{body}");
         }
         // No body at all.
         let (s, _, _) = call(&app, Method::POST, "/api/v1/cars/1/commands/charge_start", None, true).await;

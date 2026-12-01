@@ -241,7 +241,7 @@ async fn offline_profile_never_exposes_the_vin() {
     let (s, _, _) = call(&app, Method::PUT, &format!("/api/v1/cars/{CAR}/vehicle"), Some(json!({"delivery_date": "2021-02-30"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _, _) = call(&app, Method::PUT, &format!("/api/v1/cars/{CAR}/vehicle"), Some(json!({"vin": "x"}))).await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, r, _) = call(&app, Method::PUT, &format!("/api/v1/cars/{CAR}/vehicle"), Some(json!({"delivery_date": "2021-03-15"}))).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["delivery_override"], "2021-03-15");
@@ -348,7 +348,7 @@ async fn nhtsa_decode_and_recalls_via_settings() {
     assert_eq!(rec["enabled"], false);
     assert_eq!(mock.recalls.load(Ordering::SeqCst), 2);
     let (s, _, _) = call(&app, Method::PUT, "/api/v1/vehicle/settings", Some(json!({"nhtsa": true}))).await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 
     // Enabled but the decode fails (cache cleared, mock unreachable): the error is short and VIN-free.
     sqlx::query("DELETE FROM aperture.vehicle_vin_decodes").execute(&pool).await.unwrap();
