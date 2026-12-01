@@ -17,7 +17,7 @@ pub const SLOW: Duration = Duration::from_secs(5 * 60);
 
 /// Polls every car once. Returns how many cars were polled (0 before the first sync).
 pub async fn poll_once(st: &AppState) -> Result<usize, MirrorError> {
-    let pool = st.db.as_ref().ok_or_else(|| MirrorError::Db("no database configured".into()))?;
+    let pool = st.db().ok_or_else(|| MirrorError::Db("no database configured".into()))?;
     let cars = store::car_ids(pool).await?;
     if cars.is_empty() {
         return Ok(0);
@@ -40,14 +40,31 @@ pub async fn poll_once(st: &AppState) -> Result<usize, MirrorError> {
     Ok(n)
 }
 
-/// Runs forever in mirror mode. Marks the live hub enabled, and connected while polls work
+/// Runs forever unless TeslaMate's own database is configured; polls while a mirror is configured
+/// (env or Settings). Marks the live hub enabled, and connected while polls work
 /// (Health then reports the live link instead of "MQTT down").
 pub async fn run(st: AppState) {
-    if !st.mirror.enabled() || st.db.is_none() {
+    if super::setup::teslamate_mode(&st.cfg) {
         return;
     }
-    st.live.set_link(true, false);
+    let mut was_on = false;
     loop {
+        // No mirror (yet, or disconnected in Settings): wait for a config.
+        if !st.mirror.enabled() || st.db().is_none() {
+            if was_on {
+                st.live.set_link(false, false);
+                was_on = false;
+            }
+            tokio::select! {
+                _ = st.mirror.changed() => {}
+                _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+            }
+            continue;
+        }
+        if !was_on {
+            st.live.set_link(true, false);
+            was_on = true;
+        }
         match poll_once(&st).await {
             Ok(0) => {
                 // No cars yet: the first sync is still running.

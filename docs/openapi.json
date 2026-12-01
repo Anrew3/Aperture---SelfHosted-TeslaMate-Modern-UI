@@ -10185,12 +10185,78 @@
         ]
       }
     },
+    "/api/v1/setup": {
+      "get": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "First-run state: what the onboarding needs.",
+        "operationId": "mirror_setup_status",
+        "responses": {
+          "200": {
+            "description": "Setup status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/mirror": {
       "get": {
         "tags": [
           "mirror"
         ],
-        "summary": "Data source and mirror sync status. Present in both modes; in `teslamate` mode only\n`source` is meaningful.",
+        "summary": "Data source and mirror sync status. Present in every mode; while no mirror is configured\nonly `source` is meaningful.",
         "operationId": "mirror_status",
         "responses": {
           "200": {
@@ -10256,7 +10322,7 @@
         "tags": [
           "mirror"
         ],
-        "summary": "Starts a sync run now (in the background); 202 with the status. 409 `busy` while a run\nis active; 404 `not_found` in `teslamate` mode.",
+        "summary": "Starts a sync run now (in the background); 202 with the status. 409 `busy` while a run\nis active; 404 `not_found` while no mirror is configured.",
         "operationId": "mirror_sync",
         "parameters": [
           {
@@ -10314,7 +10380,7 @@
             }
           },
           "404": {
-            "description": "Not in teslamateapi mode",
+            "description": "No mirror is configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -10325,6 +10391,387 @@
           },
           "409": {
             "description": "A run is already active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror/test": {
+      "post": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Dry run against a TeslaMateApi (`/cars` + `/globalsettings`); stores nothing. Upstream\nfailures are 200 with `ok: false`.",
+        "operationId": "mirror_test",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MirrorConfigInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Test result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` or `egress_blocked`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/mirror/config": {
+      "put": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Saves the mirror config (after the same test) and switches to mirror mode without a restart.",
+        "operationId": "mirror_put_mirror_config",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MirrorConfigInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Mirror status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`, `egress_blocked` or `mirror_test_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`set_via_env`, `teslamate_mode`, `no_app_database`, `mirror_not_empty`, `busy`, `not_a_mirror_database`, `encryption_key_missing` or `state_not_writable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`payload_too_large`: the body is over the limit (64 KiB)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`unsupported_media_type`: a body that is not `application/json`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests from this client (see `Retry-After`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: an internal error (details are only logged)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "mirror"
+        ],
+        "summary": "Forgets the config saved in Settings and stops syncing; the mirrored data stays.",
+        "operationId": "mirror_delete_mirror_config",
+        "parameters": [
+          {
+            "name": "X-Aperture",
+            "in": "header",
+            "description": "CSRF guard; must be `1`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mirror status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the request does not match this contract (unknown field, out-of-range value, …)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: not signed in (body carries `auth_mode`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No config is saved in Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`set_via_env` or `busy`",
             "content": {
               "application/json": {
                 "schema": {
@@ -15542,6 +15989,57 @@
           "bearer"
         ]
       },
+      "MirrorConfigInput": {
+        "type": "object",
+        "description": "`MirrorConfigInput` in docs/API.md.",
+        "required": [
+          "url",
+          "auth",
+          "token"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "`https://<instance>.api.myteslamate.com`, or `http(s)://` on the private network.",
+            "maxLength": 255
+          },
+          "auth": {
+            "$ref": "#/components/schemas/MirrorAuth"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Basic: default = the instance name of a MyTeslaMate host.",
+            "maxLength": 128
+          },
+          "token": {
+            "type": "string",
+            "format": "password",
+            "description": "Password (basic) or API token (bearer). Write-only.",
+            "maxLength": 512,
+            "minLength": 8
+          },
+          "reset": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`PUT` only: switching to another instance empties the mirrored TeslaMate tables first."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MirrorConfigSource": {
+        "type": "string",
+        "description": "Where the mirror config came from (`MirrorStatus.config_source`).",
+        "enum": [
+          "env",
+          "file",
+          "settings"
+        ]
+      },
       "MirrorCounts": {
         "type": "object",
         "description": "`MirrorStatus.counts` in docs/API.md.",
@@ -15579,6 +16077,14 @@
             "format": "int64"
           }
         }
+      },
+      "MirrorProvider": {
+        "type": "string",
+        "description": "`MirrorProvider` in docs/API.md: MyTeslaMate's hosted add-on or a self-hosted TeslaMateApi.",
+        "enum": [
+          "myteslamate",
+          "teslamateapi"
+        ]
       },
       "MirrorStatus": {
         "type": "object",
@@ -15676,6 +16182,131 @@
           "backfill_complete": {
             "type": "boolean",
             "description": "Every finished drive/charge has its detail."
+          },
+          "config_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorConfigSource",
+                "description": "Where the config came from; `null` while no mirror is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorProvider",
+                "description": "`myteslamate` for a `*.api.myteslamate.com` host, else `teslamateapi`; `null` while none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Basic-auth user name (not a secret); `null` for bearer."
+          }
+        }
+      },
+      "MirrorTestCar": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MirrorTestErrorCode": {
+        "type": "string",
+        "enum": [
+          "blocked",
+          "unauthorized",
+          "addon_off",
+          "unreachable",
+          "upstream"
+        ]
+      },
+      "MirrorTestResult": {
+        "type": "object",
+        "description": "`MirrorTestResult` in docs/API.md.",
+        "required": [
+          "ok",
+          "provider",
+          "cars"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/MirrorProvider"
+          },
+          "cars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MirrorTestCar"
+            }
+          },
+          "units": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorUnits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Safe, user-facing; never the token or a URL path."
+          },
+          "error_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MirrorTestErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MirrorUnits": {
+        "type": "object",
+        "description": "TeslaMate's display units (`/globalsettings`).",
+        "required": [
+          "length",
+          "temperature"
+        ],
+        "properties": {
+          "length": {
+            "type": "string",
+            "description": "`km` | `mi`"
+          },
+          "temperature": {
+            "type": "string",
+            "description": "`C` | `F`"
           }
         }
       },
@@ -18354,6 +18985,43 @@
           "teslamate_schema": {
             "$ref": "#/components/schemas/SchemaReport",
             "description": "TeslaMate schema check (docs/API.md \"TeslaMate schema check\")."
+          }
+        }
+      },
+      "SetupState": {
+        "type": "string",
+        "description": "`SetupState` in docs/API.md.",
+        "enum": [
+          "unconfigured",
+          "teslamate",
+          "myteslamate",
+          "teslamateapi"
+        ]
+      },
+      "SetupStatus": {
+        "type": "object",
+        "description": "`SetupStatus` in docs/API.md.",
+        "required": [
+          "state",
+          "can_configure_mirror",
+          "encryption",
+          "view_only"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/SetupState"
+          },
+          "can_configure_mirror": {
+            "type": "boolean",
+            "description": "`PUT /api/v1/mirror/config` can work (no `DATABASE_*`, Aperture's own database, not set via env)."
+          },
+          "encryption": {
+            "type": "boolean",
+            "description": "The master key is loaded: the password/token can be saved."
+          },
+          "view_only": {
+            "type": "boolean",
+            "description": "View-only mode: nothing can be saved."
           }
         }
       },

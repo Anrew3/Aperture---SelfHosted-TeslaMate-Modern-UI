@@ -69,6 +69,54 @@ pub async fn prepare_database(pool: &PgPool, tmapi_host: &str) -> anyhow::Result
     Ok(Prepared::Created)
 }
 
+/// The TeslaMateApi host recorded in `aperture.mirror_meta` (`None`: not a mirror yet).
+pub async fn mirror_host(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('aperture.mirror_meta') IS NOT NULL").fetch_one(pool).await?;
+    if !exists {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT tmapi_host FROM aperture.mirror_meta WHERE id = 1").fetch_optional(pool).await
+}
+
+/// No mirrored car, drive or charge yet (a different instance can be selected freely).
+pub async fn is_empty(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM cars) AND NOT EXISTS (SELECT 1 FROM drives) \
+           AND NOT EXISTS (SELECT 1 FROM charging_processes)",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// The mirrored TeslaMate tables emptied by a switch to another instance (`reset: true`).
+/// `geofences` (Aperture-only in mirror mode) and everything else in schema `aperture` stay.
+pub const RESET_TABLES: &[&str] =
+    &["charges", "positions", "charging_processes", "drives", "states", "updates", "addresses", "cars", "car_settings", "settings"];
+
+/// Switches the mirror to `tmapi_host`. With `reset`, first empties [`RESET_TABLES`] and the
+/// sync bookkeeping (`aperture.mirror_sync`, `aperture.mirror_details`), in one transaction.
+/// Only ever called on a database [`prepare_database`] accepted as an Aperture mirror.
+pub async fn switch_host(pool: &PgPool, tmapi_host: &str, reset: bool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let marker: Option<String> = sqlx::query_scalar("SELECT tmapi_host FROM aperture.mirror_meta WHERE id = 1 FOR UPDATE")
+        .fetch_optional(&mut *tx)
+        .await?;
+    if marker.is_none() {
+        // Not a mirror: never truncate anything here.
+        return Err(sqlx::Error::RowNotFound);
+    }
+    if reset {
+        let tables = RESET_TABLES.iter().map(|t| format!("public.{t}")).collect::<Vec<_>>().join(", ");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "TRUNCATE {tables}, aperture.mirror_sync, aperture.mirror_details RESTART IDENTITY"
+        )))
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE aperture.mirror_meta SET tmapi_host = $1 WHERE id = 1").bind(tmapi_host).execute(&mut *tx).await?;
+    tx.commit().await
+}
+
 // ------------------------------------------------------------------ settings, cars
 
 pub async fn upsert_settings(pool: &PgPool, s: &ApiSettings) -> Result<(), sqlx::Error> {

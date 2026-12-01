@@ -388,7 +388,7 @@ pub async fn gather(st: &AppState, car_id: i64) -> Inputs {
     let mut capacity = None;
     let mut geofence = None;
     let mut last_kw = None;
-    if let Some(pool) = &st.db {
+    if let Some(pool) = st.db() {
         if live.is_none() {
             live = db::state::fallback(pool, car_id).await.ok().flatten();
         }

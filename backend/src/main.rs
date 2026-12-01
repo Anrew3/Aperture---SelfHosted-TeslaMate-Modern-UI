@@ -95,6 +95,9 @@ async fn main() -> anyhow::Result<()> {
     }
     // Aperture's own tables (docs/API.md "Aperture's database").
     let app_db: Option<AppDb> = match &cfg.app_db {
+        // No TeslaMate database yet (first run): Aperture's database will also hold the mirror once
+        // it is set up in the app, so it is the shared layout from the start.
+        Some(opts) if pool.is_none() => Some(AppDb::shared(lazy_pool(opts.clone()))),
         Some(opts) => Some(AppDb::separate(lazy_pool(opts.clone()))),
         None => pool.clone().map(AppDb::shared),
     };
@@ -134,7 +137,7 @@ async fn main() -> anyhow::Result<()> {
     let kv = KvStore::init(app_db.clone(), cfg.no_migrate).await;
     let live = Arc::new(mqtt::LiveHub::new());
     let mqtt_task = cfg.mqtt.clone().map(|m| tokio::spawn(mqtt::run(m, live.clone())));
-    if mqtt_task.is_none() && cfg.source.tmapi().is_none() {
+    if mqtt_task.is_none() && cfg.source.tmapi().is_none() && pool.is_some() {
         tracing::warn!("MQTT_HOST not set; live state comes from the database only");
     }
 
@@ -163,6 +166,14 @@ async fn main() -> anyhow::Result<()> {
     aperture::fuel::sync_egress(&aperture::insights::InsightSettings::load(&state.kv).await);
     // Tesla Fleet connection: only the provider selected in Settings (none by default).
     aperture::fleet::settings::FleetSettings::load_synced(&state.kv).await;
+    // First run: a MyTeslaMate / TeslaMateApi config saved in the app (env wins) starts mirror mode.
+    aperture::mirror::setup::load_on_startup(&state).await;
+    if pool.is_none() && state.db().is_none() {
+        tracing::info!(
+            can_configure = aperture::mirror::setup::can_configure(&state),
+            "no TeslaMate data source configured yet: the app shows the first-run setup"
+        );
+    }
     aperture::egress::log_startup(&state);
     if let Some(cf) = state.cf.clone() {
         // Warm the Cloudflare Access key cache (only in this mode).
@@ -170,7 +181,7 @@ async fn main() -> anyhow::Result<()> {
     }
     // TeslaMate schema check: at startup, then periodically (reported in Settings → About).
     let check_writes = !state.cfg.view_only;
-    let schema_task = tokio::spawn(aperture::db::schema_check::run_background(pool.clone(), state.schema.clone(), check_writes));
+    let schema_task = tokio::spawn(aperture::db::schema_check::run_when_configured(state.clone(), check_writes));
     let dcfc_task = tokio::spawn(aperture::dcfc::run_background(state.clone()));
     let fuel_task = tokio::spawn(aperture::fuel::run_background(state.clone()));
     // Notifications: watches live state; sends only when enabled and a URL is configured.

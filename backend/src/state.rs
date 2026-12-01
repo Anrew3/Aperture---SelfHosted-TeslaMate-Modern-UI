@@ -24,7 +24,9 @@ use crate::{
 pub struct AppState {
     pub cfg: Arc<Config>,
     /// The TeslaMate data (TeslaMate's database, or the mirror in Aperture's database).
-    pub db: Option<PgPool>,
+    /// Set once: at construction, or when a mirror config saved in Settings switches a first-run
+    /// ("unconfigured") process to mirror mode without a restart. Read it with [`AppState::db`].
+    db: Arc<std::sync::OnceLock<PgPool>>,
     /// Aperture's own tables (the `aperture` schema): a separate database, or the same pool
     /// as `db` in the legacy and mirror layouts (`crate::appdb`).
     pub app_db: Option<AppDb>,
@@ -73,7 +75,7 @@ impl AppState {
     /// TeslaMate data in `db`, Aperture's own tables in `app_db`.
     pub fn with_app_db(cfg: Config, db: Option<PgPool>, app_db: Option<AppDb>, live: Arc<LiveHub>, kv: KvStore) -> Self {
         let cf = cfg.cf.clone().map(|c| Arc::new(CfVerifier::new(c)));
-        let mirror = Arc::new(crate::mirror::Mirror::new(cfg.source.tmapi().cloned()));
+        let mirror = Arc::new(crate::mirror::Mirror::new(cfg.source.tmapi().cloned(), cfg.from_file(crate::secrets_file::TMAPI_TOKEN)));
         let secrets = Arc::new(SecretsFile::open(&cfg.state_dir, cfg.master_key.clone()));
         #[cfg(feature = "car-control")]
         let control = match &cfg.car_control {
@@ -99,7 +101,7 @@ impl AppState {
             smart_charge,
             cf,
             cfg: Arc::new(cfg),
-            db,
+            db: Arc::new(db.map(std::sync::OnceLock::from).unwrap_or_default()),
             app_db,
             live,
             kv: Arc::new(kv),
@@ -143,7 +145,7 @@ impl AppState {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn with_mirror_test_base_url(mut self, base: &str) -> Self {
-        self.mirror = Arc::new(crate::mirror::Mirror::with_test_base(self.cfg.source.tmapi().cloned(), base));
+        self.mirror = Arc::new(crate::mirror::Mirror::with_test_base(self.cfg.source.tmapi().cloned(), self.cfg.from_file(crate::secrets_file::TMAPI_TOKEN), base));
         self
     }
 
@@ -170,9 +172,20 @@ impl AppState {
         None
     }
 
+    /// The TeslaMate data, when configured (TeslaMate's database, or the mirror in Aperture's).
+    pub fn db(&self) -> Option<&PgPool> {
+        self.db.get()
+    }
+
+    /// First-run switch to mirror mode: the TeslaMate data now lives in `pool` (Aperture's own
+    /// database). No-op when a pool is already set (it is never replaced).
+    pub fn set_db(&self, pool: PgPool) {
+        let _ = self.db.set(pool);
+    }
+
     /// The TeslaMate data.
     pub fn pool(&self) -> Result<&PgPool, AppError> {
-        self.db.as_ref().ok_or_else(AppError::db_unavailable)
+        self.db().ok_or_else(AppError::db_unavailable)
     }
 
     /// Aperture's own tables.

@@ -369,7 +369,7 @@ pub fn plan_fields(p: &DeparturePlan) -> Value {
 async fn departure(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: DepIn = parse(input)?;
     let car = ctx.car(i.car_id).await?;
-    if let Some(pool) = &ctx.st.db
+    if let Some(pool) = ctx.st.db()
         && !db::cars::exists(pool, car).await?
     {
         return Err(ToolError::NotFound(format!("car {car}")));

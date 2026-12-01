@@ -449,8 +449,11 @@ fn protected_routes(read_only: bool, st: Option<&AppState>) -> OpenApiRouter<App
         .add(routes!(fleet::drive_fsd))
         .add(routes!(fleet::insights_fsd))
         // TeslaMateApi mirror (data source)
+        .add(routes!(mirror::setup_status))
         .add(routes!(mirror::mirror_status))
         .add(routes!(mirror::mirror_sync))
+        .add(strict(routes!(mirror::mirror_test), st))
+        .add(strict(routes!(mirror::put_mirror_config, mirror::delete_mirror_config), st))
         .add(routes!(stream::stream));
     r.r
 }

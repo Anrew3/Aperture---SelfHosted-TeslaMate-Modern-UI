@@ -49,7 +49,7 @@ impl std::fmt::Display for MirrorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             MirrorError::Blocked(m) => write!(f, "blocked by Aperture's network policy: {m}"),
-            MirrorError::Unauthorized(c) => write!(f, "TeslaMateApi rejected the credentials (HTTP {c}); check APERTURE_TMAPI_USER/TOKEN"),
+            MirrorError::Unauthorized(c) => write!(f, "TeslaMateApi rejected the credentials (HTTP {c}); check the user name and password/token"),
             MirrorError::AddonOff => f.write_str("TeslaMateApi add-on not enabled (HTTP 404 from the host)"),
             MirrorError::Api(m) => write!(f, "TeslaMateApi error: {m}"),
             MirrorError::Upstream(m) => write!(f, "TeslaMateApi: {m}"),
@@ -122,17 +122,26 @@ pub fn auth_header(cfg: &TmapiConfig) -> String {
 pub struct Client<'a> {
     http: EgressClient,
     base: String,
-    cfg: &'a TmapiConfig,
+    cfg: std::sync::Arc<TmapiConfig>,
     mirror: &'a super::Mirror,
 }
 
 impl<'a> Client<'a> {
     /// Builds the egress client for `cfg` (external: the selected MyTeslaMate host only;
     /// blocked while internet access is off).
-    pub fn new(mirror: &'a super::Mirror, cfg: &'a TmapiConfig, base: String) -> Result<Self, MirrorError> {
+    pub fn new(mirror: &'a super::Mirror, cfg: std::sync::Arc<TmapiConfig>, base: String) -> Result<Self, MirrorError> {
         let http = if cfg.external { egress::tmapi_mirror() } else { egress::internal(Purpose::TeslaMateMirrorLocal) }
             .map_err(egress_error)?;
         Ok(Self { http, base, cfg, mirror })
+    }
+
+    /// The dry run of `POST /api/v1/mirror/test`: `cfg` is not selected anywhere (a MyTeslaMate
+    /// host goes through `egress::tmapi_probe`, which validates it); `scratch` is a throwaway
+    /// [`super::Mirror`], so the outcome never shows in the real mirror's status.
+    pub fn probe(scratch: &'a super::Mirror, cfg: std::sync::Arc<TmapiConfig>, base: String) -> Result<Self, MirrorError> {
+        let http = if cfg.external { egress::tmapi_probe(&cfg.host) } else { egress::internal(Purpose::TeslaMateMirrorLocal) }
+            .map_err(egress_error)?;
+        Ok(Self { http, base, cfg, mirror: scratch })
     }
 
     async fn wait_turn(&self) {
@@ -179,7 +188,7 @@ impl<'a> Client<'a> {
         self.wait_turn().await;
         let req = self.http.get(url.as_str()).map_err(egress_error)?;
         let resp = req
-            .header(reqwest::header::AUTHORIZATION, auth_header(self.cfg))
+            .header(reqwest::header::AUTHORIZATION, auth_header(&self.cfg))
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await

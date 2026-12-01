@@ -1,29 +1,32 @@
-//! TeslaMateApi mirror (`APERTURE_SOURCE=teslamateapi`; docs/API.md "Data source:
-//! TeslaMateApi mirror (MyTeslaMate)").
+//! TeslaMateApi mirror (docs/API.md "Data source: MyTeslaMate (TeslaMateApi mirror)").
 //!
 //! For people without their own TeslaMate database (e.g. MyTeslaMate's hosted TeslaMate),
 //! Aperture copies the data a TeslaMateApi serves into its **own** Postgres, in TeslaMate's
 //! table layout, so every existing query works unchanged:
-//! * [`store::prepare_database`]: startup safety + schema creation (`schema.sql`);
+//! * [`store::prepare_database`]: safety check + schema creation (`schema.sql`);
 //! * [`sync`]: settings, cars, drives, charges, updates and their details, every 5 minutes;
-//! * [`live`]: `/status` polling into the same live hub MQTT feeds.
+//! * [`live`]: `/status` polling into the same live hub MQTT feeds;
+//! * [`setup`]: the config saved in Settings (first run, change, disconnect) without a restart.
 //!
-//! Every request goes through the egress guard ([`client`]); the token is only ever sent in
-//! the `Authorization` header and never logged or returned (`token_last4` only).
+//! The config comes from `APERTURE_TMAPI_*` (env wins) or from Settings, and can change at run
+//! time; the background tasks read it on every run. Every request goes through the egress guard
+//! ([`client`]); the token is only ever sent in the `Authorization` header and never logged or
+//! returned (`token_last4` only).
 
 pub mod client;
 pub mod convert;
 pub mod live;
+pub mod setup;
 pub mod store;
 pub mod sync;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, OwnedMutexGuard};
 
 use self::{
@@ -32,7 +35,7 @@ use self::{
 };
 use crate::{
     AppState,
-    config::{Source, TmapiAuth, TmapiConfig},
+    config::{TmapiAuth, TmapiConfig},
     egress,
     time::Ts,
 };
@@ -50,20 +53,37 @@ pub enum DataSource {
     Teslamateapi,
 }
 
-impl DataSource {
-    pub fn of(s: &Source) -> Self {
-        match s {
-            Source::TeslaMate => DataSource::Teslamate,
-            Source::TeslaMateApi(_) => DataSource::Teslamateapi,
-        }
-    }
-}
-
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MirrorAuth {
     Basic,
     Bearer,
+}
+
+/// `MirrorProvider` in docs/API.md: MyTeslaMate's hosted add-on or a self-hosted TeslaMateApi.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MirrorProvider {
+    Myteslamate,
+    Teslamateapi,
+}
+
+impl MirrorProvider {
+    pub fn of(cfg: &TmapiConfig) -> Self {
+        if cfg.external { MirrorProvider::Myteslamate } else { MirrorProvider::Teslamateapi }
+    }
+}
+
+/// Where the mirror config came from (`MirrorStatus.config_source`).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MirrorConfigSource {
+    /// `APERTURE_TMAPI_*` environment variables.
+    Env,
+    /// Env, with the token from `APERTURE_TMAPI_TOKEN_FILE`.
+    File,
+    /// Saved in Settings (`aperture.settings` key `tmapi` + `secrets.age`).
+    Settings,
 }
 
 /// `MirrorStatus` in docs/API.md.
@@ -87,6 +107,12 @@ pub struct MirrorStatus {
     pub counts: MirrorCounts,
     /// Every finished drive/charge has its detail.
     pub backfill_complete: bool,
+    /// Where the config came from; `null` while no mirror is configured.
+    pub config_source: Option<MirrorConfigSource>,
+    /// `myteslamate` for a `*.api.myteslamate.com` host, else `teslamateapi`; `null` while none.
+    pub provider: Option<MirrorProvider>,
+    /// Basic-auth user name (not a secret); `null` for bearer.
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -99,8 +125,15 @@ struct RunState {
     live_polled_at: Option<DateTime<Utc>>,
 }
 
+/// The config in use and where it came from.
+#[derive(Clone, Debug)]
+pub struct Active {
+    pub cfg: Arc<TmapiConfig>,
+    pub source: MirrorConfigSource,
+}
+
 pub struct Mirror {
-    cfg: Option<TmapiConfig>,
+    active: RwLock<Option<Active>>,
     /// Debug builds' integration tests: a loopback mock instead of `cfg.base_url`.
     test_base: Option<String>,
     /// ≤ 2 requests/s across sync and live polling.
@@ -108,48 +141,85 @@ pub struct Mirror {
     run_lock: Arc<tokio::sync::Mutex<()>>,
     state: Mutex<RunState>,
     wake: Notify,
+    /// The config changed (the live poller re-reads it).
+    changed: Notify,
 }
 
 impl std::fmt::Debug for Mirror {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Mirror").field("cfg", &self.cfg).field("test_base", &self.test_base).finish_non_exhaustive()
+        f.debug_struct("Mirror").field("active", &self.active()).field("test_base", &self.test_base).finish_non_exhaustive()
     }
 }
 
 impl Mirror {
-    pub fn new(cfg: Option<TmapiConfig>) -> Self {
+    /// `env`: the `APERTURE_TMAPI_*` config, if any (`token_from_file`: its token came from
+    /// `APERTURE_TMAPI_TOKEN_FILE`). A config saved in Settings is set later ([`setup`]).
+    pub fn new(env: Option<TmapiConfig>, token_from_file: bool) -> Self {
+        let source = if token_from_file { MirrorConfigSource::File } else { MirrorConfigSource::Env };
         Self {
-            cfg,
+            active: RwLock::new(env.map(|c| Active { cfg: Arc::new(c), source })),
             test_base: None,
             throttle: tokio::sync::Mutex::new(None),
             run_lock: Arc::new(tokio::sync::Mutex::new(())),
             state: Mutex::new(RunState::default()),
             wake: Notify::new(),
+            changed: Notify::new(),
         }
     }
 
     /// Debug builds only (integration tests): requests go to `base` (a loopback mock).
     #[cfg(debug_assertions)]
-    pub fn with_test_base(cfg: Option<TmapiConfig>, base: &str) -> Self {
-        Self { test_base: Some(base.trim_end_matches('/').to_string()), ..Self::new(cfg) }
+    pub fn with_test_base(env: Option<TmapiConfig>, token_from_file: bool, base: &str) -> Self {
+        Self { test_base: Some(base.trim_end_matches('/').to_string()), ..Self::new(env, token_from_file) }
     }
 
     pub fn enabled(&self) -> bool {
-        self.cfg.is_some()
+        self.active.read().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
-    pub fn config(&self) -> Option<&TmapiConfig> {
-        self.cfg.as_ref()
+    pub fn active(&self) -> Option<Active> {
+        self.active.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn base(&self, cfg: &TmapiConfig) -> String {
+    /// The config in use right now.
+    pub fn config(&self) -> Option<Arc<TmapiConfig>> {
+        self.active().map(|a| a.cfg)
+    }
+
+    /// Where the TeslaMate data comes from right now.
+    pub fn data_source(&self) -> DataSource {
+        if self.enabled() { DataSource::Teslamateapi } else { DataSource::Teslamate }
+    }
+
+    /// Replaces the config (Settings: first run, change, disconnect). Also points the egress
+    /// guard at the MyTeslaMate host (only a validated `*.api.myteslamate.com` host is accepted)
+    /// or clears it, and forgets the previous connection's status.
+    pub(crate) fn set_active(&self, a: Option<Active>) -> Result<(), MirrorError> {
+        match a.as_ref().map(|a| &a.cfg) {
+            Some(c) if c.external => egress::select_tmapi_host(&c.host).map_err(client::egress_error)?,
+            _ => egress::clear_tmapi_host(),
+        }
+        *self.active.write().unwrap_or_else(|e| e.into_inner()) = a;
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = RunState::default();
+        self.changed.notify_waiters();
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    pub(crate) async fn changed(&self) {
+        self.changed.notified().await;
+    }
+
+    /// The base URL requests go to for `cfg` (the test mock in integration tests).
+    pub(crate) fn base(&self, cfg: &TmapiConfig) -> String {
         self.test_base.clone().unwrap_or_else(|| cfg.base_url.clone())
     }
 
     /// A client for this run (egress-guarded; fails while Ultra Secure Mode blocks the host).
     pub fn client(&self) -> Result<Client<'_>, MirrorError> {
-        let cfg = self.cfg.as_ref().ok_or_else(|| MirrorError::Blocked("the mirror is not configured".into()))?;
-        let r = Client::new(self, cfg, self.base(cfg));
+        let cfg = self.config().ok_or_else(|| MirrorError::Blocked("the mirror is not configured".into()))?;
+        let base = self.base(&cfg);
+        let r = Client::new(self, cfg, base);
         if let Err(e) = &r {
             self.note(Err(e));
         }
@@ -194,7 +264,7 @@ impl Mirror {
 
     /// Why requests can't go out right now, if they can't.
     fn blocked_reason(&self) -> Option<String> {
-        let cfg = self.cfg.as_ref()?;
+        let cfg = self.config()?;
         if cfg.external && !egress::internet_access() {
             return Some(format!(
                 "Internet access is off (Ultra Secure Mode): Aperture cannot reach {}. Turn internet access on in \
@@ -209,7 +279,7 @@ impl Mirror {
 /// One sync run while holding `guard` (the run lock). Errors are recorded in the status.
 pub async fn run_locked(st: &AppState, _guard: OwnedMutexGuard<()>) -> Result<sync::RunSummary, MirrorError> {
     let m = &st.mirror;
-    let pool = st.db.as_ref().ok_or_else(|| MirrorError::Db("no database configured".into()))?;
+    let pool = st.db().ok_or_else(|| MirrorError::Db("no database configured".into()))?;
     m.state.lock().unwrap_or_else(|e| e.into_inner()).last_sync_at = Some(Utc::now());
     let res = match m.client() {
         Ok(c) => sync::run(&c, pool).await,
@@ -244,14 +314,17 @@ pub async fn run_once(st: &AppState) -> Result<sync::RunSummary, MirrorError> {
     run_locked(st, guard).await
 }
 
-/// Every [`SYNC_EVERY`], at startup and when woken (`POST /api/v1/mirror/sync`). Only in
-/// `teslamateapi` mode.
+/// Every [`SYNC_EVERY`], at startup and when woken (`POST /api/v1/mirror/sync`, a config saved
+/// in Settings). Runs in every mode and idles while no mirror is configured; returns at once
+/// when TeslaMate's own database is configured (the mirror can't be used then).
 pub async fn run_background(st: AppState) {
-    if !st.mirror.enabled() || st.db.is_none() {
+    if setup::teslamate_mode(&st.cfg) {
         return;
     }
     loop {
-        let _ = run_once(&st).await;
+        if st.mirror.enabled() && st.db().is_some() {
+            let _ = run_once(&st).await;
+        }
         tokio::select! {
             _ = tokio::time::sleep(SYNC_EVERY) => {}
             _ = st.mirror.wake.notified() => {}
@@ -262,7 +335,8 @@ pub async fn run_background(st: AppState) {
 /// `GET /api/v1/mirror`.
 pub async fn status(st: &AppState) -> MirrorStatus {
     let m = &st.mirror;
-    let (counts, backfill_complete) = match (&st.db, m.enabled()) {
+    let active = m.active();
+    let (counts, backfill_complete) = match (st.db(), active.is_some()) {
         (Some(p), true) => store::counts(p).await.unwrap_or_else(|e| {
             tracing::debug!(error = %e, "mirror counts unavailable");
             Default::default()
@@ -271,9 +345,9 @@ pub async fn status(st: &AppState) -> MirrorStatus {
     };
     let blocked_reason = m.blocked_reason();
     let s = m.state.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = m.cfg.as_ref();
+    let cfg = active.as_ref().map(|a| &a.cfg);
     MirrorStatus {
-        source: DataSource::of(&st.cfg.source),
+        source: m.data_source(),
         host: cfg.map(|c| c.host.clone()),
         auth: cfg.map(|c| match c.auth {
             TmapiAuth::Basic => MirrorAuth::Basic,
@@ -289,11 +363,14 @@ pub async fn status(st: &AppState) -> MirrorStatus {
         live_polled_at: s.live_polled_at.map(Ts),
         counts,
         backfill_complete,
+        config_source: active.as_ref().map(|a| a.source),
+        provider: cfg.map(|c| MirrorProvider::of(c)),
+        user: cfg.and_then(|c| c.user.clone()),
     }
 }
 
-/// Startup (mirror mode only): waits up to a minute for Aperture's database, then
-/// [`store::prepare_database`]. A real TeslaMate database is refused.
+/// Startup with `APERTURE_SOURCE=teslamateapi`: waits up to a minute for Aperture's database,
+/// then [`store::prepare_database`]. A real TeslaMate database is refused.
 pub async fn prepare_on_startup(pool: &sqlx::PgPool, cfg: &TmapiConfig) -> anyhow::Result<()> {
     let mut last = None;
     for _ in 0..30 {

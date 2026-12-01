@@ -465,7 +465,7 @@ pub async fn test(st: &AppState) -> Result<TestResult, FleetError> {
     }
     let v = ctx(st, &s).json(Method::GET, "/api/1/vehicles", None).await?;
     let list = v.get("response").and_then(|r| r.as_array()).cloned().unwrap_or_default();
-    let vins: Vec<String> = match &st.db {
+    let vins: Vec<String> = match st.db() {
         Some(pool) => store::car_vins(pool).await.unwrap_or_default().into_iter().map(|x| x.1).collect(),
         None => vec![],
     };
@@ -702,7 +702,7 @@ pub async fn run_fsd_stream(st: AppState) {
         tasks.retain(|_, (_, h)| !h.is_finished());
         let s = FleetSettings::load(&st.kv).await;
         let active = s.fsd_active() && configured(&st, &s) && egress::internet_access();
-        let pools = st.db.clone().zip(st.app_db.clone()).filter(|_| active);
+        let pools = st.db().cloned().zip(st.app_db.clone()).filter(|_| active);
         let ready = match &pools {
             Some((_, p)) => st.fleet.ensure_schema(p, st.cfg.no_migrate).await,
             None => false,
@@ -752,9 +752,9 @@ pub async fn run_background(st: AppState) {
     tokio::time::sleep(Duration::from_secs(25)).await;
     loop {
         let s = FleetSettings::load_synced(&st.kv).await;
-        if s.provider != ProviderId::None && configured(&st, &s) && egress::internet_access() && st.db.is_some() {
+        if s.provider != ProviderId::None && configured(&st, &s) && egress::internet_access() && st.db().is_some() {
             let progress = Progress::load(&st.kv).await;
-            let car_ids: Vec<i64> = match &st.db {
+            let car_ids: Vec<i64> = match st.db() {
                 Some(p) => store::car_vins(p).await.unwrap_or_default().into_iter().map(|x| x.0).collect(),
                 None => vec![],
             };

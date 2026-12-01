@@ -95,7 +95,7 @@ pub struct ToolCtx {
 impl ToolCtx {
     /// The TeslaMate data.
     pub fn pool(&self) -> Result<&sqlx::PgPool, ToolError> {
-        self.st.db.as_ref().ok_or_else(|| ToolError::Failed("the database is not available".into()))
+        self.st.db().ok_or_else(|| ToolError::Failed("the database is not available".into()))
     }
 
     /// Aperture's own tables.

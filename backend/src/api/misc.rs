@@ -32,7 +32,7 @@ pub struct Health {
 /// Liveness and dependency status (no auth).
 #[utoipa::path(get, path = "/api/v1/health", tag = "system", responses((status = 200, description = "Health", body = Health)))]
 pub async fn health(State(st): State<AppState>) -> Json<Health> {
-    let (db_ok, schema) = match &st.db {
+    let (db_ok, schema) = match st.db() {
         Some(pool) => {
             let q = async {
                 sqlx::query_scalar::<_, Option<String>>("SELECT max(version)::text FROM schema_migrations")
@@ -62,7 +62,7 @@ pub async fn health(State(st): State<AppState>) -> Json<Health> {
         mqtt,
         teslamate_schema_version: schema,
         teslamate_schema: st.schema.report().await.status,
-        source: crate::mirror::DataSource::of(&st.cfg.source),
+        source: st.mirror.data_source(),
         version: env!("CARGO_PKG_VERSION"),
         egress: crate::egress::status(&st),
     })
@@ -85,7 +85,7 @@ pub struct Settings {
 }
 
 async fn settings(st: &AppState) -> Settings {
-    let teslamate = match &st.db {
+    let teslamate = match st.db() {
         Some(pool) => db::teslamate_settings(pool).await.unwrap_or_else(|e| {
             tracing::warn!(error = %e, "could not read TeslaMate settings; using defaults");
             TeslaMateSettings::default()

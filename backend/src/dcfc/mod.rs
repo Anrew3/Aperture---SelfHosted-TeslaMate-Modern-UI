@@ -283,7 +283,7 @@ async fn process_one(
 pub async fn run_once(st: &crate::AppState, retry: bool, only: Option<i64>) -> Result<RunResult, String> {
     let dcfc = &st.dcfc;
     let Ok(_guard) = dcfc.run_lock.try_lock() else { return Err("a sync is already running".into()) };
-    let (Some(tm), Some(pool)) = (st.db.as_ref(), st.app_db.as_ref()) else { return Err("database not configured".into()) };
+    let (Some(tm), Some(pool)) = (st.db(), st.app_db.as_ref()) else { return Err("database not configured".into()) };
     let Some((key, _)) = resolve_key(&st.cfg, &st.secrets) else { return Err("no API key configured".into()) };
     if !dcfc.ensure_schema(pool, st.cfg.no_migrate).await {
         return Err("DCFC tables are not available".into());
@@ -382,7 +382,7 @@ pub async fn run_background(st: crate::AppState) {
     tokio::time::sleep(Duration::from_secs(30)).await;
     loop {
         let cfg = DcfcSettings::load(&st.kv).await;
-        if cfg.enabled && resolve_key(&st.cfg, &st.secrets).is_some() && st.db.is_some() {
+        if cfg.enabled && resolve_key(&st.cfg, &st.secrets).is_some() && st.db().is_some() {
             let now = Utc::now();
             let today = (now.year(), now.ordinal());
             let retry = now.hour() == RETRY_HOUR_UTC

@@ -404,7 +404,7 @@ pub async fn sync_once(st: &crate::AppState, force: bool) -> Result<(), String> 
     let Ok(_guard) = fuel.run_lock.try_lock() else { return Err("a fuel price sync is already running".into()) };
     let s = InsightSettings::load(&st.kv).await;
     sync_egress(&s);
-    let (Some(tm), Some(pool)) = (st.db.as_ref(), st.app_db.as_ref()) else { return Err("database not configured".into()) };
+    let (Some(tm), Some(pool)) = (st.db(), st.app_db.as_ref()) else { return Err("database not configured".into()) };
     let currency = AppSettings::load(&st.kv).await.currency;
     let ecb_needed = s.ecb_enabled && !currency.eq_ignore_ascii_case("USD");
     let key = resolve_key(&st.cfg, &st.secrets);
@@ -600,7 +600,7 @@ pub async fn status(st: &crate::AppState, car_id: Option<i64>) -> FuelStatus {
     let writable = tokio::task::spawn_blocking(move || secrets.is_writable()).await.unwrap_or(false);
     let log = SyncLog::load(&st.kv).await;
     let today = Utc::now().date_naive();
-    let tm = st.db.as_ref();
+    let tm = st.db();
     let pool = st.app_db.as_ref();
     let have_tables = match pool {
         Some(p) => st.fuel.ensure_schema(p, st.cfg.no_migrate).await,

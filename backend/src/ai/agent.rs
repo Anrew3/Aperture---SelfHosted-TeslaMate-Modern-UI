@@ -179,7 +179,7 @@ async fn context_block(st: &AppState, car: Option<i64>, tz: Option<&str>, privac
             l.weekday()
         ));
     }
-    if let Some(pool) = &st.db {
+    if let Some(pool) = st.db() {
         let units = crate::db::teslamate_settings(pool).await.unwrap_or_default();
         lines.push(format!(
             "User's units: distance {}, temperature °{}. App currency: {currency}.",

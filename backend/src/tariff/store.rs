@@ -484,7 +484,7 @@ pub async fn price_pending(pool: &PgPool, app: &AppDb, rk: RangeKind) -> Result<
 pub async fn run_background(st: crate::AppState) {
     tokio::time::sleep(Duration::from_secs(20)).await;
     loop {
-        if let (Some(pool), Some(app)) = (st.db.as_ref(), st.app_db.as_ref())
+        if let (Some(pool), Some(app)) = (st.db(), st.app_db.as_ref())
             && st.tariffs.ensure_schema(app, st.cfg.no_migrate).await
         {
             let rk = crate::db::range_kind(pool).await.unwrap_or(RangeKind::Rated);

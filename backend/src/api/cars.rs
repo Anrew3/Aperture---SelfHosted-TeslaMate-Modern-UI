@@ -54,7 +54,7 @@ pub async fn summary(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<c
 
 pub(super) async fn check_car(st: &AppState, id: i64) -> ApiResult<()> {
     // Without a DB we cannot verify the car; accept any positive id.
-    if let Some(pool) = &st.db {
+    if let Some(pool) = st.db() {
         if !cars::exists(pool, id).await? {
             return Err(AppError::not_found("no such car"));
         }

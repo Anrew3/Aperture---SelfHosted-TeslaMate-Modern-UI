@@ -330,6 +330,17 @@ pub async fn run_background(pool: Option<PgPool>, watch: Arc<SchemaWatch>, check
     }
 }
 
+/// [`run_background`] once the TeslaMate data is configured: at once normally, or after the
+/// first-run setup switched the process to mirror mode (checked every 5 s until then).
+pub async fn run_when_configured(st: crate::AppState, check_writes: bool) {
+    loop {
+        if let Some(p) = st.db() {
+            return run_background(Some(p.clone()), st.schema.clone(), check_writes).await;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
 fn log_report(r: &SchemaReport) {
     let v = r.teslamate_schema_version.as_deref().unwrap_or("unknown");
     if r.problems.is_empty() {

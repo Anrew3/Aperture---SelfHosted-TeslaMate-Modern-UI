@@ -195,7 +195,7 @@ pub async fn live_state(st: &AppState, car_id: i64) -> Result<Option<LiveState>,
     if let Some(s) = st.live.get(car_id).await {
         return Ok(Some(s));
     }
-    match &st.db {
+    match st.db() {
         Some(pool) => db::state::fallback(pool, car_id).await,
         None => Ok(None),
     }
