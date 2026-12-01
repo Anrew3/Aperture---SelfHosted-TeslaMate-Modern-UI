@@ -28,6 +28,9 @@ jobs:
           persist-credentials: false
       - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
+          # Branch-Protection can only be read with an admin-scoped token; the default
+          # GITHUB_TOKEN cannot. Add a fine-grained PAT (Administration: read) as SCORECARD_TOKEN.
+          repo_token: ${{ secrets.SCORECARD_TOKEN || github.token }}
           results_file: results.sarif
           results_format: sarif
           publish_results: true
