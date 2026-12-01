@@ -11,6 +11,7 @@ import { AnimatedTabs } from '@/components/fx/animated-tabs'
 import { ScrollReveal } from '@/components/insights/ScrollReveal'
 import { EChart, axis, baseOption, useChartTheme, xaxis, type ChartTheme, type EChartOption } from '@/components/charts/EChart'
 import { co2Label, tripTitle } from '@/lib/insights'
+import { consumptionLabel, fuelUnit, petrolVolume } from '@/lib/fuel'
 import { duration, money, num, placeName, shortDate } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, type Units } from '@/lib/units'
 
@@ -96,7 +97,11 @@ function Wrapped({ r, units, carName }: { r: Recap; units: Units; carName: strin
       </Section>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Section eyebrow="Saved vs petrol" tone="tile" caption={`A petrol car would have needed ${num(r.savings.petrol_litres)} L costing ${money(r.savings.petrol_cost, units.currency, { digits: 0 })}.`}>
+        <Section
+          eyebrow={r.savings.ev_cost_complete ? 'Saved vs petrol' : 'Saved vs petrol · incomplete'}
+          tone="tile"
+          caption={`A ${r.savings.fuel.vehicle.label.toLowerCase()} at ${consumptionLabel(r.savings.fuel.vehicle, units.length)} would have needed ${num(petrolVolume(r.savings.petrol_litres, units.length))} ${fuelUnit(units.length)} costing ${money(r.savings.petrol_cost, units.currency, { digits: 0 })}.`}
+        >
           <Big value={r.savings.saved} format={(v) => money(v, units.currency, { digits: 0 })} accent />
         </Section>
         <Section eyebrow="CO₂ avoided" tone="tile" caption={`${num(r.savings.ev_co2_kg)} kg from the grid instead of ${num(r.savings.petrol_co2_kg)} kg from a tailpipe.`}>

@@ -11,7 +11,7 @@ import { hoursByRate, validateSchedule } from '@/lib/tariff'
 import { priceSession } from './tariff'
 import { mockAuthMode, mockExpire, mockMe, passwordSession } from './auth'
 import { mockCarControl } from './control'
-import { insightHandlers } from './insights'
+import { insightHandlers, insightSettings } from './insights'
 import { vehicleHandlers } from './vehicle'
 import {
   car, charges, chargeDetail, commandLog, controlOverride, computeCost, dcfcSettings, departurePlans, driveDetail, drivePath, drives, geofences, allocGeofenceId,
@@ -400,11 +400,13 @@ const dcfcQuota: NonNullable<DcfcStatus['quota']> = {
 let dcfcLastSync: string | null = new Date(Date.now() - 12 * 60_000).toISOString()
 function dcfcView() {
   const usd = settings.app.currency.toUpperCase() === 'USD'
+  const fx = insightSettings.ecb_enabled
   return {
     ...dcfcSettings,
     currency: settings.app.currency,
-    auto_available: usd,
-    effective_mode: dcfcSettings.mode === 'auto' && usd ? 'auto' : 'suggest',
+    auto_available: usd || fx,
+    fx_enabled: fx,
+    effective_mode: dcfcSettings.mode === 'auto' && (usd || fx) ? 'auto' : 'suggest',
   }
 }
 function dcfcStatus(): DcfcStatus {
@@ -734,7 +736,7 @@ export const handlers = [
         return err(404, 'not_found', 'unknown action')
     }
     s.updated_at = new Date().toISOString()
-    c.price_suggestion = { cost: s.cost, rate: s.rate, unit: s.unit, station_name: s.station_name, network: s.network, status: s.status }
+    c.price_suggestion = { cost: s.cost, rate: s.rate, unit: s.unit, station_name: s.station_name, network: s.network, status: s.status, converted: s.converted }
     await latency()
     return HttpResponse.json(s)
   }),

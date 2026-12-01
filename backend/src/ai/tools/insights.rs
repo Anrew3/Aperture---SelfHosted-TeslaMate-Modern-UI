@@ -17,6 +17,7 @@ pub fn all() -> Vec<Arc<dyn Tool>> {
         Arc::new(GetVampireDrain),
         Arc::new(GetEnergyBreakdown),
         Arc::new(GetSavings),
+        Arc::new(GetCostSavings),
         Arc::new(ListTrips),
         Arc::new(GetRecap),
     ]
@@ -129,7 +130,62 @@ tool!(
 async fn savings(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let (car, w) = window(ctx, input).await?;
     let s = InsightSettings::load(&ctx.st.kv).await;
-    out(ctx, car, "savings", insights::savings(ctx.pool()?, car, w, &s).await?)
+    out(ctx, car, "savings", insights::savings(ctx.pool()?, &ctx.st.kv, car, w, &s).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CostSavingsIn {
+    car_id: Option<i64>,
+    period: Option<String>,
+}
+
+/// `YYYY` | `YYYY-MM` | `last_30_days` | `all` (or null) → a UTC window.
+fn period_window(p: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Result<(String, insights::Window), ToolError> {
+    let p = p.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("all");
+    match p {
+        "all" => Ok(("all".into(), (None, None))),
+        "last_30_days" => Ok((p.into(), (Some(now - chrono::TimeDelta::days(30)), Some(now)))),
+        _ => {
+            let period = if p.len() == 4 { Period::parse(Some(p), None) } else { Period::parse(None, Some(p)) }
+                .map_err(|_| ToolError::Invalid("period must be YYYY, YYYY-MM, last_30_days or all".into()))?;
+            let (from, to) = period.bounds();
+            Ok((period.label(), (Some(from), Some(to))))
+        }
+    }
+}
+
+tool!(
+    GetCostSavings,
+    "get_cost_savings",
+    "Cost savings vs. petrol",
+    ToolKind::Read,
+    "Money and CO₂ saved versus the comparison petrol car for a period: the comparison vehicle class and MPG, the \
+     fuel price source (EIA weekly average priced per drive week, or the owner's price), petrol cost, actual charging \
+     cost (incomplete when sessions lack a price) and CO₂ avoided. Money in the app currency.",
+    object(&[
+        car_id_prop(),
+        ("period", nullable("string", "YYYY, YYYY-MM, last_30_days or all; null = all")),
+    ]),
+    cost_savings
+);
+
+async fn cost_savings(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
+    let i: CostSavingsIn = parse(input)?;
+    let car = ctx.car(i.car_id).await?;
+    let (label, w) = period_window(i.period.as_deref(), chrono::Utc::now())?;
+    let s = InsightSettings::load(&ctx.st.kv).await;
+    let sv = insights::savings(ctx.pool()?, &ctx.st.kv, car, w, &s).await?;
+    let mut o = out(ctx, car, "savings", &sv)?;
+    o.value["period"] = json!(label);
+    o.value["summary"] = json!({
+        "compared_with": format!("{} · {} MPG ({:.1} L/100 km)", sv.fuel.vehicle.label, sv.fuel.vehicle.mpg, sv.fuel.vehicle.l_per_100km),
+        "price_source": sv.fuel.price_source,
+        "saved": sv.saved,
+        "complete": sv.ev_cost_complete,
+        "co2_saved_kg": sv.co2_saved_kg,
+    });
+    Ok(o)
 }
 
 #[derive(Deserialize)]
@@ -205,5 +261,26 @@ async fn recap(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let car = ctx.car(i.car_id).await?;
     let period = Period::parse(Some(&i.year), i.month.as_deref()).map_err(ToolError::Invalid)?;
     let s = InsightSettings::load(&ctx.st.kv).await;
-    out(ctx, car, "recap", insights::recap(ctx.pool()?, car, period, &s).await?)
+    out(ctx, car, "recap", insights::recap(ctx.pool()?, &ctx.st.kv, car, period, &s).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cost_savings_periods() {
+        let now = crate::time::parse_iso("2026-11-30T12:00:00Z").unwrap();
+        assert_eq!(period_window(None, now).unwrap(), ("all".into(), (None, None)));
+        let (l, (f, t)) = period_window(Some("2026-11"), now).unwrap();
+        assert_eq!(l, "2026-11");
+        assert_eq!(f.unwrap().to_rfc3339(), "2026-11-01T00:00:00+00:00");
+        assert_eq!(t.unwrap().to_rfc3339(), "2026-12-01T00:00:00+00:00");
+        assert_eq!(period_window(Some("2025"), now).unwrap().0, "2025");
+        let (_, (f, _)) = period_window(Some("last_30_days"), now).unwrap();
+        assert_eq!(f.unwrap().to_rfc3339(), "2026-10-31T12:00:00+00:00");
+        for bad in ["2026-13", "26", "yesterday"] {
+            assert!(period_window(Some(bad), now).is_err(), "{bad}");
+        }
+    }
 }

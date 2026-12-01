@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EnergyBreakdown } from '@/api/types'
 import {
-  DEFAULT_INSIGHT_SETTINGS, batteryFromPoints, breakdownSegments, co2Label, computeSavings, groupTrips, median, monthRange, shiftMonth, splitPath,
+  DEFAULT_INSIGHT_SETTINGS, batteryFromPoints, breakdownSegments, co2Label, groupTrips, median, monthRange, shiftMonth, splitPath,
   tripTitle, validateInsightSetting, watts, yearRange,
 } from './insights'
 
@@ -78,15 +78,10 @@ describe('breakdown', () => {
 })
 
 describe('savings', () => {
-  it('petrol vs EV cost and CO₂', () => {
-    const s = computeSavings({ distance_km: 10_000, ev_kwh: 1800, ev_cost: 400 }, DEFAULT_INSIGHT_SETTINGS)
-    expect(s.petrol_litres).toBe(800)
-    expect(s.petrol_cost).toBe(1440)
-    expect(s.saved).toBe(1040)
-    expect(s.ev_co2_kg).toBe(720)
-    expect(s.petrol_co2_kg).toBe(1848)
-    expect(s.co2_saved_kg).toBe(1128)
-    expect(computeSavings({ distance_km: 1, ev_kwh: 1, ev_cost: null }, DEFAULT_INSIGHT_SETTINGS).saved).toBeNull()
+  it('defaults compare with the auto class and my own price', () => {
+    expect(DEFAULT_INSIGHT_SETTINGS.vehicle_mode).toBe('auto')
+    expect(DEFAULT_INSIGHT_SETTINGS.fuel_price_source).toBe('manual')
+    expect(DEFAULT_INSIGHT_SETTINGS.eia_enabled || DEFAULT_INSIGHT_SETTINGS.ecb_enabled).toBe(false)
   })
   it('co2Label switches to tonnes', () => {
     expect(co2Label(840)).toEqual({ value: 840, unit: 'kg' })

@@ -4,7 +4,8 @@ Aperture talks to TeslaMate's database and MQTT broker on your Docker network. O
 kinds of destination, and the limit is enforced in code by `backend/src/egress.rs`:
 
 - **Internet:** only the APIs of features you turned on: DCFC Tracker, the AI provider you selected for the
-  assistant (Ion), and Cloudflare's key endpoint in `cloudflare_access` mode.
+  assistant (Ion), the opt-in public data sources (EIA fuel prices, ECB exchange rates, NHTSA), and Cloudflare's key
+  endpoint in `cloudflare_access` mode.
 - **Your Docker network:** notifications (ntfy or a webhook) and TeslaMateApi. These never reach the internet.
 
 ## What is allowed
@@ -14,8 +15,8 @@ kinds of destination, and the limit is enforced in code by `backend/src/egress.r
 | DCFC Tracker | external | `https://dcfctracker.com` (port 443) | a DCFC API key is configured |
 | NHTSA vPIC (VIN decode) | external | `https://vpic.nhtsa.dot.gov` | enabled in Settings (sends the VIN) |
 | NHTSA recalls | external | `https://api.nhtsa.gov` | enabled in Settings (sends make/model/year only) |
-| EIA fuel prices | external | `https://api.eia.gov` | enabled in Settings with an EIA key |
-| ECB exchange rates | external | `https://www.ecb.europa.eu` | enabled in Settings |
+| EIA fuel prices | external | `https://api.eia.gov` | "Fetch average fuel prices from EIA" on, with an EIA key (sends the key and region; at most daily) |
+| ECB exchange rates | external | `https://www.ecb.europa.eu` | "Fetch exchange rates from the ECB" on and the app currency is not USD (sends nothing about you; at most daily) |
 | AI provider: Anthropic | external | `https://api.anthropic.com` (port 443) | selected in settings |
 | AI provider: OpenAI | external | `https://api.openai.com` (port 443) | selected in settings |
 | AI provider: Google Gemini | external | `https://generativelanguage.googleapis.com` (port 443) | selected in settings |

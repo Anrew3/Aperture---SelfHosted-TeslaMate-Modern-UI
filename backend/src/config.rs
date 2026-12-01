@@ -124,6 +124,8 @@ pub struct Config {
     pub state_dir: PathBuf,
     /// `APERTURE_DCFC_API_KEY` from the real process env (beats `secrets.env`).
     pub dcfc_api_key: Option<crate::secrets_file::Secret>,
+    /// `APERTURE_EIA_API_KEY` from the real process env (beats `secrets.env`).
+    pub eia_api_key: Option<crate::secrets_file::Secret>,
     /// Car control kill switch (`APERTURE_CAR_CONTROL`, default off).
     pub car_control: CarControlConfig,
     /// `APERTURE_NOTIFY_URL` (ntfy topic URL or webhook) from the real process env (beats `secrets.env`).
@@ -154,6 +156,7 @@ impl fmt::Debug for Config {
             .field("no_migrate", &self.no_migrate)
             .field("state_dir", &self.state_dir)
             .field("dcfc_api_key", &self.dcfc_api_key.as_ref().map(|_| "<redacted>"))
+            .field("eia_api_key", &self.eia_api_key.as_ref().map(|_| "<redacted>"))
             .field("car_control", &self.car_control)
             .field("notify_url", &self.notify_url.as_ref().map(|_| "<redacted>"))
             .field("notify_token", &self.notify_token.as_ref().map(|_| "<redacted>"))
@@ -303,6 +306,13 @@ impl Config {
             }
             None => None,
         };
+        let eia_api_key = match get("APERTURE_EIA_API_KEY") {
+            Some(k) => {
+                crate::secrets_file::validate_eia_key(&k).map_err(|e| anyhow::anyhow!("APERTURE_EIA_API_KEY is invalid: {e}"))?;
+                Some(crate::secrets_file::Secret::new(k))
+            }
+            None => None,
+        };
         let notify_url = match get("APERTURE_NOTIFY_URL") {
             Some(u) => {
                 crate::secrets_file::validate_notify_url(&u)
@@ -373,6 +383,7 @@ impl Config {
             no_migrate,
             state_dir,
             dcfc_api_key,
+            eia_api_key,
             car_control,
             notify_url,
             notify_token,

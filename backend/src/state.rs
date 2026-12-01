@@ -11,6 +11,7 @@ use crate::{
     config::Config,
     dcfc::{Dcfc, client::DEFAULT_BASE_URL},
     error::AppError,
+    fuel::Fuel,
     mqtt::LiveHub,
     notify::Notifier,
     secrets_file::SecretsFile,
@@ -31,6 +32,8 @@ pub struct AppState {
     pub secrets: Arc<SecretsFile>,
     /// DCFC Tracker integration (talks to dcfctracker.com only when a key is configured).
     pub dcfc: Arc<Dcfc>,
+    /// Opt-in EIA fuel prices / ECB exchange rates (fetched only while enabled in settings).
+    pub fuel: Arc<Fuel>,
     /// Car commands. `Some` only in a `car-control` build with `APERTURE_CAR_CONTROL=on`;
     /// this is the only TeslaMateApi client in the process.
     #[cfg(feature = "car-control")]
@@ -75,6 +78,7 @@ impl AppState {
             login_limiter: Arc::new(LoginLimiter::default()),
             secrets,
             dcfc: Arc::new(Dcfc::new(DEFAULT_BASE_URL)),
+            fuel: Arc::new(Fuel::default()),
             notify: Arc::new(Notifier::new()),
             ai: Arc::new(Ai::new(crate::ai::tools::RegistryOptions::from_state(ai_commands))),
             tariffs: Arc::new(crate::tariff::store::Tariffs::new()),
@@ -93,6 +97,12 @@ impl AppState {
     #[doc(hidden)]
     pub fn with_nhtsa_test_base_urls(mut self, vpic: &str, recalls: &str) -> Self {
         self.vehicle = Arc::new(Vehicle::new(crate::vehicle::nhtsa::Nhtsa::new(vpic, recalls)));
+        self
+    }
+
+    /// Points the EIA and ECB clients at other base URLs (integration tests' local mocks).
+    pub fn with_fuel_base_urls(mut self, eia: impl Into<String>, ecb: impl Into<String>) -> Self {
+        self.fuel = Arc::new(Fuel::new(eia, ecb));
         self
     }
 

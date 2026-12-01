@@ -433,6 +433,7 @@ export const dcfcSettings: DcfcSettings = {
   use_member_rate: false,
   currency: 'USD',
   auto_available: true,
+  fx_enabled: false,
   key: { configured: true, source: 'settings', last4: 'xxxx', writable: true, state_dir: '/data/state' },
 }
 export const priceSuggestions = new Map<number, PriceSuggestion>()
@@ -464,6 +465,7 @@ function buildSuggestions() {
       price_basis: 'history',
       price_captured_at: captured,
       applied_cost: status === 'pending' ? null : cost,
+      converted: null,
       status,
       created_at: s.end_date ?? s.start_date,
       updated_at: s.end_date ?? s.start_date,
@@ -473,7 +475,7 @@ function buildSuggestions() {
       s.cost_source = 'dcfc'
       s.cost_per_kwh = s.energy_added_kwh ? round(cost / s.energy_added_kwh, 3) : null
     }
-    s.price_suggestion = { cost, rate, unit: 'kWh', station_name: `Demo Fast Plaza ${city}`, network: 'Electrify America', status }
+    s.price_suggestion = { cost, rate, unit: 'kWh', station_name: `Demo Fast Plaza ${city}`, network: 'Electrify America', status, converted: null }
   })
 }
 buildSuggestions()

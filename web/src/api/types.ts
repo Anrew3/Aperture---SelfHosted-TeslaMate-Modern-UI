@@ -481,6 +481,17 @@ export interface PriceSuggestionBrief {
   station_name: string
   network: string | null
   status: SuggestionStatus
+  converted: FxConverted | null
+}
+/** USD → app currency at the ECB reference rate of the session day (only with ECB conversion on). */
+export interface FxConverted {
+  currency: string
+  cost: number
+  /** 1 USD in `currency` */
+  rate: number
+  /** YYYY-MM-DD */
+  date: string
+  source: 'ecb'
 }
 export interface PriceSuggestion {
   charge_id: number
@@ -499,6 +510,7 @@ export interface PriceSuggestion {
   price_basis: 'history' | 'current'
   price_captured_at: ISO | null
   applied_cost: number | null
+  converted: FxConverted | null
   status: SuggestionStatus
   created_at: ISO
   updated_at: ISO
@@ -507,11 +519,14 @@ export type DcfcMode = 'suggest' | 'auto'
 export interface DcfcSettings {
   enabled: boolean
   mode: DcfcMode
-  /** auto only applies when the app currency is USD */
+  /** auto only applies when auto_available */
   effective_mode: DcfcMode
   use_member_rate: boolean
   currency: string
+  /** currency is USD, or ECB conversion is on */
   auto_available: boolean
+  /** USD prices are converted with ECB rates (InsightSettings.ecb_enabled) */
+  fx_enabled: boolean
   key: {
     configured: boolean
     source: 'env' | 'settings' | null
@@ -557,6 +572,11 @@ export interface DcfcStatus {
 }
 
 // ---------------------------------------------------------------- Insights pack (PLAN.md §5c)
+export type VehicleMode = 'auto' | 'class' | 'custom'
+export type VehicleClassId = 'midsize_sedan_v6' | 'large_luxury_sedan_v8' | 'midsize_suv_v6' | 'large_suv_v8' | 'fullsize_pickup_v8'
+export type FuelGrade = 'regular' | 'premium'
+export type FuelPriceSource = 'manual' | 'eia'
+export type EiaArea = 'NUS' | 'R10' | 'R20' | 'R30' | 'R40' | 'R50' | 'SCA'
 export interface InsightSettings {
   /** 0.5..48, default 4 */
   trip_gap_hours: number
@@ -564,10 +584,77 @@ export interface InsightSettings {
   trip_min_km: number
   /** 0..2000, default 400 */
   grid_co2_g_per_kwh: number
-  /** 1..40, default 8 */
+  /** default auto: class from cars.model */
+  vehicle_mode: VehicleMode
+  vehicle_class: VehicleClassId | null
+  /** 1..40, default 8: custom comparison (the UI shows MPG with miles) */
   petrol_l_per_100km: number
-  /** 0..20, default 1.8 (app currency per litre) */
+  fuel_grade: 'auto' | FuelGrade
+  fuel_price_source: FuelPriceSource
+  /** 0..20, default 1.8: "My price", app currency per litre */
   petrol_price_per_l: number
+  eia_enabled: boolean
+  eia_area: EiaArea
+  ecb_enabled: boolean
+}
+export interface VehicleClass {
+  id: VehicleClassId
+  label: string
+  mpg: number
+  l_per_100km: number
+  grade: FuelGrade
+  examples: string
+  tesla_models: string[]
+}
+export interface ComparisonVehicle {
+  mode: VehicleMode
+  class_id: VehicleClassId | null
+  label: string
+  mpg: number
+  l_per_100km: number
+  grade: FuelGrade
+  car_model: string | null
+}
+export type FuelFallbackReason = 'eia_disabled' | 'no_key' | 'no_data' | 'no_fx'
+export interface FuelStatus {
+  vehicle: ComparisonVehicle | null
+  classes: VehicleClass[]
+  areas: { id: EiaArea; label: string }[]
+  units: 'km' | 'mi'
+  currency: string
+  eia: {
+    enabled: boolean
+    area: EiaArea
+    grade: FuelGrade
+    key: { configured: boolean; source: 'env' | 'settings' | null; last4: string | null; writable: boolean; state_dir: string }
+    last_sync: ISO | null
+    last_error: string | null
+    running: boolean
+    weeks: number
+    history_from: string | null
+    latest: { week: string; usd_per_gal: number } | null
+  }
+  ecb: {
+    enabled: boolean
+    needed: boolean
+    last_sync: ISO | null
+    last_error: string | null
+    history_from: string | null
+    latest: { date: string; rate: number } | null
+  }
+  price: {
+    source: FuelPriceSource
+    per_l: number
+    per_gal: number
+    week: string | null
+    fx_date: string | null
+    fallback_reason: FuelFallbackReason | null
+  }
+}
+export interface FuelInput {
+  /** write-only */
+  eia_api_key?: string
+  clear_eia_key?: true
 }
 
 export interface BatteryMonth {
@@ -648,12 +735,25 @@ export interface Savings {
   ev_kwh: number
   ev_cost: number | null
   uncosted_kwh: number
+  /** false when some sessions have no cost: show savings as "incomplete" */
+  ev_cost_complete: boolean
   petrol_litres: number
   petrol_cost: number
   saved: number | null
   ev_co2_kg: number
   petrol_co2_kg: number
   co2_saved_kg: number
+  petrol_co2_kg_per_l: number
+  fuel: {
+    vehicle: ComparisonVehicle
+    price_source: FuelPriceSource
+    grade: FuelGrade
+    area: EiaArea | null
+    avg_price_per_l: number | null
+    eia_km: number
+    fallback_km: number
+    fx: { source: 'ecb'; currency: string; date: string } | null
+  }
   settings: InsightSettings
 }
 

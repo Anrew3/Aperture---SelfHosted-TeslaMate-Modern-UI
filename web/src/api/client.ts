@@ -5,9 +5,9 @@ import type {
   DeparturePlan, DeparturePlanInput, DriveSummary, Geofence, GeofenceImpact, GeofenceInput, Health, Heatmap, HeatMetric, LiveState, MapConfig, Me,
   Page, RecalcResult, Settings, DcfcSettings, DcfcSettingsInput, DcfcStatus, DcfcTestResult, PriceSuggestion,
   CarCommandName, CarCommandRequest, CommandLogEntry, CommandParams, CommandResult,
-  BatteryHealth, EnergyBreakdown, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
+  BatteryHealth, EnergyBreakdown, FuelInput, FuelStatus, InsightSettings, NotificationSettings, NotificationSettingsInput, NotificationTestResult, Recap, Savings,
   TripDetail, TripSummary, VampireDrain, GeofenceTariff, RateSchedule, TariffPreview,
-  TripDetail, TripSummary, VampireDrain, VehicleReport, VehicleSettings, RecallList,
+  VehicleReport, VehicleSettings, RecallList,
   AiAuditEntry, AiConversation, AiConversationDetail, AiProposal, AiProposalStatus, AiSettings, AiSettingsInput, McpClient, McpClientCreated,
 } from './types'
 
@@ -203,6 +203,9 @@ export const api = {
   // ---- Insights pack
   insightSettings: () => request<InsightSettings>('/insights/settings'),
   updateInsightSettings: (s: Partial<InsightSettings>) => request<InsightSettings>('/insights/settings', { method: 'PUT', body: s }),
+  fuel: (carId?: number) => request<FuelStatus>('/insights/fuel', { query: carId != null ? { car_id: carId } : {} }),
+  updateFuel: (body: FuelInput) => request<FuelStatus>('/insights/fuel', { method: 'PUT', body }),
+  syncFuel: () => request<FuelStatus>('/insights/fuel/sync', { method: 'POST' }),
   battery: (id: number) => request<BatteryHealth>(`/cars/${id}/insights/battery`),
   vampire: (id: number, q: RangeQuery) => request<VampireDrain>(`/cars/${id}/insights/vampire`, { query: { ...q } }),
   energyBreakdown: (id: number, q: RangeQuery) => request<EnergyBreakdown>(`/cars/${id}/insights/energy`, { query: { ...q } }),

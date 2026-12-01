@@ -154,6 +154,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/tariffs/preview", post(geofences::preview_tariff))
         .route("/api/v1/cars/{id}/heatmap", get(heatmap::heatmap))
         .route("/api/v1/insights/settings", get(insights::get_settings).put(insights::put_settings))
+        .route("/api/v1/insights/fuel", get(insights::get_fuel).put(insights::put_fuel))
+        .route("/api/v1/insights/fuel/sync", post(insights::sync_fuel))
         .route("/api/v1/cars/{id}/insights/battery", get(insights::battery))
         .route("/api/v1/cars/{id}/insights/vampire", get(insights::vampire))
         .route("/api/v1/cars/{id}/insights/energy", get(insights::energy))

@@ -1,12 +1,47 @@
-//! `InsightSettings` in `aperture.settings` under key `insights`. Static values
-//! only: there is no external CO₂ or fuel-price API.
+//! `InsightSettings` in `aperture.settings` under key `insights`: trip grouping,
+//! grid CO₂, and the "Cost savings vs. petrol" comparison (vehicle class, fuel
+//! price source, opt-in EIA fuel prices and ECB exchange rates).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::settings::KvStore;
+use crate::{
+    fuel::{classes::ClassId, eia::EiaArea},
+    settings::KvStore,
+};
 
 const KEY: &str = "insights";
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VehicleMode {
+    /// Class picked from TeslaMate `cars.model`.
+    #[default]
+    Auto,
+    /// `vehicle_class`.
+    Class,
+    /// `petrol_l_per_100km`.
+    Custom,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GradeChoice {
+    #[default]
+    Auto,
+    Regular,
+    Premium,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PriceSource {
+    /// "My price": `petrol_price_per_l`.
+    #[default]
+    Manual,
+    /// Weekly EIA average (needs `eia_enabled`, a key and cached prices).
+    Eia,
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct InsightSettings {
@@ -16,15 +51,37 @@ pub struct InsightSettings {
     pub trip_min_km: f64,
     /// Grid carbon intensity at the wall.
     pub grid_co2_g_per_kwh: f64,
-    /// Comparison petrol car consumption.
+    pub vehicle_mode: VehicleMode,
+    pub vehicle_class: Option<ClassId>,
+    /// Custom comparison consumption (`vehicle_mode = custom`).
     pub petrol_l_per_100km: f64,
-    /// Petrol price in the app currency per litre.
+    pub fuel_grade: GradeChoice,
+    pub fuel_price_source: PriceSource,
+    /// "My price" in the app currency per litre.
     pub petrol_price_per_l: f64,
+    /// Opt-in egress to api.eia.gov.
+    pub eia_enabled: bool,
+    pub eia_area: EiaArea,
+    /// Opt-in egress to www.ecb.europa.eu.
+    pub ecb_enabled: bool,
 }
 
 impl Default for InsightSettings {
     fn default() -> Self {
-        Self { trip_gap_hours: 4.0, trip_min_km: 150.0, grid_co2_g_per_kwh: 400.0, petrol_l_per_100km: 8.0, petrol_price_per_l: 1.8 }
+        Self {
+            trip_gap_hours: 4.0,
+            trip_min_km: 150.0,
+            grid_co2_g_per_kwh: 400.0,
+            vehicle_mode: VehicleMode::Auto,
+            vehicle_class: None,
+            petrol_l_per_100km: 8.0,
+            fuel_grade: GradeChoice::Auto,
+            fuel_price_source: PriceSource::Manual,
+            petrol_price_per_l: 1.8,
+            eia_enabled: false,
+            eia_area: EiaArea::Us,
+            ecb_enabled: false,
+        }
     }
 }
 
@@ -34,8 +91,15 @@ pub struct InsightSettingsPatch {
     pub trip_gap_hours: Option<f64>,
     pub trip_min_km: Option<f64>,
     pub grid_co2_g_per_kwh: Option<f64>,
+    pub vehicle_mode: Option<VehicleMode>,
+    pub vehicle_class: Option<ClassId>,
     pub petrol_l_per_100km: Option<f64>,
+    pub fuel_grade: Option<GradeChoice>,
+    pub fuel_price_source: Option<PriceSource>,
     pub petrol_price_per_l: Option<f64>,
+    pub eia_enabled: Option<bool>,
+    pub eia_area: Option<EiaArea>,
+    pub ecb_enabled: Option<bool>,
 }
 
 fn check(name: &str, v: Option<f64>, lo: f64, hi: f64) -> Result<(), String> {
@@ -46,6 +110,8 @@ fn check(name: &str, v: Option<f64>, lo: f64, hi: f64) -> Result<(), String> {
 }
 
 impl InsightSettings {
+    /// Loads the settings. Callers that act on the EIA/ECB switches also call
+    /// [`crate::fuel::sync_egress`] (startup, settings changes, each fuel sync).
     pub async fn load(kv: &KvStore) -> Self {
         let mut s = Self::default();
         if let Some(v) = kv.get(KEY).await
@@ -62,20 +128,24 @@ impl InsightSettings {
     }
 
     pub fn apply(&mut self, p: &InsightSettingsPatch) {
-        if let Some(v) = p.trip_gap_hours {
-            self.trip_gap_hours = v;
+        macro_rules! set {
+            ($($f:ident),*) => { $( if let Some(v) = p.$f { self.$f = v; } )* };
         }
-        if let Some(v) = p.trip_min_km {
-            self.trip_min_km = v;
-        }
-        if let Some(v) = p.grid_co2_g_per_kwh {
-            self.grid_co2_g_per_kwh = v;
-        }
-        if let Some(v) = p.petrol_l_per_100km {
-            self.petrol_l_per_100km = v;
-        }
-        if let Some(v) = p.petrol_price_per_l {
-            self.petrol_price_per_l = v;
+        set!(
+            trip_gap_hours,
+            trip_min_km,
+            grid_co2_g_per_kwh,
+            vehicle_mode,
+            petrol_l_per_100km,
+            fuel_grade,
+            fuel_price_source,
+            petrol_price_per_l,
+            eia_enabled,
+            eia_area,
+            ecb_enabled
+        );
+        if let Some(c) = p.vehicle_class {
+            self.vehicle_class = Some(c);
         }
     }
 }
@@ -112,5 +182,37 @@ mod tests {
             assert!(p.validate().is_err(), "{bad}");
         }
         assert!(serde_json::from_str::<InsightSettingsPatch>(r#"{"nope":1}"#).is_err());
+        for bad in [r#"{"vehicle_mode":"sometimes"}"#, r#"{"vehicle_class":"tank"}"#, r#"{"eia_area":"MARS"}"#, r#"{"fuel_price_source":"oracle"}"#] {
+            assert!(serde_json::from_str::<InsightSettingsPatch>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn fuel_fields_roundtrip() {
+        let kv = KvStore::memory_only();
+        let mut s = InsightSettings::default();
+        let p: InsightSettingsPatch = serde_json::from_str(
+            r#"{"vehicle_mode":"class","vehicle_class":"large_suv_v8","fuel_grade":"regular","fuel_price_source":"eia",
+                "eia_area":"R50","petrol_l_per_100km":9.4}"#,
+        )
+        .unwrap();
+        p.validate().unwrap();
+        s.apply(&p);
+        s.save(&kv).await;
+        let l = InsightSettings::load(&kv).await;
+        assert_eq!(l, s);
+        assert_eq!(l.vehicle_class, Some(ClassId::LargeSuvV8));
+        assert_eq!(l.eia_area, EiaArea::Padd5);
+        let v = serde_json::to_value(l).unwrap();
+        assert_eq!(v["vehicle_mode"], "class");
+        assert_eq!(v["fuel_price_source"], "eia");
+        assert_eq!(v["eia_area"], "R50");
+        assert_eq!(v["fuel_grade"], "regular");
+        // Settings saved by an older version (no fuel fields) still load.
+        kv.put(KEY, serde_json::json!({"trip_gap_hours": 5, "trip_min_km": 150, "grid_co2_g_per_kwh": 300,
+            "petrol_l_per_100km": 7, "petrol_price_per_l": 1.9}))
+            .await;
+        let old = InsightSettings::load(&kv).await;
+        assert_eq!((old.trip_gap_hours, old.vehicle_mode, old.eia_enabled), (5.0, VehicleMode::Auto, false));
     }
 }

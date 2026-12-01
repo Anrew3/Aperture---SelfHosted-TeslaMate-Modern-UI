@@ -169,9 +169,11 @@ export function DcfcSection() {
               label="When a price is found"
               hint={
                 !s.auto_available
-                  ? `Auto needs USD as the app currency (now ${s.currency}); prices are only recommended.`
+                  ? `Auto needs USD as the app currency (now ${s.currency}) or ECB exchange rates (Settings → Insights); prices are only recommended.`
                   : s.mode === 'auto'
-                    ? 'The price is written to the session; you can undo it.'
+                    ? s.fx_enabled && s.currency.toUpperCase() !== 'USD'
+                      ? `The USD price is converted to ${s.currency} at the ECB rate of the session day and written to the session; you can undo it.`
+                      : 'The price is written to the session; you can undo it.'
                     : 'You accept or reject each recommended price.'
               }
             >

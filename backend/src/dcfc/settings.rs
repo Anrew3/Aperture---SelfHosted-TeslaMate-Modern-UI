@@ -84,9 +84,14 @@ impl DcfcSettings {
         }
     }
 
-    /// Auto mode only applies when the app currency is USD (DCFC prices are USD).
-    pub fn effective_mode(&self, currency: &str) -> Mode {
-        if self.mode == Mode::Auto && currency.eq_ignore_ascii_case("USD") { Mode::Auto } else { Mode::Suggest }
+    /// Whether auto mode can apply: DCFC prices are USD, so the app currency must be USD
+    /// or ECB conversion must be enabled (`fx_enabled`).
+    pub fn auto_available(currency: &str, fx_enabled: bool) -> bool {
+        currency.eq_ignore_ascii_case("USD") || fx_enabled
+    }
+
+    pub fn effective_mode(&self, currency: &str, fx_enabled: bool) -> Mode {
+        if self.mode == Mode::Auto && Self::auto_available(currency, fx_enabled) { Mode::Auto } else { Mode::Suggest }
     }
 }
 
@@ -106,8 +111,10 @@ mod tests {
         let l = DcfcSettings::load(&kv).await;
         assert_eq!(l.mode, Mode::Auto);
         assert!(l.enabled);
-        assert_eq!(l.effective_mode("USD"), Mode::Auto);
-        assert_eq!(l.effective_mode("EUR"), Mode::Suggest);
+        assert_eq!(l.effective_mode("USD", false), Mode::Auto);
+        assert_eq!(l.effective_mode("EUR", false), Mode::Suggest);
+        assert_eq!(l.effective_mode("EUR", true), Mode::Auto, "ECB conversion enables auto in other currencies");
+        assert!(DcfcSettings::auto_available("usd", false) && !DcfcSettings::auto_available("GBP", false));
         assert!(serde_json::from_str::<DcfcSettingsPatch>(r#"{"mode":"sometimes"}"#).is_err());
         assert!(serde_json::from_str::<DcfcSettingsPatch>(r#"{"key":"x"}"#).is_err());
         // the stored JSON never contains a key

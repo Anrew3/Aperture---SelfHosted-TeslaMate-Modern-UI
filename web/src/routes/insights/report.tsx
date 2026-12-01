@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/ui/states'
 import { co2Label, monthTitle, shiftMonth, tripTitle } from '@/lib/insights'
+import { savingsCaption } from '@/lib/fuel'
 import { duration, fmt, money, num, placeName } from '@/lib/format'
 import { distance, distanceLabel, efficiency, effLabel, type Units } from '@/lib/units'
 
@@ -84,7 +85,11 @@ function Report({ r, units, carName, month }: { r: Recap; units: Units; carName:
         <Stat label="Efficiency" value={r.efficiency_wh_km != null ? `${num(efficiency(r.efficiency_wh_km, units.length))} ${effLabel(units.length)}` : '—'} />
         <Stat label="Charged" value={fmt.kwh(r.added_kwh, 0)} sub={`${r.charging_sessions} sessions · AC ${num(r.ac_kwh)} / DC ${num(r.dc_kwh)} kWh`} />
         <Stat label="Charging cost" value={money(r.cost, units.currency)} sub={r.cost_per_100km != null ? `${money(r.cost_per_100km * (units.length === 'mi' ? 1.609344 : 1), units.currency)} per 100 ${dl}` : undefined} />
-        <Stat label="Saved vs petrol" value={money(r.savings.saved, units.currency)} sub={`petrol ≈ ${money(r.savings.petrol_cost, units.currency)}`} />
+        <Stat
+          label={r.savings.ev_cost_complete ? 'Saved vs petrol' : 'Saved vs petrol (incomplete)'}
+          value={money(r.savings.saved, units.currency)}
+          sub={`petrol ≈ ${money(r.savings.petrol_cost, units.currency)} · ${r.savings.fuel.vehicle.label}`}
+        />
         <Stat label="CO₂ avoided" value={co2 ? `${num(co2.value, co2.unit === 't' ? 2 : 0)} ${co2.unit}` : '—'} sub={`grid ${num(r.savings.ev_co2_kg)} kg`} />
       </section>
 
@@ -149,8 +154,7 @@ function Report({ r, units, carName, month }: { r: Recap; units: Units; carName:
         </div>
       </div>
       <p className="text-[12px] text-subtle">
-        Petrol comparison: {num(r.savings.settings.petrol_l_per_100km, 1)} L/100 km at {money(r.savings.settings.petrol_price_per_l, units.currency)}/L, 2.31 kg CO₂/L. Grid:{' '}
-        {num(r.savings.settings.grid_co2_g_per_kwh)} g CO₂/kWh. Costs include only sessions with a known price.
+        {savingsCaption(r.savings, units.length)} Costs include only sessions with a known price.
       </p>
     </article>
   )

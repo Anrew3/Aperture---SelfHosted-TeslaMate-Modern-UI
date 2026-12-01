@@ -20,6 +20,8 @@ use std::{
 
 pub const FILE_NAME: &str = "secrets.env";
 pub const DCFC_API_KEY: &str = "APERTURE_DCFC_API_KEY";
+/// EIA Open Data API key (weekly fuel prices).
+pub const EIA_API_KEY: &str = "APERTURE_EIA_API_KEY";
 pub const NOTIFY_URL: &str = "APERTURE_NOTIFY_URL";
 pub const NOTIFY_TOKEN: &str = "APERTURE_NOTIFY_TOKEN";
 pub const ANTHROPIC_API_KEY: &str = "APERTURE_ANTHROPIC_API_KEY";
@@ -29,7 +31,7 @@ pub const GEMINI_API_KEY: &str = "APERTURE_GEMINI_API_KEY";
 pub const LOCAL_AI_API_KEY: &str = "APERTURE_LOCAL_AI_API_KEY";
 /// The AI provider keys (Ion).
 pub const AI_KEYS: [&str; 4] = [ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
-const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
+const KNOWN_KEYS: &[&str] = &[DCFC_API_KEY, EIA_API_KEY, NOTIFY_URL, NOTIFY_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, LOCAL_AI_API_KEY];
 
 /// A secret string whose `Debug`/`Display` never reveal it.
 #[derive(Clone, PartialEq, Eq)]
@@ -81,6 +83,20 @@ pub fn validate_dcfc_key(v: &str) -> Result<(), SecretsError> {
         return Err(SecretsError::Invalid("a DCFC Tracker API key starts with dcfc_"));
     }
     if !(12..=200).contains(&v.len()) {
+        return Err(SecretsError::Invalid("the API key has an unexpected length"));
+    }
+    if !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(SecretsError::Invalid("the API key contains characters that are not allowed"));
+    }
+    Ok(())
+}
+
+/// Validates an EIA API key: `[A-Za-z0-9_-]`, 8..=128 chars (EIA issues 40-character keys).
+pub fn validate_eia_key(v: &str) -> Result<(), SecretsError> {
+    if v.contains(['\n', '\r', '\0']) {
+        return Err(SecretsError::Invalid("the API key must be a single line"));
+    }
+    if !(8..=128).contains(&v.len()) {
         return Err(SecretsError::Invalid("the API key has an unexpected length"));
     }
     if !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
@@ -178,6 +194,7 @@ pub fn validate_ai_key(var: &str, v: &str) -> Result<(), SecretsError> {
 fn validate_known(key: &str, value: &str) -> Result<(), SecretsError> {
     match key {
         DCFC_API_KEY => validate_dcfc_key(value),
+        EIA_API_KEY => validate_eia_key(value),
         NOTIFY_URL => validate_notify_url(value),
         NOTIFY_TOKEN => validate_notify_token(value),
         k if AI_KEYS.contains(&k) => validate_ai_key(k, value),
