@@ -385,7 +385,7 @@ export interface ChargeSummary {
   /** the Tesla-billed session matched to this charge (Tesla Fleet connection), any status */
   tesla_bill: TeslaBillBrief | null
   /** charging network (see "Charging networks"); null only when kind is null and nothing identifies it */
-  network: NetworkRef | null // networks: hand-written until schema.d.ts is regenerated
+  network: NetworkRef | null
 }
 /** "tesla": the amount Tesla billed for this Supercharger session (Tesla Fleet connection). */
 export type CostSource = 'teslamate' | 'geofence' | 'manual' | 'dcfc' | 'schedule' | 'tesla'
@@ -428,7 +428,6 @@ export interface ChargeStats {
 }
 
 // ---------------------------------------------------------------- charging networks
-// networks: hand-written until schema.d.ts is regenerated
 /** A known key ("tesla", "evgo", "electrify_america", …, "other_dc", "home", "other_ac") or a slug: ^[a-z0-9_]{1,40}$ */
 export type NetworkKey = string
 export type NetworkSource = 'tesla_bill' | 'teslamate' | 'dcfc' | 'name' | 'kind'
