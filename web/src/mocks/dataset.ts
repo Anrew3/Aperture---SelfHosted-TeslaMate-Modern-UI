@@ -73,10 +73,11 @@ export type RawDrive = DriveSummary & {
 export type RawCharge = Omit<ChargeSummary, 'network'> & {
   /** set by newer datasets (a NetworkRef or a key); classified when absent */
   network?: unknown
-  fast_charger_type?: string | null
   place_id: string
   geofence_id: number | null
-  site?: 'home' | 'campus' | 'supercharger'
+  /** dcfc: non-Tesla DC fast charging (CCS adapter), priced from DCFC Tracker */
+  site?: 'home' | 'campus' | 'supercharger' | 'dcfc'
+  fast_charger_type?: string | null
   charge_limit_soc?: number
   month: string
 }
