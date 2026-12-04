@@ -49,12 +49,12 @@ pub async fn summary(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<c
         return Err(AppError::not_found("no such car"));
     }
     let rk = db::range_kind(pool).await?;
-    Ok(Json(cars::summary(pool, rk, id).await?))
+    Ok(Json(cars::summary(pool, st.app_db.as_ref(), rk, id).await?))
 }
 
 pub(super) async fn check_car(st: &AppState, id: i64) -> ApiResult<()> {
     // Without a DB we cannot verify the car; accept any positive id.
-    if let Some(pool) = &st.db {
+    if let Some(pool) = st.db() {
         if !cars::exists(pool, id).await? {
             return Err(AppError::not_found("no such car"));
         }

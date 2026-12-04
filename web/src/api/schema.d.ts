@@ -1312,6 +1312,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** First-run state: what the onboarding needs. */
+        get: operations["mirror_setup_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mirror": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data source and mirror sync status. Present in every mode; while no mirror is configured
+         *     only `source` is meaningful.
+         */
+        get: operations["mirror_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mirror/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a sync run now (in the background); 202 with the status. 409 `busy` while a run
+         *     is active; 404 `not_found` while no mirror is configured.
+         */
+        post: operations["mirror_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mirror/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dry run against a TeslaMateApi (`/cars` + `/globalsettings`); stores nothing. Upstream
+         *     failures are 200 with `ok: false`.
+         */
+        post: operations["mirror_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mirror/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Saves the mirror config (after the same test) and switches to mirror mode without a restart. */
+        put: operations["mirror_put_mirror_config"];
+        post?: never;
+        /** Forgets the config saved in Settings and stops syncing; the mirrored data stays. */
+        delete: operations["mirror_delete_mirror_config"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream": {
         parameters: {
             query?: never;
@@ -1834,6 +1929,11 @@ export interface components {
             /** Format: int64 */
             skipped_manual: number;
         };
+        /**
+         * @description `DataSource` in docs/API.md.
+         * @enum {string}
+         */
+        DataSource: "teslamate" | "teslamateapi";
         DayRate: {
             /** Format: date */
             date: string;
@@ -2373,6 +2473,9 @@ export interface components {
             db: boolean;
             mqtt: boolean;
             teslamate_schema_version?: string | null;
+            teslamate_schema: components["schemas"]["SchemaStatus"];
+            /** @description Where TeslaMate data comes from (docs/API.md "Data source: TeslaMateApi mirror"). */
+            source: components["schemas"]["DataSource"];
             version: string;
             egress: components["schemas"]["EgressStatus"];
             car_control: string;
@@ -2723,6 +2826,96 @@ export interface components {
             proposals: components["schemas"]["AiProposal"][];
             created_at: components["schemas"]["Iso"];
             stop_reason?: string | null;
+        };
+        /** @enum {string} */
+        MirrorAuth: "basic" | "bearer";
+        /** @description `MirrorConfigInput` in docs/API.md. */
+        MirrorConfigInput: {
+            /** @description `https://<instance>.api.myteslamate.com`, or `http(s)://` on the private network. */
+            url: string;
+            auth: components["schemas"]["MirrorAuth"];
+            /** @description Basic: default = the instance name of a MyTeslaMate host. */
+            user?: string | null;
+            /**
+             * Format: password
+             * @description Password (basic) or API token (bearer). Write-only.
+             */
+            token: string;
+            /** @description `PUT` only: switching to another instance empties the mirrored TeslaMate tables first. */
+            reset?: boolean | null;
+        };
+        /**
+         * @description Where the mirror config came from (`MirrorStatus.config_source`).
+         * @enum {string}
+         */
+        MirrorConfigSource: "env" | "file" | "settings";
+        /** @description `MirrorStatus.counts` in docs/API.md. */
+        MirrorCounts: {
+            /** Format: int64 */
+            cars: number;
+            /** Format: int64 */
+            drives: number;
+            /** Format: int64 */
+            drives_with_path: number;
+            /** Format: int64 */
+            charges: number;
+            /** Format: int64 */
+            charges_with_curve: number;
+            /** Format: int64 */
+            updates: number;
+        };
+        /**
+         * @description `MirrorProvider` in docs/API.md: MyTeslaMate's hosted add-on or a self-hosted TeslaMateApi.
+         * @enum {string}
+         */
+        MirrorProvider: "myteslamate" | "teslamateapi";
+        /** @description `MirrorStatus` in docs/API.md. */
+        MirrorStatus: {
+            source: components["schemas"]["DataSource"];
+            /** @description TeslaMateApi host, never the token. */
+            host?: string | null;
+            auth?: components["schemas"]["MirrorAuth"] | null;
+            token_last4?: string | null;
+            /** @description Result of the last request; `null` before the first. */
+            reachable?: boolean | null;
+            /** @description E.g. Ultra Secure Mode blocks an external host. */
+            blocked_reason?: string | null;
+            syncing: boolean;
+            last_sync_at?: components["schemas"]["Iso"] | null;
+            last_success_at?: components["schemas"]["Iso"] | null;
+            last_error?: string | null;
+            live_polled_at?: components["schemas"]["Iso"] | null;
+            counts: components["schemas"]["MirrorCounts"];
+            /** @description Every finished drive/charge has its detail. */
+            backfill_complete: boolean;
+            config_source?: components["schemas"]["MirrorConfigSource"] | null;
+            provider?: components["schemas"]["MirrorProvider"] | null;
+            /** @description Basic-auth user name (not a secret); `null` for bearer. */
+            user?: string | null;
+        };
+        MirrorTestCar: {
+            /** Format: int64 */
+            id: number;
+            name?: string | null;
+        };
+        /** @enum {string} */
+        MirrorTestErrorCode: "blocked" | "unauthorized" | "addon_off" | "unreachable" | "upstream";
+        /** @description `MirrorTestResult` in docs/API.md. */
+        MirrorTestResult: {
+            ok: boolean;
+            provider: components["schemas"]["MirrorProvider"];
+            cars: components["schemas"]["MirrorTestCar"][];
+            units?: components["schemas"]["MirrorUnits"] | null;
+            /** @description Safe, user-facing; never the token or a URL path. */
+            error?: string | null;
+            error_code?: components["schemas"]["MirrorTestErrorCode"] | null;
+        };
+        /** @description TeslaMate's display units (`/globalsettings`). */
+        MirrorUnits: {
+            /** @description `km` | `mi` */
+            length: string;
+            /** @description `C` | `F` */
+            temperature: string;
         };
         /** @enum {string} */
         Mode: "suggest" | "auto";
@@ -3378,6 +3571,34 @@ export interface components {
             fuel: components["schemas"]["FuelUsed"];
             settings: components["schemas"]["InsightSettings"];
         };
+        /**
+         * @description A part of the UI that depends on TeslaMate's schema.
+         * @enum {string}
+         */
+        SchemaFeature: "core" | "dashboard" | "drives" | "charges" | "costs" | "geofences" | "map" | "insights";
+        SchemaProblem: {
+            kind: components["schemas"]["SchemaProblemKind"];
+            /** @description `cars`, `positions.elevation`, `billing_type.per_minute`, `earthdistance`, `UPDATE drives`. */
+            object: string;
+            features: components["schemas"]["SchemaFeature"][];
+        };
+        /** @enum {string} */
+        SchemaProblemKind: "table" | "column" | "enum_value" | "extension" | "privilege";
+        SchemaReport: {
+            status: components["schemas"]["SchemaStatus"];
+            /**
+             * Format: date-time
+             * @description RFC 3339; null until the first check.
+             */
+            checked_at?: string | null;
+            /** @description TeslaMate's latest migration (`schema_migrations`), e.g. `"20261102130000"`. */
+            teslamate_schema_version?: string | null;
+            problems: components["schemas"]["SchemaProblem"][];
+            /** @description Union of `problems[].features`, sorted. */
+            affected: components["schemas"]["SchemaFeature"][];
+        };
+        /** @enum {string} */
+        SchemaStatus: "ok" | "mismatch" | "unchecked";
         SecurityEffective: {
             internet: boolean;
             vehicle_controls: boolean;
@@ -3443,6 +3664,23 @@ export interface components {
             /** @description Allowlisted command names; `[]` when disabled. */
             car_commands: components["schemas"]["CarCommandName"][];
             /** @description View-only mode is on (Settings or APERTURE_VIEW_ONLY): the UI shows no edit controls. */
+            view_only: boolean;
+            /** @description TeslaMate schema check (docs/API.md "TeslaMate schema check"). */
+            teslamate_schema: components["schemas"]["SchemaReport"];
+        };
+        /**
+         * @description `SetupState` in docs/API.md.
+         * @enum {string}
+         */
+        SetupState: "unconfigured" | "teslamate" | "myteslamate" | "teslamateapi";
+        /** @description `SetupStatus` in docs/API.md. */
+        SetupStatus: {
+            state: components["schemas"]["SetupState"];
+            /** @description `PUT /api/v1/mirror/config` can work (no `DATABASE_*`, Aperture's own database, not set via env). */
+            can_configure_mirror: boolean;
+            /** @description The master key is loaded: the password/token can be saved. */
+            encryption: boolean;
+            /** @description View-only mode: nothing can be saved. */
             view_only: boolean;
         };
         SlowSession: {
@@ -11330,6 +11568,515 @@ export interface operations {
             };
             /** @description No such car */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mirror_setup_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Setup status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mirror_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mirror status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorStatus"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mirror_sync: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorStatus"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No mirror is configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description A run is already active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mirror_test: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorConfigInput"];
+            };
+        };
+        responses: {
+            /** @description Test result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorTestResult"];
+                };
+            };
+            /** @description `invalid_request` or `egress_blocked` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mirror_put_mirror_config: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorConfigInput"];
+            };
+        };
+        responses: {
+            /** @description Mirror status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorStatus"];
+                };
+            };
+            /** @description `invalid_request`, `egress_blocked` or `mirror_test_failed` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `set_via_env`, `teslamate_mode`, `no_app_database`, `mirror_not_empty`, `busy`, `not_a_mirror_database`, `encryption_key_missing` or `state_not_writable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `rate_limited`: too many requests from this client (see `Retry-After`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `internal`: an internal error (details are only logged) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mirror_delete_mirror_config: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF guard; must be `1`. */
+                "X-Aperture": "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mirror status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorStatus"];
+                };
+            };
+            /** @description `invalid_request`: the request does not match this contract (unknown field, out-of-range value, …) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unauthorized`: not signed in (body carries `auth_mode`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `csrf` (missing `X-Aperture: 1`) or `view_only` (View-only mode is on) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No config is saved in Settings */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `set_via_env` or `busy` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `payload_too_large`: the body is over the limit (64 KiB) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description `unsupported_media_type`: a body that is not `application/json` */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

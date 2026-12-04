@@ -16,18 +16,20 @@ web UI over the internal network, and only after you sign in. Why each piece is 
     no private IPs, no decryption)                      │
                │                                        │
   ─────────────┴──────── aperture_internal (internal: true) ─┴──────────────────────
-        aperture (keys)     TeslaMate database     mosquitto     [ntfy] [teslamateapi] [LLM]
+        aperture (keys)   aperture-db   TeslaMate database   mosquitto   [ntfy] [teslamateapi] [LLM]
 ```
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `compose.yml` | the base: `aperture_internal` (`internal: true`), `aperture_egress`, `aperture-egress`, `aperture` |
+| `compose.yml` | the base: `aperture_internal` (`internal: true`), `aperture_egress`, `aperture-egress`, `aperture`, `aperture-db` (Aperture's own Postgres, see [below](#apertures-database)) |
 | `compose.tailscale.yml` + `serve.json` | overlay: Tailscale sidecar (`tailscale serve` → `http://aperture:8080`) |
 | `compose.pangolin.yml` | overlay: Pangolin's `newt` connector |
 | `compose.cloudflare.yml` | overlay: `cloudflared` (Cloudflare Tunnel + Access) |
 | `teslamate.override.yml` | goes into your TeslaMate folder: puts `database` and `mosquitto` on `aperture_internal` |
+| `compose.myteslamate.yml` | data source: no TeslaMate of your own. MyTeslaMate (or a self-hosted TeslaMateApi) is set up in the app on first open; the copy is kept in `aperture-db`. Guide: [docs/MYTESLAMATE.md](../../docs/MYTESLAMATE.md) |
+| `compose.mirror.yml` | the same, configured with `APERTURE_TMAPI_*` environment variables instead of the app (advanced; env wins). Guide: [docs/MYTESLAMATE.md](../../docs/MYTESLAMATE.md) |
 | `.env.example` | every variable, placeholders only. Copy to `.env` (gitignored) |
 | [`../../egress-proxy/allowlist.example.toml`](../../egress-proxy/allowlist.example.toml) | the proxy allowlist. Copy to `./allowlist.toml` and trim it |
 
@@ -48,7 +50,10 @@ mkdir -p state tiles && sudo chown 65532:65532 state
 # Master key for encryption at rest (docs/SECRETS.md). Back it up separately from state/.
 mkdir -p secrets && docker run --rm ghcr.io/apertureev/aperture keygen > secrets/master.key
 chmod 600 secrets/master.key && sudo chown 65532:65532 secrets/master.key
-$EDITOR .env allowlist.toml           # set APERTURE_VERSION, passwords; trim the allowlist (below)
+# Aperture's own database password: readable by Postgres (999) and Aperture (65532) only
+openssl rand -hex 32 > secrets/aperture_db_password
+sudo chown 999:65532 secrets/aperture_db_password && chmod 440 secrets/aperture_db_password
+$EDITOR .env allowlist.toml           # set APERTURE_VERSION, TESLAMATE_DB_PASS; trim the allowlist (below)
 
 # 2. Start Aperture with ONE access overlay (this also creates aperture_internal)
 docker compose -f compose.yml -f compose.tailscale.yml up -d
@@ -56,7 +61,7 @@ docker compose -f compose.yml -f compose.tailscale.yml up -d
 # 3. In your TeslaMate folder: create Aperture's DB role and join database + mosquitto to aperture_internal
 cp /path/to/aperture/deploy/compose/teslamate.override.yml docker-compose.override.yml
 docker compose exec -T database psql -U teslamate teslamate \
-  -v pw="'<APERTURE_DB_PASSWORD>'" < /path/to/aperture/deploy/sql/aperture-role.sql
+  -v pw="'<TESLAMATE_DB_PASS from .env>'" < /path/to/aperture/deploy/sql/aperture-role.sql
 docker compose up -d
 ```
 
@@ -80,6 +85,52 @@ headers only from that address (`APERTURE_TRUSTED_PROXIES`), plus the shared sec
 verifies a signed JWT on every request instead. If `172.31.251.0/24` collides with a network on your host, change
 the subnet in `compose.yml` and the fixed addresses in the overlays together.
 
+## Aperture's database
+
+`aperture-db` holds Aperture's own data: settings, time-of-use schedules, cost sources, Ion history, the
+DCFC / Tesla bill / fuel / vehicle caches, the command log (and, with `compose.myteslamate.yml` or `compose.mirror.yml`, the mirrored
+TeslaMate data). TeslaMate's database only receives the edits TeslaMate's own UI can make: geofences, session
+costs and geofence assignments. Nothing of Aperture's sits in TeslaMate's database, so TeslaMate's backup and
+restore work as TeslaMate documents them.
+
+**Backups: back up both.** TeslaMate's database as TeslaMate documents it, and Aperture's:
+
+```sh
+docker compose exec -T aperture-db pg_dump -U aperture -Fc aperture > aperture-$(date +%F).dump
+# restore into a fresh aperture-db: docker compose exec -T aperture-db pg_restore -U aperture -d aperture --clean < aperture-....dump
+```
+
+Keep `state/` with it, and `secrets/master.key` **separately** (encrypted fields in the dump need it).
+
+### Upgrading from a version that kept Aperture's data in TeslaMate's database
+
+Earlier versions kept Aperture's tables in an `aperture` schema inside TeslaMate's database. They are copied over
+once, automatically:
+
+```sh
+cd /path/to/aperture/deploy/compose
+git pull                                   # the new compose.yml adds aperture-db
+mkdir -p secrets
+openssl rand -hex 32 > secrets/aperture_db_password
+sudo chown 999:65532 secrets/aperture_db_password && chmod 440 secrets/aperture_db_password
+# optional: rename APERTURE_DB_PASS to TESLAMATE_DB_PASS in .env (the old name still works)
+docker compose -f compose.yml -f compose.tailscale.yml pull                 # your overlay
+docker compose -f compose.yml -f compose.tailscale.yml up -d
+docker compose -f compose.yml -f compose.tailscale.yml logs aperture | grep -i "copied Aperture's data"
+```
+
+On its first start with `aperture-db`, Aperture copies every row of the old schema in one transaction (encrypted
+values unchanged; keep the same master key) and records that it did. Nothing in TeslaMate's database is changed.
+If TeslaMate's database is down at that moment, the copy is retried at the next start. Once Aperture looks right,
+remove the old schema (it refuses, and drops nothing, if its row counts changed since the copy):
+
+```sh
+docker compose -f compose.yml -f compose.tailscale.yml run --rm aperture drop-legacy-schema --yes   # your overlay
+```
+
+Without `aperture-db` (an older compose file), Aperture keeps working with the old layout and logs a
+deprecation warning.
+
 ## Trim the allowlist
 
 `allowlist.toml` is the proxy's whole world: a host that isn't listed can't be reached, whatever Aperture asks
@@ -95,6 +146,7 @@ inside Aperture as well.
 | `your-team.cloudflareaccess.com` (replace the `*.` wildcard with your team) | `compose.cloudflare.yml` only |
 | `vpic.nhtsa.dot.gov`, `api.nhtsa.gov`, `api.eia.gov`, `www.ecb.europa.eu` | that opt-in data source is on in Settings |
 | one Fleet provider's hosts | that Tesla Fleet connection is selected |
+| your exact `your-instance.api.myteslamate.com` (no wildcard) | MyTeslaMate (`compose.myteslamate.yml` or `compose.mirror.yml`) |
 
 The proxy is a second, independent filter: a host must also be on Aperture's own allowlist in
 `backend/src/egress.rs`, so this file can only narrow what Aperture may contact, never widen it. The proxy reads the
@@ -128,7 +180,8 @@ cosign verify ghcr.io/apertureev/aperture:<VERSION> \
 
 `aperture-car-control` is the same app with car-command code compiled in (still off until
 `APERTURE_CAR_CONTROL=on`). Use it only if you want car control: set `APERTURE_IMAGE` in `.env`. The connector
-images (tailscale, newt, cloudflared) can be pinned through `TAILSCALE_IMAGE`, `NEWT_IMAGE` and `CLOUDFLARED_IMAGE`.
+images (tailscale, newt, cloudflared) can be pinned through `TAILSCALE_IMAGE`, `NEWT_IMAGE` and `CLOUDFLARED_IMAGE`,
+and Aperture's own Postgres (`aperture-db`) through `APERTURE_DB_IMAGE`.
 
 ## Hardening in the files
 
@@ -136,6 +189,7 @@ images (tailscale, newt, cloudflared) can be pinned through `TAILSCALE_IMAGE`, `
 |---|---|---|
 | `aperture` | `aperture_internal` only | `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, uid 65532, distroless (no shell), `pids_limit`; only `./state` is writable |
 | `aperture-egress` | `aperture_internal` + `aperture_egress` | the same, plus `mem_limit: 64m`, `pids_limit: 64`, allowlist mounted `:ro`, healthcheck |
+| `aperture-db` | `aperture_internal` only | `read_only` (tmpfs for the socket and `/tmp`), `cap_drop: [ALL]`, `no-new-privileges`, uid 999, `mem_limit: 512m`, `pids_limit: 128`, no published port, password from a `_FILE` secret, healthcheck, named volume `aperture-db` |
 | tailscale | `aperture_ts` + `aperture_internal` (`.10`) | `NET_ADMIN` (needed for the tailnet interface), `no-new-privileges`, healthcheck |
 | newt | `aperture_newt` + `aperture_internal` (`.11`) | no `NET_RAW`, `no-new-privileges` |
 | cloudflared | `aperture_cf` + `aperture_internal` | `cap_drop: [ALL]`, `no-new-privileges`, healthcheck |

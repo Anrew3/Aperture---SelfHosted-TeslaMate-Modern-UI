@@ -142,7 +142,7 @@ fn eff(a: &Agg) -> Option<f64> {
     (a.eff_km > 0.5).then(|| round(a.eff_kwh * 1000.0 / a.eff_km, 1))
 }
 
-pub async fn summary(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<CarSummary, sqlx::Error> {
+pub async fn summary(pool: &PgPool, app: Option<&crate::appdb::AppDb>, rk: RangeKind, car_id: i64) -> Result<CarSummary, sqlx::Error> {
     let odometer: Option<f64> = sqlx::query_scalar(
         "SELECT odometer::float8 FROM positions WHERE car_id = $1 ORDER BY date DESC LIMIT 1",
     )
@@ -172,6 +172,6 @@ pub async fn summary(pool: &PgPool, rk: RangeKind, car_id: i64) -> Result<CarSum
             efficiency_wh_km: eff(&month),
         },
         last_drive: drives::last(pool, rk, car_id).await?,
-        last_charge: charges::last(pool, rk, car_id).await?,
+        last_charge: charges::last(pool, app, rk, car_id).await?,
     })
 }
