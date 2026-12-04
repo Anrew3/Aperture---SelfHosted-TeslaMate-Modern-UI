@@ -329,7 +329,7 @@ async fn search_charges(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolE
     let limit = i.limit.unwrap_or(15).clamp(1, 50) as usize;
     // Price suggestions / cost sources for the returned page only.
     let mut page: Vec<ChargeSummary> = list.iter().take(limit).cloned().collect();
-    crate::dcfc::store::annotate(pool, &mut page).await;
+    crate::dcfc::store::annotate(ctx.app_pool()?, &mut page).await;
     let kwh: f64 = list.iter().filter_map(|c| c.energy_added_kwh).sum();
     let cost: f64 = list.iter().filter_map(|c| c.cost).sum();
     let uncosted = list.iter().filter(|c| c.cost.is_none()).count();
@@ -462,7 +462,7 @@ async fn charging_networks(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, To
         to: day_or_iso(i.to.as_deref(), "to")?,
         ..Default::default()
     };
-    let all = crate::networks::store::classified(pool, rk, &f).await?;
+    let all = crate::networks::store::classified(pool, ctx.st.app_db.as_ref(), rk, &f).await?;
     let mut v =
         serde_json::to_value(crate::networks::compute_networks(&all, bucket)).map_err(|_| ToolError::Failed("serialization".into()))?;
     // Stations carry addresses and coordinates: left out (privacy).
@@ -564,7 +564,7 @@ tool!(
 
 async fn list_geofences(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let _: Empty = parse(input)?;
-    let list = geofences::list(ctx.pool()?).await?;
+    let list = geofences::list(ctx.pool()?, ctx.app_pool()?).await?;
     let p = ctx.privacy;
     Ok(json!({
         "currency": ctx.currency,
@@ -600,7 +600,7 @@ tool!(
 
 async fn dcfc_suggestions(ctx: &ToolCtx, input: Value) -> Result<ToolOutput, ToolError> {
     let i: DcfcIn = parse(input)?;
-    let pool = ctx.pool()?;
+    let pool = ctx.app_pool()?;
     if !ctx.st.dcfc.ensure_schema(pool, ctx.st.cfg.no_migrate).await {
         return Ok(json!({"suggestions": [], "note": "the DCFC Tracker integration is not set up"}).into());
     }

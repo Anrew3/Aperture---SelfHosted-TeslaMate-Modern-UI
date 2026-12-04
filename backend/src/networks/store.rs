@@ -9,10 +9,19 @@ use crate::db::{
     charges::{self, ChargeFilter, ChargeSummary},
 };
 
-/// Every session matching `f` (oldest first), annotated (Tesla bill, DCFC suggestion) and classified.
-pub async fn classified(pool: &PgPool, rk: RangeKind, f: &ChargeFilter) -> Result<Vec<ChargeSummary>, sqlx::Error> {
+/// Every session matching `f` (oldest first), annotated from Aperture's database (Tesla bill, DCFC
+/// suggestion) when there is one, and classified.
+pub async fn classified(
+    pool: &PgPool,
+    app: Option<&crate::appdb::AppDb>,
+    rk: RangeKind,
+    f: &ChargeFilter,
+) -> Result<Vec<ChargeSummary>, sqlx::Error> {
     let mut all = charges::all(pool, rk, f).await?;
-    crate::dcfc::store::annotate(pool, &mut all).await;
+    match app {
+        Some(app) => crate::dcfc::store::annotate(app, &mut all).await,
+        None => all.iter_mut().for_each(|c| c.network = crate::networks::classify(c)),
+    }
     Ok(all)
 }
 

@@ -111,10 +111,10 @@ pub async fn list(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuery
     let rk = db::range_kind(pool).await?;
     let limit = q.limit.unwrap_or(50);
     let Some(key) = q.network.as_deref() else {
-        return Ok(Json(charges::list(pool, rk, &f, limit, q.cursor.as_deref()).await?));
+        return Ok(Json(charges::list(pool, st.app_db.as_ref(), rk, &f, limit, q.cursor.as_deref()).await?));
     };
     // The network is known only after annotation: classify the window, then page in memory.
-    let all = networks::store::classified(pool, rk, &f).await?;
+    let all = networks::store::classified(pool, st.app_db.as_ref(), rk, &f).await?;
     Ok(Json(page_by_network(all, key, limit, q.cursor.as_deref())))
 }
 
@@ -180,7 +180,7 @@ pub async fn networks(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQ
     let f = filter(car, &q.from, &q.to, None, None);
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    let all = networks::store::classified(pool, rk, &f).await?;
+    let all = networks::store::classified(pool, st.app_db.as_ref(), rk, &f).await?;
     Ok(Json(networks::compute_networks(&all, BucketParam::bucket(q.bucket))))
 }
 
@@ -226,7 +226,7 @@ pub async fn network_curve(
     let f = filter(car, &q.from, &q.to, None, None);
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    let all = networks::store::classified(pool, rk, &f).await?;
+    let all = networks::store::classified(pool, st.app_db.as_ref(), rk, &f).await?;
     let sessions: Vec<&ChargeSummary> = all.iter().filter(|c| c.network.as_ref().is_some_and(|n| n.key == key)).collect();
     // The name of the newest session (DCFC Tracker networks carry their own), else the known name.
     let name = sessions
@@ -252,10 +252,11 @@ pub async fn network_curve(
 pub async fn detail(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<ChargeDetail>> {
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    let summary = charges::get(pool, rk, id).await?.ok_or_else(|| AppError::not_found("no such charge"))?;
+    let app = st.app_pool()?;
+    let summary = charges::get(pool, Some(app), rk, id).await?.ok_or_else(|| AppError::not_found("no such charge"))?;
     let samples = charges::samples(pool, id).await?;
     let cost_breakdown = match summary.place.geofence_id {
-        Some(_) if st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await => crate::tariff::store::breakdown(pool, rk, id).await?,
+        Some(_) if st.tariffs.ensure_schema(app, st.cfg.no_migrate).await => crate::tariff::store::breakdown(pool, app, rk, id).await?,
         _ => None,
     };
     Ok(Json(ChargeDetail { summary, samples, cost_breakdown }))
@@ -282,18 +283,21 @@ pub struct CostPatch {
     responses((status = 200, description = "The updated session", body = ChargeSummary), (status = 404, description = "No such charge", body = ErrorBody))
 )]
 pub async fn patch(State(st): State<AppState>, Id(id): Id, ApiJson(body): ApiJson<CostPatch>) -> ApiResult<Json<ChargeSummary>> {
-    let pool = st.pool()?;
-    if !charges::set_cost(pool, id, body.cost).await? {
-        return Err(AppError::not_found("no such charge"));
-    }
-    // Remember a manual edit for `cost_source` (best effort: the table may be absent).
-    if st.dcfc.ensure_schema(pool, st.cfg.no_migrate).await
-        && let Err(e) = crate::dcfc::store::set_manual(pool, id, body.cost.map(|c| crate::db::round(c, 2))).await
+    let (pool, app) = st.pools()?;
+    // Two databases: the manual source is recorded first (best effort: the table may be absent).
+    // If the cost write then fails, the source does not match the cost and is ignored.
+    let tables = st.dcfc.ensure_schema(app, st.cfg.no_migrate).await;
+    if tables
+        && charges::exists(pool, id).await?
+        && let Err(e) = crate::dcfc::store::set_manual(app, id, body.cost.map(|c| crate::db::round(c, 2))).await
     {
         tracing::warn!(error = %e, "could not record manual cost source");
     }
+    if !charges::set_cost(pool, id, body.cost).await? {
+        return Err(AppError::not_found("no such charge"));
+    }
     let rk = db::range_kind(pool).await?;
-    charges::get(pool, rk, id).await?.map(Json).ok_or_else(|| AppError::not_found("no such charge"))
+    charges::get(pool, Some(app), rk, id).await?.map(Json).ok_or_else(|| AppError::not_found("no such charge"))
 }
 
 #[cfg(test)]

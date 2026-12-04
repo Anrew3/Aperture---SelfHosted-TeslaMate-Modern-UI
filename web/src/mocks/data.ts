@@ -64,6 +64,7 @@ export const settings: Settings = {
   car_commands: [],
   // Overridden per request by the mock View-only switch (mockViewOnly()).
   view_only: false,
+  teslamate_schema: { status: 'ok', checked_at: '2026-01-01T00:00:00Z', teslamate_schema_version: '20260101000000', problems: [], affected: [] },
 }
 
 export const geofences: Geofence[] = []
