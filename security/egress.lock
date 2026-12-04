@@ -18,7 +18,7 @@ allow fleet_tesla_eu fleet-api.prd.eu.vn.cloud.tesla.com
 allow fleet_tesla_cn fleet-api.prd.cn.vn.cloud.tesla.cn
 allow fleet_auth_tesla fleet-auth.prd.vn.cloud.tesla.com
 allow fleet_auth_tesla_cn auth.tesla.cn
-proxy-file 104b627be9f98997d1654b58d7fda09060c6d05f52a741f50e0484b96570e755 egress-proxy/Cargo.lock
+proxy-file f5df8f809a36b40a9f2aa831270c08fd7753476b35f3d5323b859066f6d5e85e egress-proxy/Cargo.lock
 proxy-file aef0f83991f865d3b9281443f97da17dd7236e82e818d325f6cfe8f51e3c73d6 egress-proxy/Cargo.toml
 proxy-file 826be684a50843f72f87980b9dad2a87d23240e2a888fdf3af9136397b03bd5c egress-proxy/Dockerfile
 proxy-file 378265a62f92044eed39d2e1f53e9ee5164e0098fac39703720d33557d301afc egress-proxy/allowlist.example.toml
