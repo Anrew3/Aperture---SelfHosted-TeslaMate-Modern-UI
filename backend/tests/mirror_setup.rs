@@ -29,8 +29,16 @@ use sqlx::{
 };
 use tower::ServiceExt;
 
-const PASSWORD: &str = "fake-mtm-password-0000";
-const NEW_PASSWORD: &str = "fake-mtm-password-1111";
+// Test credentials are generated per run (never literals in the repo).
+static PASSWORD: std::sync::LazyLock<String> = std::sync::LazyLock::new(random_secret);
+static NEW_PASSWORD: std::sync::LazyLock<String> = std::sync::LazyLock::new(random_secret);
+static WRONG_PASSWORD: std::sync::LazyLock<String> = std::sync::LazyLock::new(random_secret);
+
+fn random_secret() -> String {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).expect("random test secret");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
 const VIN: &str = "5YJ3E1EA0XF000000";
 
 // ------------------------------------------------------------------ mock TeslaMateApi
@@ -46,7 +54,7 @@ async fn api(h: HeaderMap, AxPath(path): AxPath<String>, Query(q): Query<HashMap
         .and_then(|b| String::from_utf8(b).ok())
         .unwrap_or_default();
     let Some((user, pw)) = decoded.split_once(':') else { return StatusCode::UNAUTHORIZED.into_response() };
-    if pw != PASSWORD && pw != NEW_PASSWORD {
+    if pw != PASSWORD.as_str() && pw != NEW_PASSWORD.as_str() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let (id, name) = if user == "other" { (2, "Other") } else { (1, "Demo") };
@@ -200,27 +208,27 @@ async fn first_run_save_switch_change_disconnect() {
     assert!(m["config_source"].is_null() && m["provider"].is_null() && m["host"].is_null(), "{m}");
 
     // ---- test: CSRF, validation, egress, wrong password, then success. Nothing is stored.
-    let good = input("demo", PASSWORD);
+    let good = input("demo", PASSWORD.as_str());
     let (code, v) = call_csrf(&app, Method::POST, "/api/v1/mirror/test", Some(good.clone()), false).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("csrf")));
     for bad in [
-        json!({"url": "https://demo.api.myteslamate.com/api/v1", "auth": "basic", "token": PASSWORD}),
-        json!({"url": "http://demo.api.myteslamate.com", "auth": "basic", "token": PASSWORD}),
-        json!({"url": "https://a.b.api.myteslamate.com", "auth": "basic", "token": PASSWORD}),
+        json!({"url": "https://demo.api.myteslamate.com/api/v1", "auth": "basic", "token": PASSWORD.as_str()}),
+        json!({"url": "http://demo.api.myteslamate.com", "auth": "basic", "token": PASSWORD.as_str()}),
+        json!({"url": "https://a.b.api.myteslamate.com", "auth": "basic", "token": PASSWORD.as_str()}),
         json!({"url": "https://demo.api.myteslamate.com", "auth": "basic", "token": "short"}),
-        json!({"url": "https://demo.api.myteslamate.com", "auth": "basic", "token": PASSWORD, "extra": 1}),
-        json!({"url": "http://teslamateapi:8080", "auth": "basic", "token": PASSWORD}),
+        json!({"url": "https://demo.api.myteslamate.com", "auth": "basic", "token": PASSWORD.as_str(), "extra": 1}),
+        json!({"url": "http://teslamateapi:8080", "auth": "basic", "token": PASSWORD.as_str()}),
     ] {
         let (code, v) = call(&app, Method::POST, "/api/v1/mirror/test", Some(bad.clone())).await;
         assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "{bad}");
-        assert!(!v.to_string().contains(PASSWORD));
+        assert!(!v.to_string().contains(PASSWORD.as_str()));
     }
     // A self-hosted TeslaMateApi must be on the private network.
-    let public = json!({"url": "http://8.8.8.8:8080", "auth": "bearer", "token": PASSWORD});
+    let public = json!({"url": "http://8.8.8.8:8080", "auth": "bearer", "token": PASSWORD.as_str()});
     let (code, v) = call(&app, Method::POST, "/api/v1/mirror/test", Some(public)).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("egress_blocked")), "{v}");
 
-    let (code, v) = call(&app, Method::POST, "/api/v1/mirror/test", Some(input("demo", "wrong-password"))).await;
+    let (code, v) = call(&app, Method::POST, "/api/v1/mirror/test", Some(input("demo", WRONG_PASSWORD.as_str()))).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!((v["ok"].as_bool(), v["error_code"].as_str()), (Some(false), Some("unauthorized")), "{v}");
     assert_eq!(v["provider"], "myteslamate");
@@ -269,10 +277,10 @@ async fn first_run_save_switch_change_disconnect() {
     assert_eq!(v["source"], "teslamateapi");
     assert_eq!((v["provider"].as_str(), v["config_source"].as_str()), (Some("myteslamate"), Some("settings")));
     assert_eq!((v["host"].as_str(), v["user"].as_str(), v["auth"].as_str()), (Some("demo.api.myteslamate.com"), Some("demo"), Some("basic")));
-    assert_eq!(v["token_last4"], "0000");
-    assert!(!v.to_string().contains(PASSWORD));
+    assert_eq!(v["token_last4"], &PASSWORD[PASSWORD.len() - 4..]);
+    assert!(!v.to_string().contains(PASSWORD.as_str()));
     assert_eq!(egress::selected_tmapi_host().as_deref(), Some("demo.api.myteslamate.com"));
-    assert!(common::read_secrets(dir.path()).contains(&format!("APERTURE_TMAPI_TOKEN={PASSWORD}")));
+    assert!(common::read_secrets(dir.path()).contains(&format!("APERTURE_TMAPI_TOKEN={}", PASSWORD.as_str())));
     let saved = st.kv.get("tmapi").await.unwrap();
     assert_eq!(saved, json!({"url": "https://demo.api.myteslamate.com", "auth": "basic", "user": "demo"}));
     let (_, v) = call(&app, Method::GET, "/api/v1/setup", None).await;
@@ -297,13 +305,13 @@ async fn first_run_save_switch_change_disconnect() {
     assert_eq!(code, StatusCode::OK);
 
     // ---- same instance, new password: no reset needed, data kept.
-    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", NEW_PASSWORD))).await;
+    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", NEW_PASSWORD.as_str()))).await;
     assert_eq!(code, StatusCode::OK, "{v}");
-    assert_eq!(v["token_last4"], "1111");
+    assert_eq!(v["token_last4"], &NEW_PASSWORD[NEW_PASSWORD.len() - 4..]);
     assert_eq!(v["counts"]["cars"], 1);
 
     // ---- another instance: refused while the mirror holds data, then with reset.
-    let other = input("other", PASSWORD);
+    let other = input("other", PASSWORD.as_str());
     let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(other.clone())).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("mirror_not_empty")), "{v}");
     assert_eq!(egress::selected_tmapi_host().as_deref(), Some("demo.api.myteslamate.com"), "nothing changed");
@@ -368,7 +376,7 @@ async fn env_config_wins() {
         ("APERTURE_SOURCE", "teslamateapi"),
         ("APERTURE_TMAPI_URL", "http://teslamateapi:8080"),
         ("APERTURE_TMAPI_AUTH", "bearer"),
-        ("APERTURE_TMAPI_TOKEN", PASSWORD),
+        ("APERTURE_TMAPI_TOKEN", PASSWORD.as_str()),
     ];
     let st = AppState::new(config(&env, None), None, Arc::new(LiveHub::new()), KvStore::memory_only());
     let app = build_router(st);
@@ -377,14 +385,14 @@ async fn env_config_wins() {
     assert!(v["user"].is_null());
     let (_, v) = call(&app, Method::GET, "/api/v1/setup", None).await;
     assert_eq!((v["state"].as_str(), v["can_configure_mirror"].as_bool()), (Some("teslamateapi"), Some(false)));
-    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD))).await;
+    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD.as_str()))).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("set_via_env")), "{v}");
     let (code, v) = call(&app, Method::DELETE, "/api/v1/mirror/config", None).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("set_via_env")), "{v}");
 
     // The token from APERTURE_TMAPI_TOKEN_FILE: source "file".
     let f = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(f.path(), format!("{PASSWORD}\n")).unwrap();
+    std::fs::write(f.path(), format!("{}\n", PASSWORD.as_str())).unwrap();
     let path = f.path().display().to_string();
     let env = [env[0], env[1], env[2], ("APERTURE_TMAPI_TOKEN_FILE", path.as_str())];
     let st = AppState::new(config(&env, None), None, Arc::new(LiveHub::new()), KvStore::memory_only());
@@ -401,14 +409,14 @@ async fn cannot_configure_without_prerequisites() {
     let app = build_router(st);
     let (_, v) = call(&app, Method::GET, "/api/v1/setup", None).await;
     assert_eq!((v["state"].as_str(), v["can_configure_mirror"].as_bool()), (Some("teslamate"), Some(false)));
-    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD))).await;
+    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD.as_str()))).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("teslamate_mode")), "{v}");
 
     let st = AppState::new(config(&[], None), None, Arc::new(LiveHub::new()), KvStore::memory_only());
     let app = build_router(st);
     let (_, v) = call(&app, Method::GET, "/api/v1/setup", None).await;
     assert_eq!(v, json!({"state": "unconfigured", "can_configure_mirror": false, "encryption": false, "view_only": false}));
-    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD))).await;
+    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD.as_str()))).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("no_app_database")), "{v}");
 
     // Aperture's database (never connected here) but no master key.
@@ -418,7 +426,7 @@ async fn cannot_configure_without_prerequisites() {
     let app = build_router(st);
     let (_, v) = call(&app, Method::GET, "/api/v1/setup", None).await;
     assert_eq!((v["can_configure_mirror"].as_bool(), v["encryption"].as_bool()), (Some(true), Some(false)));
-    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD))).await;
+    let (code, v) = call(&app, Method::PUT, "/api/v1/mirror/config", Some(input("demo", PASSWORD.as_str()))).await;
     assert_eq!((code, v["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("encryption_key_missing")), "{v}");
 }
 
@@ -427,7 +435,7 @@ async fn cannot_configure_without_prerequisites() {
 async fn mirror_test_is_rate_limited() {
     let cfg = config(&[("APERTURE_RATE_LIMIT_STRICT_PER_MIN", "2"), ("APERTURE_RATE_LIMIT_STRICT_BURST", "2")], None);
     let app = build_router(AppState::new(cfg, None, Arc::new(LiveHub::new()), KvStore::memory_only()));
-    let bad = json!({"url": "ftp://x", "auth": "basic", "token": PASSWORD});
+    let bad = json!({"url": "ftp://x", "auth": "basic", "token": PASSWORD.as_str()});
     let mut codes = vec![];
     for _ in 0..3 {
         codes.push(call(&app, Method::POST, "/api/v1/mirror/test", Some(bad.clone())).await.0);
