@@ -37,6 +37,10 @@ describe('network classification (API.md rules, first match wins)', () => {
     expect(classifyNetwork(input({ kind: 'ac', geofence: 'Tesla destination charger' }))?.key).toBe('other_ac')
     expect(classifyNetwork(input({ price_suggestion: brief(null, 'Walmart Supercenter 123') }))).toEqual({ key: 'walmart', name: 'Walmart', source: 'name' })
     expect(classifyNetwork(input({ geofence: 'Gas station', price_suggestion: brief(null, 'Flying J Travel Center') }))?.key).toBe('pilot_flying_j')
+    // fast_charger_brand is the last name source, DC sessions only
+    expect(classifyNetwork(input({ geofence: 'Mall garage', fast_charger_brand: 'EVgo' }))).toEqual({ key: 'evgo', name: 'EVgo', source: 'name' })
+    expect(classifyNetwork(input({ geofence: 'Blink lot', fast_charger_brand: 'EVgo' }))?.key).toBe('blink')
+    expect(classifyNetwork(input({ kind: 'ac', geofence: 'Mall garage', fast_charger_brand: 'ChargePoint' }))?.key).toBe('other_ac')
   })
   it('5. by kind: other DC, Home (the word), other AC; null only without a kind', () => {
     expect(classifyNetwork(input({ geofence: 'Somewhere' }))).toEqual({ key: 'other_dc', name: 'Other DC fast charging', source: 'kind' })

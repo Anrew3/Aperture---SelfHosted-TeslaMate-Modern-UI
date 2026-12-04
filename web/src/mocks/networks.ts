@@ -85,9 +85,10 @@ export function classifyNetwork(c: ClassifyInput): NetworkRef | null {
     const slug = networkSlug(sn)
     if (slug) return ref(slug, sn, 'dcfc')
   }
-  // 4. a known name in the geofence name, else the DCFC station name (never the street address)
+  // 4. a known name in the geofence name, else the DCFC station name, else (DC only) TeslaMate's
+  //    fast_charger_brand; never the street address
   const dc = c.kind === 'dc'
-  const byName = matchKnown(c.place.geofence_name, dc) ?? matchKnown(c.price_suggestion?.station_name, dc)
+  const byName = matchKnown(c.place.geofence_name, dc) ?? matchKnown(c.price_suggestion?.station_name, dc) ?? (dc ? matchKnown(c.fast_charger_brand, true) : null)
   if (byName) return ref(byName.key, byName.name, 'name')
   // 5. by kind
   if (c.kind === 'dc') return ref('other_dc', FALLBACKS.other_dc, 'kind')
