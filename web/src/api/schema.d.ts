@@ -3628,6 +3628,10 @@ export interface components {
             view_only: boolean;
             /** @description APERTURE_VIEW_ONLY=on: View-only mode can't be turned off (PUT /security does not exist). */
             view_only_locked: boolean;
+            /** @description APERTURE_INTERNET_ACCESS=off: internet access is forced off. */
+            internet_locked: boolean;
+            /** @description APERTURE_ALLOW_UI_SECRETS=true: these switches can be changed here (else PUT answers 409 `env_only`). */
+            ui_secrets: boolean;
         };
         /** @description `FsdSegment` in docs/API.md. */
         Segment: {
@@ -3667,6 +3671,8 @@ export interface components {
             view_only: boolean;
             /** @description TeslaMate schema check (docs/API.md "TeslaMate schema check"). */
             teslamate_schema: components["schemas"]["SchemaReport"];
+            /** @description APERTURE_ALLOW_UI_SECRETS=true: API keys and Privacy & Security switches can be changed in Settings. */
+            ui_secrets: boolean;
         };
         /**
          * @description `SetupState` in docs/API.md.
@@ -4965,7 +4971,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `ultra_secure_locked`: APERTURE_ULTRA_SECURE forbids loosening */
+            /** @description `env_only` (no APERTURE_ALLOW_UI_SECRETS), `ultra_secure_locked` (APERTURE_ULTRA_SECURE forbids loosening) or `internet_locked` (APERTURE_INTERNET_ACCESS=off) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6568,7 +6574,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6960,7 +6966,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9213,7 +9219,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10770,7 +10776,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11020,7 +11026,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description `key_set_via_env` or `state_not_writable` */
+            /** @description `env_only`, `key_set_via_env` or `state_not_writable` */
             409: {
                 headers: {
                     [name: string]: unknown;
