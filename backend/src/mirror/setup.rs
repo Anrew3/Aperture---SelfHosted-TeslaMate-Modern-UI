@@ -169,7 +169,17 @@ fn friendly(e: &MirrorError, provider: MirrorProvider) -> (MirrorTestErrorCode, 
                 MirrorProvider::Teslamateapi => "Nothing answers at this address (HTTP 404). Check the URL.".to_string(),
             },
         ),
-        MirrorError::Network(m) => (C::Unreachable, format!("Could not reach {name}: {m}.")),
+        MirrorError::Network(m) => (
+            C::Unreachable,
+            match provider {
+                // The default deployment's egress proxy only relays hosts listed in allowlist.toml.
+                MirrorProvider::Myteslamate => format!(
+                    "Could not reach MyTeslaMate: {m}. If Aperture uses the egress proxy, add your exact instance host to \
+                     allowlist.toml on the server."
+                ),
+                MirrorProvider::Teslamateapi => format!("Could not reach TeslaMateApi: {m}."),
+            },
+        ),
         MirrorError::Api(_) | MirrorError::Upstream(_) | MirrorError::Db(_) => (C::Upstream, format!("{name} answered, but not as expected: {e}")),
     }
 }
