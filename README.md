@@ -67,7 +67,10 @@ master key separately). Details: [deploy/compose/README.md](deploy/compose/READM
 
 Prefer fewer moving parts? [`deploy/basic/`](deploy/basic/README.md) is one container plus Tailscale, with less isolation.
 
-No TeslaMate of your own (e.g. MyTeslaMate)? Aperture can mirror a TeslaMateApi instead: [docs/MIRROR.md](docs/MIRROR.md).
+Use **MyTeslaMate** instead of your own TeslaMate? Start with `compose.myteslamate.yml` and Aperture asks "Where is
+your TeslaMate?" on first open: paste your MyTeslaMate TeslaMate API endpoint and password, test, save, and it imports
+your history (no restart). Optional pay-as-you-go API Access adds what Tesla billed for Supercharger sessions. Guide:
+[docs/MYTESLAMATE.md](docs/MYTESLAMATE.md).
 
 ## Configuration and security
 

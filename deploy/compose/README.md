@@ -28,7 +28,8 @@ web UI over the internal network, and only after you sign in. Why each piece is 
 | `compose.pangolin.yml` | overlay: Pangolin's `newt` connector |
 | `compose.cloudflare.yml` | overlay: `cloudflared` (Cloudflare Tunnel + Access) |
 | `teslamate.override.yml` | goes into your TeslaMate folder: puts `database` and `mosquitto` on `aperture_internal` |
-| `compose.mirror.yml` | opt-in data source: no TeslaMate of your own. Reads a TeslaMateApi such as MyTeslaMate and keeps the copy in `aperture-db`. Guide: [docs/MIRROR.md](../../docs/MIRROR.md) |
+| `compose.myteslamate.yml` | data source: no TeslaMate of your own. MyTeslaMate (or a self-hosted TeslaMateApi) is set up in the app on first open; the copy is kept in `aperture-db`. Guide: [docs/MYTESLAMATE.md](../../docs/MYTESLAMATE.md) |
+| `compose.mirror.yml` | the same, configured with `APERTURE_TMAPI_*` environment variables instead of the app (advanced; env wins). Guide: [docs/MYTESLAMATE.md](../../docs/MYTESLAMATE.md) |
 | `.env.example` | every variable, placeholders only. Copy to `.env` (gitignored) |
 | [`../../egress-proxy/allowlist.example.toml`](../../egress-proxy/allowlist.example.toml) | the proxy allowlist. Copy to `./allowlist.toml` and trim it |
 
@@ -87,7 +88,7 @@ the subnet in `compose.yml` and the fixed addresses in the overlays together.
 ## Aperture's database
 
 `aperture-db` holds Aperture's own data: settings, time-of-use schedules, cost sources, Ion history, the
-DCFC / Tesla bill / fuel / vehicle caches, the command log (and, with `compose.mirror.yml`, the mirrored
+DCFC / Tesla bill / fuel / vehicle caches, the command log (and, with `compose.myteslamate.yml` or `compose.mirror.yml`, the mirrored
 TeslaMate data). TeslaMate's database only receives the edits TeslaMate's own UI can make: geofences, session
 costs and geofence assignments. Nothing of Aperture's sits in TeslaMate's database, so TeslaMate's backup and
 restore work as TeslaMate documents them.
@@ -145,7 +146,7 @@ inside Aperture as well.
 | `your-team.cloudflareaccess.com` (replace the `*.` wildcard with your team) | `compose.cloudflare.yml` only |
 | `vpic.nhtsa.dot.gov`, `api.nhtsa.gov`, `api.eia.gov`, `www.ecb.europa.eu` | that opt-in data source is on in Settings |
 | one Fleet provider's hosts | that Tesla Fleet connection is selected |
-| your exact `your-instance.api.myteslamate.com` (no wildcard) | `compose.mirror.yml` with MyTeslaMate |
+| your exact `your-instance.api.myteslamate.com` (no wildcard) | MyTeslaMate (`compose.myteslamate.yml` or `compose.mirror.yml`) |
 
 The proxy is a second, independent filter: a host must also be on Aperture's own allowlist in
 `backend/src/egress.rs`, so this file can only narrow what Aperture may contact, never widen it. The proxy reads the

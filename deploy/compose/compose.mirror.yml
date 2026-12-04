@@ -1,4 +1,5 @@
-# Data-source overlay: TeslaMateApi mirror (MyTeslaMate, or a self-hosted TeslaMateApi). Guide: docs/MIRROR.md
+# Data-source overlay: TeslaMateApi mirror configured with env (MyTeslaMate, or a self-hosted TeslaMateApi).
+# Simpler: compose.myteslamate.yml and set it up in the app. Guide: docs/MYTESLAMATE.md
 #
 # For people who don't run TeslaMate themselves. Aperture reads your TeslaMateApi and keeps its OWN
 # copy of the data in `aperture-db` (compose.yml), a Postgres that only Aperture can reach. Use it with
