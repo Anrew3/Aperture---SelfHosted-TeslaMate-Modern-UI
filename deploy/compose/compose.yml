@@ -81,6 +81,9 @@ services:
       DATABASE_USER: aperture                      # least-privilege role: ../sql/aperture-role.sql
       DATABASE_PASS: ${APERTURE_DB_PASS:?set APERTURE_DB_PASS in .env}
       MQTT_HOST: ${TESLAMATE_MQTT_HOST:-mosquitto}
+      # Only needed when Mosquitto has allow_anonymous false: a read-only user (see README.md).
+      MQTT_USERNAME: ${APERTURE_MQTT_USER:-}
+      MQTT_PASSWORD: ${APERTURE_MQTT_PASS:-}       # or MQTT_PASSWORD_FILE=/run/secrets/<name>
       # Listens on aperture_internal only (it is on no other network). The overlay sets
       # APERTURE_AUTH and who may send identity headers; without an overlay Aperture refuses to start.
       APERTURE_BIND: 0.0.0.0:8080
