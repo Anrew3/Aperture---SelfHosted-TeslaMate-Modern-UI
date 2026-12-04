@@ -1,6 +1,10 @@
 //! Integration tests against a throwaway Postgres seeded with
 //! `tests/fixtures/{schema,seed}.sql` (see `scripts/test-db.sh`).
-//! Skipped unless `TEST_DATABASE_URL` is set.
+//! Skipped unless `TEST_DATABASE_URL` is set. Aperture's own tables go to
+//! `TEST_APP_DATABASE_URL` (separate database); `TEST_DB_LAYOUT=legacy` keeps them in the
+//! TeslaMate database (the legacy layout), and CI runs this file in both layouts.
+
+mod common;
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -28,8 +32,9 @@ async fn app_with(pool: PgPool, env: &[(&str, &str)]) -> Router {
     m.entry("APERTURE_AUTH".into()).or_insert("none".into());
     m.insert("APERTURE_TILES_DIR".into(), "/nonexistent-aperture-tiles".into());
     let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
-    let kv = KvStore::init(Some(pool.clone()), false).await;
-    build_router(AppState::new(cfg, Some(pool), Arc::new(LiveHub::new()), kv))
+    let app = common::app_db(&pool).await;
+    let kv = KvStore::init(Some(app.clone()), false).await;
+    build_router(AppState::with_app_db(cfg, Some(pool), Some(app), Arc::new(LiveHub::new()), kv))
 }
 
 macro_rules! setup {
@@ -96,7 +101,11 @@ async fn read_endpoints() {
     let h = get(&app, "/api/v1/health").await;
     assert_eq!(h["db"], true);
     assert_eq!(h["status"], "ok");
-    assert_eq!(h["teslamate_schema_version"], "20261102130000");
+    // The fixture's latest migration, or the real one when the teslamate-compat job seeds a
+    // schema migrated by the TeslaMate image (it sets TEST_TESLAMATE_SCHEMA_VERSION).
+    let schema_version =
+        std::env::var("TEST_TESLAMATE_SCHEMA_VERSION").unwrap_or_else(|_| "20261102130000".into());
+    assert_eq!(h["teslamate_schema_version"], schema_version.as_str());
     // No DCFC key, no Cloudflare mode: no external egress at all.
     assert_eq!(h["egress"]["external"], json!([]));
     assert_eq!(h["egress"]["internal"], json!([]));
@@ -458,7 +467,8 @@ async fn app_settings_and_departure() {
     assert_eq!((d["precondition"].as_bool(), d["charge_ready"].as_bool()), (Some(true), Some(false)));
     let app2 = app_with(pool.clone(), &[]).await;
     assert_eq!(get(&app2, "/api/v1/cars/1/departure").await, d);
-    let raw: Value = sqlx::query_scalar("SELECT value FROM aperture.settings WHERE key = 'departure:1'").fetch_one(&pool).await.unwrap();
+    let own = common::app_db(&pool).await;
+    let raw: Value = sqlx::query_scalar("SELECT value FROM aperture.settings WHERE key = 'departure:1'").fetch_one(own.pg()).await.unwrap();
     assert_eq!(raw["time"], "07:15");
     for bad in [
         json!({"enabled": true, "time": "25:00", "days": [], "timezone": "UTC", "target_soc": null}),
@@ -470,5 +480,5 @@ async fn app_settings_and_departure() {
     }
     let (st, _) = call(&app, Method::GET, "/api/v1/cars/42/departure", None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
-    sqlx::query("DELETE FROM aperture.settings").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM aperture.settings").execute(own.pg()).await.unwrap();
 }

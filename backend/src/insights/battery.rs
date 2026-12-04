@@ -145,9 +145,9 @@ pub async fn car_efficiency(pool: &PgPool, car_id: i64) -> Result<Option<f64>, s
 
 /// Battery health against the nominal capacity of the car's spec (vehicle profile), falling
 /// back to the estimated baseline.
-pub async fn battery_health(pool: &PgPool, car_id: i64) -> Result<BatteryHealth, sqlx::Error> {
+pub async fn battery_health(pool: &PgPool, app: Option<&crate::appdb::AppDb>, car_id: i64) -> Result<BatteryHealth, sqlx::Error> {
     let h = estimate(pool, car_id).await?;
-    let nominal = crate::vehicle::profile(pool, car_id).await?.and_then(|p| p.nominal_capacity_kwh());
+    let nominal = crate::vehicle::profile(pool, app, car_id).await?.and_then(|p| p.nominal_capacity_kwh());
     Ok(with_nominal(h, nominal))
 }
 

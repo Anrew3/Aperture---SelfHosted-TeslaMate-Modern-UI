@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -17,7 +17,7 @@ use std::{
 use chrono::Utc;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
-use tokio::sync::{Mutex, RwLock, broadcast};
+use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 
 use crate::{config::MqttConfig, time::Ts};
 
@@ -226,6 +226,18 @@ pub struct LiveHub {
     pub tx: broadcast::Sender<LiveEvent>,
     connected: AtomicBool,
     enabled: AtomicBool,
+    /// Open `/api/v1/stream` connections (the mirror polls faster while there are any).
+    stream_clients: AtomicUsize,
+    client_joined: Notify,
+}
+
+/// Counts one `/api/v1/stream` connection while alive.
+pub struct StreamClient(Arc<LiveHub>);
+
+impl Drop for StreamClient {
+    fn drop(&mut self) {
+        self.0.stream_clients.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl Default for LiveHub {
@@ -243,6 +255,65 @@ impl LiveHub {
             tx,
             connected: AtomicBool::new(false),
             enabled: AtomicBool::new(false),
+            stream_clients: AtomicUsize::new(0),
+            client_joined: Notify::new(),
+        }
+    }
+
+    /// For live sources other than MQTT (the TeslaMateApi mirror's `/status` poller).
+    pub fn set_link(&self, enabled: bool, connected: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+        self.connected.store(connected, Ordering::Relaxed);
+    }
+
+    /// Registers a stream client until the returned guard is dropped.
+    pub fn stream_client(self: &Arc<Self>) -> StreamClient {
+        if self.stream_clients.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.client_joined.notify_waiters();
+        }
+        StreamClient(self.clone())
+    }
+
+    pub fn stream_clients(&self) -> usize {
+        self.stream_clients.load(Ordering::Relaxed)
+    }
+
+    /// Resolves when the first stream client connects.
+    pub async fn client_joined(&self) {
+        self.client_joined.notified().await;
+    }
+
+    /// Applies `(topic key, payload)` pairs for one car (same keys as MQTT) and schedules
+    /// a debounced broadcast.
+    pub async fn ingest_pairs(self: &Arc<Self>, car_id: i64, pairs: &[(&str, String)]) {
+        let changed = {
+            let mut cache = self.cache.write().await;
+            let st = cache.entry(car_id).or_insert_with(|| LiveState::new(car_id));
+            let before = st.clone();
+            for (k, v) in pairs {
+                st.apply(k, v);
+            }
+            let changed = *st != before;
+            if changed {
+                st.updated_at = Some(Ts(Utc::now()));
+            }
+            changed
+        };
+        if changed {
+            self.schedule_broadcast(car_id).await;
+        }
+    }
+
+    async fn schedule_broadcast(self: &Arc<Self>, car_id: i64) {
+        if self.pending.lock().await.insert(car_id) {
+            let hub = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(DEBOUNCE).await;
+                hub.pending.lock().await.remove(&car_id);
+                if let Some(st) = hub.get(car_id).await {
+                    let _ = hub.tx.send(LiveEvent { car_id, state: Arc::new(st) });
+                }
+            });
         }
     }
 
@@ -279,15 +350,8 @@ impl LiveHub {
             }
             changed
         };
-        if changed && self.pending.lock().await.insert(car_id) {
-            let hub = self.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(DEBOUNCE).await;
-                hub.pending.lock().await.remove(&car_id);
-                if let Some(st) = hub.get(car_id).await {
-                    let _ = hub.tx.send(LiveEvent { car_id, state: Arc::new(st) });
-                }
-            });
+        if changed {
+            self.schedule_broadcast(car_id).await;
         }
     }
 }

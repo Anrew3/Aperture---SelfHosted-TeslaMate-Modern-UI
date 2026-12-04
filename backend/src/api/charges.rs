@@ -91,7 +91,7 @@ pub async fn list(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuery
     let f = filter(car, &q.from, &q.to, q.geofence_id, q.kind);
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    Ok(Json(charges::list(pool, rk, &f, q.limit.unwrap_or(50), q.cursor.as_deref()).await?))
+    Ok(Json(charges::list(pool, st.app_db.as_ref(), rk, &f, q.limit.unwrap_or(50), q.cursor.as_deref()).await?))
 }
 
 /// Charging totals and per-bucket series.
@@ -122,10 +122,11 @@ pub async fn stats(State(st): State<AppState>, Id(car): Id, ApiQuery(q): ApiQuer
 pub async fn detail(State(st): State<AppState>, Id(id): Id) -> ApiResult<Json<ChargeDetail>> {
     let pool = st.pool()?;
     let rk = db::range_kind(pool).await?;
-    let summary = charges::get(pool, rk, id).await?.ok_or_else(|| AppError::not_found("no such charge"))?;
+    let app = st.app_pool()?;
+    let summary = charges::get(pool, Some(app), rk, id).await?.ok_or_else(|| AppError::not_found("no such charge"))?;
     let samples = charges::samples(pool, id).await?;
     let cost_breakdown = match summary.place.geofence_id {
-        Some(_) if st.tariffs.ensure_schema(pool, st.cfg.no_migrate).await => crate::tariff::store::breakdown(pool, rk, id).await?,
+        Some(_) if st.tariffs.ensure_schema(app, st.cfg.no_migrate).await => crate::tariff::store::breakdown(pool, app, rk, id).await?,
         _ => None,
     };
     Ok(Json(ChargeDetail { summary, samples, cost_breakdown }))
@@ -152,16 +153,19 @@ pub struct CostPatch {
     responses((status = 200, description = "The updated session", body = ChargeSummary), (status = 404, description = "No such charge", body = ErrorBody))
 )]
 pub async fn patch(State(st): State<AppState>, Id(id): Id, ApiJson(body): ApiJson<CostPatch>) -> ApiResult<Json<ChargeSummary>> {
-    let pool = st.pool()?;
-    if !charges::set_cost(pool, id, body.cost).await? {
-        return Err(AppError::not_found("no such charge"));
-    }
-    // Remember a manual edit for `cost_source` (best effort: the table may be absent).
-    if st.dcfc.ensure_schema(pool, st.cfg.no_migrate).await
-        && let Err(e) = crate::dcfc::store::set_manual(pool, id, body.cost.map(|c| crate::db::round(c, 2))).await
+    let (pool, app) = st.pools()?;
+    // Two databases: the manual source is recorded first (best effort: the table may be absent).
+    // If the cost write then fails, the source does not match the cost and is ignored.
+    let tables = st.dcfc.ensure_schema(app, st.cfg.no_migrate).await;
+    if tables
+        && charges::exists(pool, id).await?
+        && let Err(e) = crate::dcfc::store::set_manual(app, id, body.cost.map(|c| crate::db::round(c, 2))).await
     {
         tracing::warn!(error = %e, "could not record manual cost source");
     }
+    if !charges::set_cost(pool, id, body.cost).await? {
+        return Err(AppError::not_found("no such charge"));
+    }
     let rk = db::range_kind(pool).await?;
-    charges::get(pool, rk, id).await?.map(Json).ok_or_else(|| AppError::not_found("no such charge"))
+    charges::get(pool, Some(app), rk, id).await?.map(Json).ok_or_else(|| AppError::not_found("no such charge"))
 }

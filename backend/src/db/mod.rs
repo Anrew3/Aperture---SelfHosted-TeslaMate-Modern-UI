@@ -7,6 +7,7 @@ pub mod cars;
 pub mod charges;
 pub mod drives;
 pub mod geofences;
+pub mod schema_check;
 pub mod state;
 
 use serde::Serialize;
